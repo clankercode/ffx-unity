@@ -272,6 +272,18 @@ namespace FFXU.Tests
             Assert.That(Said("bad"), Has.Length.EqualTo(2).And.All.StartsWith("bad false"));
         }
 
+        [Test]
+        public void AnUnfitCommandIsTold()
+        {
+            GuestRuns("for _, e in ipairs(bs.poll()) do if e.kind == 'unfit' then say('unfit', e.turn, e.actor, e.point, e.why) end end");
+            Game.Turn(0x14, 1);
+            Game.Point(0x14);
+            Game.Unfit(0x14, FfxGame.BattleSyncUnfit.Command);
+            Tick();
+            Update();
+            Assert.That(Said("unfit"), Is.EqualTo(new[] { "unfit 1 20 1 the actor does not have it now" }));
+        }
+
         // ---- the ways out that need no mod --------------------------------------------------------------------------
 
         private static readonly string[] Ways = { "off", "reload", "error", "all", "switch", "link closed", "link lost", "new session", "esc menu", "release", "disarm", "abort" };

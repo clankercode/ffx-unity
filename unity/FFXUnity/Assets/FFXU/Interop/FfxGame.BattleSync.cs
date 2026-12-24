@@ -46,6 +46,8 @@ namespace FFXU.Interop
             /// <summary>Lane B606: this game asked to leave a battle while it was held at the load barrier, for a load say:
             /// it is no shared battle any more.</summary>
             public const uint Abandoned = 10;
+            /// <summary>Lane B606: a queued command the actor could not have been given; it was not used.</summary>
+            public const uint Unfit = 11;
             public const uint Unknown = 0, Victory = 1, Escape = 2, Defeat = 3, Aborted = 4;
 
             public ulong Seq;
@@ -53,9 +55,12 @@ namespace FFXU.Interop
             /// <summary>Start: scene, first strike (int), seed digest. Turn: actor, hash. Menu: actor.
             /// End: result, the game's end kind, 1 for a game over. Refused: a <see cref="BattleSyncRefusal"/>. Began: the
             /// seed's digest, 1 restored, 1 before any Go. Point: actor, its <see cref="BattleSyncOwner"/>. Command: actor,
-            /// where from (see <see cref="BattleSyncCommand.From"/>), 1 when the game took it.</summary>
+            /// where from (see <see cref="BattleSyncCommand.From"/>), 1 when the game took it. Unfit: actor, a
+            /// <see cref="BattleSyncUnfit"/>.</summary>
             public uint A, B, C;
-            public uint Reserved;
+            /// <summary>Point, Command and Unfit: how often the actor came to a menu point in this turn, from 1. Else 0.
+            /// </summary>
+            public uint MenuPoint;
         }
 
         /// <summary>The bytes of one command, the actor in the first.</summary>
@@ -64,18 +69,22 @@ namespace FFXU.Interop
         /// <summary>The actor slots with a seat: party and aeons 0 to 0x11, monsters 0x14 to 0x1b.</summary>
         public const int BattleSyncSeats = 0x1C;
 
-        /// <summary>One command: <c>ffxu_battle_command</c> (104 bytes).</summary>
+        /// <summary>One command: <c>ffxu_battle_command</c> (112 bytes).</summary>
         [StructLayout(LayoutKind.Sequential)]
         public struct BattleSyncCommand
         {
             /// <summary>Its Command event's number.</summary>
             public ulong Seq;
-            public uint Battle, TurnNumber, Actor;
+            public uint Battle, TurnNumber;
+            /// <summary>Its menu point's number for the turn and actor, from 1; 0 in a battle that is not shared.</summary>
+            public uint MenuPoint;
+            public uint Actor;
             public int Gil;
             /// <summary>0 chosen in this game's menu, 1 from the queue, 2 the plain command for a monster's turn that
             /// nobody has any more.</summary>
             public uint From;
             public uint Taken;
+            public uint Reserved;
             [MarshalAs(UnmanagedType.ByValArray, SizeConst = BattleSyncCommandBlock)]
             public byte[] Block;
         }
@@ -131,9 +140,31 @@ namespace FFXU.Interop
             /// <summary>No shared battle runs, or another one.</summary>
             NoBattle = 1,
             Bad = 2,
-            /// <summary>Its turn is over.</summary>
+            /// <summary>Its menu point is over.</summary>
             Late = 3,
+            /// <summary>Too many wait for turns to come; never for the running one.</summary>
             Full = 4,
+            /// <summary>One waits for this menu point already.</summary>
+            Duplicate = 5,
+            /// <summary>More than 64 turns or menu points ahead.</summary>
+            Far = 6,
+        }
+
+        /// <summary>Why a queued command was not used at its menu point: <c>FFXU_BATTLE_UNFIT_*</c>.</summary>
+        public enum BattleSyncUnfit
+        {
+            /// <summary>Bytes the menu never sets, or another number of entries than the command has.</summary>
+            Shape = 1,
+            /// <summary>Not a command of this actor's now.</summary>
+            Command = 2,
+            /// <summary>Not enough MP or overdrive, or silenced.</summary>
+            Cost = 3,
+            /// <summary>The item, character, aeon or weapon is not to be had.</summary>
+            Argument = 4,
+            /// <summary>Targets the command cannot be given now.</summary>
+            Target = 5,
+            /// <summary>Gil for a command that takes none, or too much.</summary>
+            Gil = 6,
         }
 
         [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
@@ -161,7 +192,8 @@ namespace FFXU.Interop
         private static extern int ffxu_battle_sync_seats(IntPtr g, [In] BattleSyncOwner[] owners, uint count);
 
         [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        private static extern int ffxu_battle_sync_submit(IntPtr g, uint battle, uint turn, uint actor, [In] byte[]? block, uint blockLen, int gil);
+        private static extern int ffxu_battle_sync_submit(IntPtr g, uint battle, uint turn, uint actor, uint point, [In] byte[]? block, uint blockLen,
+            int gil);
 
         [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         private static extern int ffxu_battle_sync_command(IntPtr g, ulong seq, out BattleSyncCommand command);
@@ -264,16 +296,19 @@ namespace FFXU.Interop
         }
 
         /// <summary>
-        /// Queues a command for <paramref name="actor"/>'s menu point in <paramref name="turn"/> of the running shared
-        /// battle: <see cref="BattleSyncCommandBlock"/> bytes, or null for the plain command, which leaves the choice to
-        /// the game. Who may send it is the caller's to check.
+        /// Queues a command for <paramref name="actor"/>'s menu point number <paramref name="point"/> (from 1, a Point
+        /// event's <c>MenuPoint</c>) in <paramref name="turn"/> of the running shared battle:
+        /// <see cref="BattleSyncCommandBlock"/> bytes, or null for the plain command, which leaves the choice to the game.
+        /// One the actor could not have been given then is not used, which an Unfit event tells, and the turn waits on.
+        /// Who may send it is the caller's to check.
         /// </summary>
-        public BattleSyncReject SubmitBattleSync(uint battle, uint turn, uint actor, byte[]? block, int gil = 0)
+        public BattleSyncReject SubmitBattleSync(uint battle, uint turn, uint actor, uint point, byte[]? block, int gil = 0)
         {
             if (_game == IntPtr.Zero || _noBattleSync) return BattleSyncReject.NoBattle;
             try
             {
-                return (BattleSyncReject)ffxu_battle_sync_submit(_game, battle, turn, actor, block, (uint)(block?.Length ?? 0), gil);
+                return (BattleSyncReject)ffxu_battle_sync_submit(
+                    _game, battle, turn, actor, point, block, (uint)(block?.Length ?? 0), gil);
             }
             catch (EntryPointNotFoundException) { _noBattleSync = true; return BattleSyncReject.NoBattle; }
         }

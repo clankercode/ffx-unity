@@ -461,7 +461,7 @@ typedef struct ffxu_battle_event {
     uint32_t update;    /* the game update */
     uint32_t turn;
     uint32_t a, b, c;
-    uint32_t reserved;  /* 0 */
+    uint32_t point;     /* POINT, COMMAND, UNFIT: the menu point's number; else 0 */
 } ffxu_battle_event;
 /* Copies up to max events with seq > after into out, oldest first, and into *lost (may be null) how many
  * after `after` are gone already. Returns the events copied, 0 without a game, -1 for a null out. Poll
@@ -519,7 +519,8 @@ int32_t ffxu_battle_sync_go(ffxu_game *g);
 /* The menu gate: who chooses for each of the 0x1C actor slots (party and aeons 0..=0x11, monsters 0x14..=0x1b).
  * _seats sets them all, one owner byte each; count must be FFXU_BATTLE_SEATS. They count only in a shared battle (a
  * driven one, or one of this game's own under _hold), may change at any time, stay for the next battle, and go when
- * disarmed. When a turn of such a battle needs a command a POINT event says so. For a REMOTE or HOST actor, and for a
+ * disarmed. When a turn of such a battle needs a command a POINT event says so. Its point counts how often that actor
+ * came to a menu point in that turn, from 1: a Switch out and in again makes a second one. For a REMOTE or HOST actor, and for a
  * LOCAL monster, for which the game has no window, the turn then waits: no window opens. There is no time limit. If
  * the turn is nobody else's any more (its seat became LOCAL or GAME, the tap was disarmed, or the battle is not a
  * shared one now) it is handed back at the next update: the game's window opens for a party member or an aeon, and a
@@ -539,35 +540,52 @@ int32_t ffxu_battle_sync_seats(ffxu_game *g, const uint8_t *owners, uint32_t cou
  * one given to the game: a = the actor, b = where from, c = 1 when the game took it. _command copies the bytes of the
  * event seq (the newest 256 are kept): 1 when written, 0 when there are none.
  *
- * _submit queues a command for the menu point of actor in turn (the TURN event's number) of the running shared battle
- * (its START's number). It may come early, for turns ahead. At the menu point a queued command wins over the seat's
- * owner; one that comes while the turn waits, or while its window is open and nothing is chosen yet, is used at the
- * next update, and the window closes. Two for one menu point are used in their order, one each time the actor comes to
- * it in that turn (a Switch out and in again); what no menu point takes goes with its turn. block is
- * FFXU_BATTLE_COMMAND_BLOCK bytes with the actor in block[0] and at most 3 in block[3]; the rest is the sender's word.
- * A null block is the plain command, which leaves the choice to the game, with no gil. Returns 0 when queued, else
- * FFXU_BATTLE_COMMAND_*. */
+ * _submit queues a command for one menu point: the point-th (from 1, as in the POINT event) of actor in turn (the
+ * TURN event's number) of the running shared battle (its START's number). It may come early, up to 64 turns and 64
+ * menu points ahead. One is kept for each menu point. There a queued command wins over the seat's owner; one that comes
+ * while the turn waits, or while its window is open and nothing is chosen yet, is used at the next update, and the
+ * window closes. What was queued for a menu point goes when that is over. block is FFXU_BATTLE_COMMAND_BLOCK bytes with
+ * the actor in block[0] and at most 3 in block[3]. A null block is the plain command, which leaves the choice to the
+ * game, with no gil. Returns 0 when queued, else FFXU_BATTLE_COMMAND_*.
+ *
+ * The rest of the block is checked at the menu point, against the battle as it is then: only what the game's own menu
+ * could have given this actor now is used (its commands, items the party holds, targets the cursor offers, the gil
+ * there is), for a monster one of its own record's moves. The answer is the same in every game of the battle: no
+ * setting and no window of this game counts. The plain command always is one. For any other an UNFIT event tells why
+ * and nothing takes its place: the turn goes on waiting (or the window stays), and the menu point has room for another
+ * command. Who may command whom is not checked here. */
 #define FFXU_BATTLE_EVENT_COMMAND 9u
+#define FFXU_BATTLE_EVENT_UNFIT 11u /* a queued command was not used: a = the actor, b = why */
+#define FFXU_BATTLE_UNFIT_SHAPE 1u    /* bytes the menu never sets, another number of entries than the command has */
+#define FFXU_BATTLE_UNFIT_COMMAND 2u  /* not a command of this actor's now */
+#define FFXU_BATTLE_UNFIT_COST 3u     /* not enough MP or overdrive, or silenced */
+#define FFXU_BATTLE_UNFIT_ARGUMENT 4u /* the item, character, aeon or weapon is not to be had */
+#define FFXU_BATTLE_UNFIT_TARGET 5u   /* targets the command cannot be given now */
+#define FFXU_BATTLE_UNFIT_GIL 6u      /* gil for a command that takes none, or too much */
 #define FFXU_BATTLE_COMMAND_FROM_MENU 0u
 #define FFXU_BATTLE_COMMAND_FROM_QUEUE 1u
 #define FFXU_BATTLE_COMMAND_FROM_HERE 2u /* the plain one, for a monster's turn handed back */
 #define FFXU_BATTLE_COMMAND_BLOCK 0x48u
 #define FFXU_BATTLE_COMMAND_NO_BATTLE 1 /* no shared battle runs, or another one */
-#define FFXU_BATTLE_COMMAND_BAD 2       /* no actor's, not this actor's, over 3 entries, turn 0, a wrong size */
-#define FFXU_BATTLE_COMMAND_LATE 3      /* its turn is over */
-#define FFXU_BATTLE_COMMAND_FULL 4      /* 256 wait already */
-typedef struct ffxu_battle_command { /* 104 bytes */
+#define FFXU_BATTLE_COMMAND_BAD 2       /* no actor's, not this actor's, over 3 entries, turn or point 0, a wrong size */
+#define FFXU_BATTLE_COMMAND_LATE 3      /* its menu point is over */
+#define FFXU_BATTLE_COMMAND_FULL 4      /* 256 wait for turns to come already; never for the running turn */
+#define FFXU_BATTLE_COMMAND_DUPLICATE 5 /* one waits for this menu point already */
+#define FFXU_BATTLE_COMMAND_FAR 6       /* more than 64 turns or menu points ahead */
+typedef struct ffxu_battle_command { /* 112 bytes */
     uint64_t seq;
     uint32_t battle;
     uint32_t turn;
+    uint32_t point; /* its menu point's number; 0 in a battle that is not shared */
     uint32_t actor;
     int32_t gil;
     uint32_t from;
     uint32_t taken;
+    uint32_t reserved; /* 0 */
     uint8_t block[FFXU_BATTLE_COMMAND_BLOCK];
 } ffxu_battle_command;
-int32_t ffxu_battle_sync_submit(ffxu_game *g, uint32_t battle, uint32_t turn, uint32_t actor, const uint8_t *block,
-                                uint32_t block_len, int32_t gil);
+int32_t ffxu_battle_sync_submit(ffxu_game *g, uint32_t battle, uint32_t turn, uint32_t actor, uint32_t point,
+                                const uint8_t *block, uint32_t block_len, int32_t gil);
 int32_t ffxu_battle_sync_command(ffxu_game *g, uint64_t seq, ffxu_battle_command *out);
 
 /* Lane B611 (mp-battle-api): on != 0 makes this game keep the rules of a shared battle, from its asking (or, for a held one

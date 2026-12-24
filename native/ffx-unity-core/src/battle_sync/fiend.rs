@@ -269,6 +269,26 @@ mod tests {
         }
     }
 
+    /// Every choice offered is one the check of a peer's command lets through, and no other target is.
+    #[test]
+    fn what_is_offered_is_what_may_be_commanded() {
+        let _one = super::super::tests::fresh();
+        for flags in [FOE, FOE | 0x40, FOE & !2, FOE | 0x20, FOE | 4, FOE & !2 | 4, FOE | 8, FOE & !2 | 8, FOE | 0x28, FOE | 0xc, 0] {
+            let f = Field::new();
+            f.knows(&[(0x4001, flags)]);
+            let m = f.moves().expect("a monster")[0];
+            assert_eq!(m.usable, 1);
+            let offered = &m.targets[..m.choices as usize];
+            for targets in (0..32).map(|i| 1u32 << i).chain([0, 3, 7, 3 << 0x14, 7 << 0x14, u32::MAX]).chain(offered.iter().copied()) {
+                let mut block = [0u8; super::super::COMMAND_BLOCK];
+                (block[0], block[3], block[8], block[9]) = (0x14, 1, 0x01, 0x40);
+                block[16..20].copy_from_slice(&targets.to_le_bytes());
+                let may = super::super::allow::check(&mut f.0.mem(), &block, 0);
+                assert_eq!(may.is_ok(), offered.contains(&targets), "flags {flags:#x} targets {targets:#x}: {may:?}");
+            }
+        }
+    }
+
     #[test]
     fn only_a_monster_that_fights_has_moves() {
         let _one = super::super::tests::fresh();

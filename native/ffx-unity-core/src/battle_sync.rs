@@ -35,7 +35,8 @@
 //! Off by default. Disarmed, each hook reads one atomic and calls `next`. Arming takes effect at the
 //! next battle's start, so a battle is either tapped whole or not at all.
 
-mod commands; // lane B606 (mp-battle-drive): the commands of a battle, told and given
+mod allow; // lane B606 (mp-battle-drive): what another game may command
+mod commands; // lane B606: the commands of a battle, told and given
 mod drive; // lane B606: starting and playing a battle another game started
 mod fiend; // lane B611 (mp-battle-api): what a monster can do
 mod gate; // lane B606: whose turn it is to choose
@@ -45,8 +46,8 @@ use commands::EVENT_COMMAND;
 pub use commands::{BLOCK as COMMAND_BLOCK, Command, Reject, command, submit};
 use drive::{EVENT_ABANDONED, EVENT_BEGAN, EVENT_READY, EVENT_REFUSED};
 pub use drive::{Refusal, check as check_drive, go, hold, request as request_drive};
-use gate::EVENT_POINT;
 pub use fiend::{Move as FiendMove, moves as fiend_moves};
+use gate::{EVENT_POINT, EVENT_UNFIT};
 pub use gate::{SEATS, seats};
 pub use house::{enforce, enforced};
 pub use tables::data_hash;
@@ -307,7 +308,8 @@ pub struct Event {
     pub a: u32,
     pub b: u32,
     pub c: u32,
-    pub reserved: u32,
+    /// Lane B606: a menu point's number, for the kinds that have one; else 0.
+    pub point: u32,
 }
 
 /// The C ABI's sizes, which `FfxGame.BattleSync.cs` declares again (`BattleSyncInteropTests`).
@@ -326,7 +328,7 @@ struct Ring {
 impl Ring {
     const fn new() -> Self {
         const NONE: Event =
-            Event { seq: 0, kind: 0, battle: 0, update: 0, turn: 0, a: 0, b: 0, c: 0, reserved: 0 };
+            Event { seq: 0, kind: 0, battle: 0, update: 0, turn: 0, a: 0, b: 0, c: 0, point: 0 };
         Self { rows: [NONE; EVENTS], last: 0 }
     }
 
@@ -450,7 +452,7 @@ impl Recorder {
     }
 
     fn line(Unsaved { event, start, command, state }: &Unsaved) -> String {
-        let Event { battle, update, turn, a, b, c, .. } = *event;
+        let Event { battle, update, turn, a, b, c, point, .. } = *event;
         let line = match (event.kind, start.as_deref()) {
             (EVENT_START, Some((start, block))) => {
                 let level = flate2::Compression::default();
@@ -484,10 +486,14 @@ impl Recorder {
             }),
             (EVENT_POINT, _) => serde_json::json!({
                 "kind": "point", "battle": battle, "update": update, "turn": turn, "actor": a, "owner": b,
+                "point": point,
+            }),
+            (EVENT_UNFIT, _) => serde_json::json!({
+                "kind": "unfit", "battle": battle, "update": update, "turn": turn, "actor": a, "why": b, "point": point,
             }),
             (EVENT_COMMAND, _) => serde_json::json!({
                 "kind": "command", "battle": battle, "update": update, "turn": turn, "actor": a,
-                "from": (["menu", "queue", "here"][b.min(2) as usize]), "taken": c != 0,
+                "point": point, "from": (["menu", "queue", "here"][b.min(2) as usize]), "taken": c != 0,
                 "gil": command.map_or(0, |c| c.gil), "block": command.map(|c| hex(&c.block)),
             }),
             (EVENT_BEGAN, _) => serde_json::json!({
@@ -579,9 +585,14 @@ static STATE: Mutex<State> = Mutex::new(State {
 });
 
 impl State {
-    fn event(&mut self, kind: u32, update: u32, [a, b, c]: [u32; 3]) {
+    fn event(&mut self, kind: u32, update: u32, abc: [u32; 3]) {
+        self.event_at(kind, update, abc, 0);
+    }
+
+    /// An event of a turn's menu point (lane B606).
+    fn event_at(&mut self, kind: u32, update: u32, [a, b, c]: [u32; 3], point: u32) {
         let (battle, turn) = (self.start.battle, self.turn.turn);
-        let event = self.ring.push(Event { kind, battle, update, turn, a, b, c, ..Event::default() });
+        let event = self.ring.push(Event { seq: 0, kind, battle, update, turn, a, b, c, point });
         if self.recording {
             let start = (kind == EVENT_START).then(|| Box::new((self.start, self.block)));
             self.unsaved.push(Unsaved { event, start, command: None, state: None });
@@ -593,7 +604,7 @@ impl State {
         if !self.running {
             return;
         }
-        self.event(EVENT_COMMAND, update, [c.actor, c.from, c.taken]);
+        self.event_at(EVENT_COMMAND, update, [c.actor, c.from, c.taken], c.point);
         let c = Command { seq: self.ring.last, battle: self.start.battle, turn: self.turn.turn, ..c };
         self.commands.keep(c);
         if let Some(u) = self.unsaved.last_mut().filter(|u| u.event.seq == c.seq) {

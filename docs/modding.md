@@ -3750,7 +3750,7 @@ still agree. FFXU starts, holds and restores; the mod decides who plays whom and
 `options` is `{ own = true }` for this player's own word (a command for a `local` actor is refused without it, since it
 can only have come from another game) and `{ point = 2 }` for the actor's second menu point in that turn (a Switch out
 and in again makes one). Without `point` it is the first that has no command yet. **The first command for a menu point
-wins**; a second one is refused.
+wins**; a second one is refused. A command that comes early waits for its menu point.
 
 ### Events
 
@@ -3764,6 +3764,7 @@ Every event has `kind` and `battle` (0 while a host has not numbered it).
 | `turn` | `turn`, `actor`, `hash` | an actor's turn was accepted. Send the hash, and compare |
 | `menu` | `turn`, `actor`, `point`, `seat` | that turn needs a command, from who has the `seat` |
 | `local` | `turn`, `actor`, `point`, `block`, `gil` | this player chose in the game's menu. Send it to the others |
+| `unfit` | `turn`, `actor`, `point`, `why` | the command given for that menu point is none the actor could have been given then. It was not used: the game chose, in every game alike. Nothing is to be sent |
 | `ended` | `result` (`victory`, `escape`, `defeat`, `aborted`, `left`, `unknown`), `turn`, `hash` | the battle is over |
 | `restored` | `exit`, `spoils` (`gil`, `items[id]`, `ap[character]`) | a guest's own save is back, with what it won |
 | `fault` | `why` | the battle is shared no more. The player was told |
@@ -3798,7 +3799,8 @@ again, as the player can switch one on later: a host should `abort` then, or the
 
 **Other players are strangers.** FFXU checks a Start's every length and count, and of a command its length, its actor,
 its entries, the ids and the target slots; the actor must have a seat of another player, and the turn may be at most 64
-ahead. The mod checks what only it knows: that the sender is the one who has the seat, and that a Start came from the
+ahead. When its menu point comes, the command is held against the running battle: what the actor has, can pay for and can
+aim at. One that does not fit becomes the game's own choice, with an `unfit` event. The mod checks what only it knows: that the sender is the one who has the seat, and that a Start came from the
 host.
 
 **Not here yet:** the second parity rule (ParityV2), members who join a running battle, duels, and overdrive input: an

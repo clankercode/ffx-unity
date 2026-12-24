@@ -417,6 +417,12 @@ namespace FFXU.Modding
                     Text("block", Net.NetBytes.Text(e.Block));
                     Number("gil", e.Gil);
                     break;
+                case "unfit":
+                    Number("turn", e.Turn);
+                    Number("actor", e.Actor);
+                    Number("point", e.Point);
+                    Text("why", e.Text);
+                    break;
                 case "turn":
                     Number("turn", e.Turn);
                     Number("actor", e.Actor);

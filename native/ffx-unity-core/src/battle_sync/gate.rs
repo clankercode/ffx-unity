@@ -15,7 +15,11 @@
 //! from the actor's `+0xdf3`, which nothing else reads. For a seated monster the answer is no, so its turn comes to the
 //! menu point as a party member's does.
 //!
-//! **Order.** A command queued for the turn and actor wins ([`super::commands`]); without one the seat decides.
+//! **Order.** A command queued for this menu point wins ([`super::commands`]) if the actor could have been given it
+//! ([`super::allow`]); without one the seat decides. One that is refused is told and nothing takes its place.
+//!
+//! **Number.** An actor can come to a menu point more than once in a turn (switched out and in again), so each is
+//! numbered from 1 for its turn and actor, and a command is for one of them.
 //!
 //! **Handed back.** A turn that waited and is nobody else's any more is a party member's or a monster's: the first gets
 //! the player's window, the second the plain command, so that its own mind chooses. The window is never a monster's.
@@ -56,31 +60,37 @@ impl Owner {
     }
 }
 
-/// An event: a turn of a shared battle came to its menu point. `a` the actor, `b` its [`Owner`].
+/// An event: a turn of a shared battle came to its menu point. `a` the actor, `b` its [`Owner`], `point` its number.
 pub const EVENT_POINT: u32 = 8;
+/// An event: a queued command is none this actor could have been given, and was not used. `a` the actor, `b` why
+/// ([`super::allow::Unfit`]), `point` the menu point's number. The turn goes on as if it had not come.
+pub const EVENT_UNFIT: u32 = 11;
 
 pub(super) struct Gate {
     seats: [Owner; SEATS],
     /// The menu point the battle is at, until a command is chosen or given.
     point: Option<Point>,
+    /// The turn, and how many menu points each actor came to in it.
+    points: (u32, [u32; SEATS]),
     pub(super) queue: Queue,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Point {
-    turn: u32,
-    actor: u8,
+pub(super) struct Point {
+    pub(super) turn: u32,
+    pub(super) actor: u8,
+    /// From 1 for its turn and actor.
+    pub(super) number: u32,
     /// No window is open for it.
     waits: bool,
 }
 
 impl Gate {
-    pub(super) const NEW: Self = Self { seats: [Owner::Game; SEATS], point: None, queue: Queue::NEW };
+    pub(super) const NEW: Self = Self { seats: [Owner::Game; SEATS], point: None, points: (0, [0; SEATS]), queue: Queue::NEW };
 
     /// A battle is over: nothing waits, and the seats stay for the next one.
     pub(super) fn end(&mut self) {
-        self.point = None;
-        self.queue.clear();
+        *self = Self { seats: self.seats, ..Self::NEW };
     }
 
     /// The seats and the commands go, a waiting turn stays: [`look_again`] hands it back.
@@ -93,9 +103,44 @@ impl Gate {
         self.point.is_some_and(|p| p.waits)
     }
 
-    /// The player chose for `actor` in the menu.
-    pub(super) fn chosen(&mut self, actor: u8) {
-        self.point.take_if(|p| p.actor == actor);
+    /// The player chose for `actor` in the menu; the menu point's number, 0 when it was none of a shared battle.
+    pub(super) fn chosen(&mut self, actor: u8) -> u32 {
+        if self.point.is_some_and(|p| p.actor == actor) { self.close() } else { 0 }
+    }
+
+    /// The menu point has its command. What else was queued for it came too late.
+    fn close(&mut self) -> u32 {
+        let Some(p) = self.point.take() else { return 0 };
+        self.queue.drop_for(&p);
+        p.number
+    }
+
+    /// `actor` stands at a menu point in `turn`: a new one, or the same again (its window opens after all). And whether
+    /// it is new.
+    fn arrive(&mut self, turn: u32, actor: u8) -> (Point, bool) {
+        let waits = self.waits(actor);
+        let same = self.point.filter(|p| (p.turn, p.actor) == (turn, actor));
+        let number = same.map_or_else(|| self.count(turn, actor), |p| p.number);
+        let point = Point { turn, actor, number, waits };
+        self.point = Some(point);
+        (point, same.is_none())
+    }
+
+    fn count(&mut self, turn: u32, actor: u8) -> u32 {
+        if self.points.0 != turn {
+            self.points = (turn, [0; SEATS]);
+        }
+        self.points.1.get_mut(usize::from(actor)).map_or(1, |n| {
+            *n += 1;
+            *n
+        })
+    }
+
+    /// How many of the actor's menu points in the running `turn` are over.
+    pub(super) fn over(&self, turn: u32, actor: u8) -> u32 {
+        let came = if self.points.0 == turn { self.points.1[usize::from(actor)] } else { 0 };
+        let open = self.point.is_some_and(|p| (p.turn, p.actor) == (turn, actor));
+        came - u32::from(open && came > 0)
     }
 
     fn owner(&self, actor: u8) -> Owner {
@@ -153,28 +198,36 @@ fn on_menu_point(e: &mut Exec, args: &Args, next: Next) -> Ret {
     #[allow(clippy::cast_possible_truncation)] // an actor's slot
     let actor = args.arg(Conv::Cdecl, 0) as u8;
     let turn = lock().turn.turn;
-    let (told, waits, given) = {
+    let (point, new, owner, given) = {
         let mut d = drive();
         if d.battle.is_none() {
             drop(d);
             return next.call(e, args);
         }
-        let waits = d.gate.waits(actor);
-        // looked at anew: the point was told
-        let again = d.gate.point.is_some_and(|p| (p.turn, p.actor) == (turn, actor));
-        let given = d.gate.queue.take(turn, actor);
-        d.gate.point = given.is_none().then_some(Point { turn, actor, waits });
-        ((!again).then(|| d.gate.owner(actor)), waits, given)
+        let (point, new) = d.gate.arrive(turn, actor);
+        (point, new, d.gate.owner(actor), d.gate.queue.take(&point))
     };
-    if let Some(owner) = told {
+    if new {
         let update = e.shared().clock.frame();
-        tell(|s| s.event(EVENT_POINT, update, [u32::from(actor), owner as u32, 0]));
+        tell(|s| s.event_at(EVENT_POINT, update, [u32::from(actor), owner as u32, 0], point.number));
     }
-    if let Some(command) = given {
-        commands::apply(e, &command, commands::FROM_QUEUE);
-        return Ret::eax(1);
+    if given.is_some_and(|c| give(e, &point, &c)) || point.waits { Ret::eax(1) } else { next.call(e, args) }
+}
+
+/// Gives a queued command to the game, if it is one the actor could have been given; else says why not.
+fn give(e: &mut Exec, point: &Point, command: &commands::Given) -> bool {
+    let fit = commands::fit(&mut e.mem(), command);
+    match fit {
+        Ok(()) => {
+            change(|d| d.gate.close());
+            commands::apply(e, command, commands::FROM_QUEUE, point.number);
+        }
+        Err(why) => {
+            let update = e.shared().clock.frame();
+            tell(|s| s.event_at(EVENT_UNFIT, update, [u32::from(point.actor), why as u32, 0], point.number));
+        }
     }
-    if waits { Ret::eax(1) } else { next.call(e, args) }
+    fit.is_ok()
 }
 
 /// The game's input step: a turn at its menu point is looked at anew before it.
@@ -187,9 +240,9 @@ fn on_input_step(e: &mut Exec, args: &Args, next: Next) -> Ret {
 
 /// What a turn at its menu point gets after all.
 enum Then {
-    Command(commands::Given),
+    Command(Point, commands::Given),
     /// Handed back to a monster: its own mind chooses.
-    Plain(u8),
+    Plain(Point),
     /// Handed back to the player, or given to them.
     Window(u8),
 }
@@ -207,9 +260,8 @@ fn look_again(e: &mut Exec) {
         if d.battle.is_none() {
             // not a shared battle any more: no seat counts and no command is taken, whatever was set since
             d.gate.point = None;
-        } else if let Some(command) = d.gate.queue.take(turn, point.actor) {
-            d.gate.point = None;
-            return Some(Then::Command(command));
+        } else if let Some(command) = d.gate.queue.take(&point) {
+            return Some(Then::Command(point, command));
         } else if d.gate.waits(point.actor) {
             return None;
         }
@@ -218,13 +270,18 @@ fn look_again(e: &mut Exec) {
         }
         if MONSTERS.contains(&usize::from(point.actor)) {
             d.gate.point = None;
-            return Some(Then::Plain(point.actor));
+            return Some(Then::Plain(point));
         }
         Some(Then::Window(point.actor))
     });
     match then {
-        Some(Then::Command(command)) => commands::apply(e, &command, commands::FROM_QUEUE),
-        Some(Then::Plain(actor)) => commands::apply(e, &commands::Given::plain(turn, actor), commands::FROM_HERE),
+        Some(Then::Command(point, command)) => {
+            give(e, &point, &command);
+        }
+        Some(Then::Plain(point)) => {
+            let plain = commands::Given::plain(turn, point.actor, point.number);
+            commands::apply(e, &plain, commands::FROM_HERE, point.number);
+        }
         // the game's call again, through the table
         Some(Then::Window(actor)) => {
             let _ = e.call_cdecl(SET_BTL_ACTIVE_CHR, &[u32::from(actor)]);
