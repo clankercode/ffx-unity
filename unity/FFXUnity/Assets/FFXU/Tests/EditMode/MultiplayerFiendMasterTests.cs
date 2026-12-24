@@ -1320,20 +1320,22 @@ function game(players, host, masters, take_turns) return assert(Seats.new(Seats.
         /// What is set aside for the battle's window goes by who has fiends in the battle, not by the room's mode: a guest in a Co-op
         /// room takes a Start that gives players fiends too, though FFXU's own host sends none. Until the Start is read nobody knows, and
         /// the frame that reads it may draw it. Eight players, the most there are, and so fast that the first drawing has a turn in it.
+        /// The battle's beginning, which finds out who has them, keeps to its own price: it is dearest when one player has them all.
         /// </summary>
         [TestCase("Co-op", false, 2750)]
         [TestCase("Co-op", true, 2750)]
         [TestCase("Co-op, but the Start has fiends", false, 4100)]
         [TestCase("Co-op, but the Start has fiends", true, 4100)]
         [TestCase("Fiend Master", false, 4100)]
+        [TestCase("Fiend Master, one has them all", false, 4100)]
         [TestCase("Fiend Master, but nobody wants the fiends", true, 2750)]
         public void TheBattlesWindowIsPricedByWhoHasFiendsInTheBattle(string what, bool takeTurns, double price)
         {
             const int fps = 60;
             using var t = Crowd("{\"turn_timeout_s\":10,\"take_turns\":" + (takeTurns ? "true}" : "false}"), false, 0,
                 p => (p.Game.Turns, p.Game.TurnFrames) = (100000, 6), what.StartsWith("Co-op") ? CoopMode : FiendMode);
-            if (what.EndsWith("nobody wants the fiends"))
-                foreach (uint id in Others) t.ToAll(FakeRelay.MemberUpdated(new FakeRelay.Member(id, "Player with a long name no " + id)));
+            if (what.StartsWith("Fiend Master, "))
+                foreach (uint id in Others.Skip(what.EndsWith("one has them all") ? 1 : 0)) t.ToAll(FakeRelay.MemberUpdated(new FakeRelay.Member(id, "Player with a long name no " + id)));
             if (what.EndsWith("the Start has fiends"))
                 t["Tidus"].Mod.Script.DoString(@"local S = require('lib.seats') local plan = S.plan
                     S.plan = function(players, host)
@@ -1342,6 +1344,7 @@ function game(players, host, masters, take_turns) return assert(Seats.new(Seats.
                       return plan(players, host, masters)
                     end");
             var windows = t.Players.Select(Drawing).ToList();
+            var begins = Count(t["Tidus"], "lib.battle", "begins");
             t.Frames(20);
             t["Tidus"].Game.Encounter();
             double poses = 0;
@@ -1354,10 +1357,12 @@ function game(players, host, masters, take_turns) return assert(Seats.new(Seats.
                 Walk(t, fps, ref poses, frame);
             }
             var drawn = windows.Select(x => x()).ToArray();
-            TestContext.Out.WriteLine($"{what}, take turns {takeTurns}: turn {t["Tidus"].Game.Turn}, set aside {string.Join(" ", drawn.Select(x => x.Set))}, beyond it {string.Join(" ", drawn.Select(x => x.Beyond))}, most steps {string.Join(" ", t.Players.Select(p => p.MostSteps))}");
+            double beginning = begins("begins");
+            TestContext.Out.WriteLine($"{what}, take turns {takeTurns}: turn {t["Tidus"].Game.Turn}, to begin {beginning}, set aside {string.Join(" ", drawn.Select(x => x.Set))}, beyond it {string.Join(" ", drawn.Select(x => x.Beyond))}, most steps {string.Join(" ", t.Players.Select(p => p.MostSteps))}");
             Assert.That(t["Tidus"].Game.Turn, Is.GreaterThan(5), "it goes on");
             Assert.That(drawn.Select(x => x.Beyond), Is.All.LessThanOrEqualTo(0), "what is set aside is enough");
             Assert.That(drawn.Select(x => x.Set), Is.All.EqualTo(price), "main.lua's DRAWING_BATTLE and DRAWING_FIENDS");
+            if (!what.EndsWith("the Start has fiends")) Assert.That(beginning, Is.InRange(8800, 10200), "lib/battle.lua's TAKE.starting");
             foreach (var p in t.Players) Assert.That((p.Game.Shared, p.MostSteps < MostInAFrame), Is.EqualTo((true, true)), p.Name + ": " + p.MostSteps);
         }
 

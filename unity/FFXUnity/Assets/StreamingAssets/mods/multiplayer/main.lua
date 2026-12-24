@@ -559,7 +559,10 @@ local function read_messages(work, most_work, all_work)
 end
 
 -- What the battle's window takes now. It goes by who has fiends in the battle, whatever the room's mode: a Start says that.
-local function battle_costs() return battle.now and battle.now.fiends and DRAWING_FIENDS or DRAWING_BATTLE end
+local function battle_costs()
+  local seats = battle.now and battle.now.seats
+  return seats and seats.commanded and DRAWING_FIENDS or DRAWING_BATTLE
+end
 
 local busy = false
 
