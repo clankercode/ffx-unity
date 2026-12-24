@@ -46,6 +46,8 @@ local CHAT_ROWS, CHAT_LISTING = 8, 4500
 local WRITING = 4500
 -- To take what a blocked name said out of one scope, which may hold 200 lines.
 local SWEEPING = 6800
+-- After loading, the names blocked are counted so many a frame, which takes this.
+local BLOCKS_A_FRAME, COUNTING = 64, 3000
 -- With this many messages waiting to be read besides chat lines, or this long a queue, no more are taken. A room may say more
 -- than a slow frame rate can read, and lines that kept the rest from being taken would fill the link until it closes: so with
 -- LINES of them waiting (a join brings 130 at most) the next are let go as they come, and the window says so.
@@ -585,7 +587,10 @@ ffxu.on("frame", function()
     local less = behind >= PATIENCE and math.min(put_off + owed, TAKE_WORK) or 0
     if less > 0 then behind = 0 end
     local unswept = next(talk.unswept)
-    if unswept then
+    if talk.uncounted then
+      work = COUNTING
+      talk:count_blocks(BLOCKS_A_FRAME)
+    elseif unswept then
       work = SWEEPING
       talk:sweep(talk.unswept[chat_ui.scope] and chat_ui.scope or unswept)
     elseif talk.granted and chat_ui.jobs[1] then
@@ -625,7 +630,10 @@ ffxu.on("frame", function()
       end
       if next(chat_ui.bubbles) then chat_ui:float(now) end
     end
-  else busy = false end
+  else
+    busy = false
+    if talk.uncounted then talk:count_blocks(BLOCKS_A_FRAME) end
+  end
   -- (what came just now is drawn at once when that fits, and else as soon as a frame has set the work aside for it)
   if draws or not chats and not busy and work + window <= MOST_WORK and lobby:due(now) then lobby:draw(now)
   elseif chats then chat_ui:draw(now) end
