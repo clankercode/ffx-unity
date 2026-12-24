@@ -7,6 +7,7 @@ using FFXU.Runtime.Field;
 using FFXU.Runtime.UI;
 using NUnit.Framework;
 using UnityEngine;
+using UnityEngine.UIElements;
 
 public sealed class RemoteFigureTests
 {
@@ -184,6 +185,60 @@ public sealed class RemoteFigureTests
             Assert.That(RemoteFigureTagCover.Menu(ref last, null, dt), Is.Zero);
         }
         finally { menu.Dispose(); }
+    }
+
+    private static int OrderOf(System.Type type) =>
+        ((DefaultExecutionOrder)System.Attribute.GetCustomAttribute(type, typeof(DefaultExecutionOrder))).order;
+
+    [Test]
+    public void APoseAModPassesOnIsDrawnInTheSameFrame()
+    {
+        // drawn before the mods, the first pose of a new room showed its figure a frame after the room
+        int stage = OrderOf(typeof(RemoteFigureStage));
+        Assert.That(stage, Is.GreaterThan(OrderOf(typeof(FFXU.Modding.ModRuntime))), "after the mods passed their poses on");
+        Assert.That(stage, Is.GreaterThan(OrderOf(typeof(StateView3D))), "after the room and its camera");
+        Assert.That(stage, Is.GreaterThan(OrderOf(typeof(FFXU.Runtime.Cameras.CameraModes))), "after the player's camera");
+        Assert.That(stage, Is.LessThan(OrderOf(typeof(RemoteFigureTagCover))), "before the tags are dimmed");
+
+        // the frame: the player stands in room 21, the old room's poses are held, then the mod passes on the first of 21
+        double clock = 5000;
+        RemoteFigures.ClockForTest = () => clock;
+        var f = Make();
+        Pose(f, 20, 4900);
+        Assert.That(RemoteFigures.Shown(f, Field(21)), Is.False, "nothing of the old room is shown in the new one");
+        var first = new RemotePose { T = 5000, Room = 21, X = 7f, Gait = 0f };
+        Assert.That(f.Playout.Push(first, RemoteFigures.NowMs, out string why), Is.True, why);
+        Assert.That(RemoteFigures.Shown(f, Field(21)), Is.True);
+        Assert.That(f.Playout.Sample(RemoteFigures.NowMs, out var s), Is.True, "one pose is enough, at the time it came");
+        Assert.That(s.Position.x, Is.EqualTo(7f));
+        Assert.That(s.Snapped, Is.True, "not on the way from its place in the old room");
+    }
+
+    [Test]
+    public void ATagHasItsSizeBeforeItIsFirstSeenAndKeepsItHidden()
+    {
+        using var host = new FFXU.Tests.BattleMenuListFitTests.LayoutHost();
+        var tag = new RemoteFigureLabel(host.Root);
+        tag.Look("Rikku", new Color32(255, 170, 51, 255));
+        host.LayoutAt(1280, 720, 1f);
+        Assert.That(tag.Seen, Is.False);
+        var size = tag.Size;
+        Assert.That(size.x, Is.GreaterThan(20f), "laid out before its figure comes: it can be placed in the figure's first frame");
+        Assert.That(size.y, Is.GreaterThan(10f));
+        Assert.That(host.Root.Q<Label>().resolvedStyle.visibility,
+            Is.EqualTo(Visibility.Hidden), "and nothing of it is drawn");
+
+        tag.See(true);
+        host.LayoutAt(1280, 720, 1f);
+        Assert.That(tag.Size, Is.EqualTo(size));
+        Assert.That(host.Root.Q<Label>().resolvedStyle.visibility,
+            Is.EqualTo(Visibility.Visible));
+
+        tag.See(false); // a room load, a menu, a battle
+        host.LayoutAt(1280, 720, 1f);
+        Assert.That(tag.Size, Is.EqualTo(size), "hidden, it keeps its size for the frame it comes back in");
+        tag.Remove();
+        Assert.That(host.Root.Q<Label>(), Is.Null);
     }
 
     [Test]
