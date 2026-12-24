@@ -115,7 +115,8 @@ namespace FFXU.Tests
         }
 
         private static readonly ModUiConfirm.Keys Confirm = new ModUiConfirm.Keys { Confirm = true }, CancelKey = new ModUiConfirm.Keys { Cancel = true },
-            Left = new ModUiConfirm.Keys { Left = true }, Right = new ModUiConfirm.Keys { Right = true }, Toggle = new ModUiConfirm.Keys { Toggle = true };
+            Left = new ModUiConfirm.Keys { Left = true }, Right = new ModUiConfirm.Keys { Right = true }, Toggle = new ModUiConfirm.Keys { Toggle = true },
+            Up = new ModUiConfirm.Keys { Up = true }, Down = new ModUiConfirm.Keys { Down = true };
 
         // ---- the handler the player caused ---------------------------------------------------------------------------------
 
@@ -378,6 +379,51 @@ namespace FFXU.Tests
             Assert.That(s.Box.Open, Is.True);
             s.Down(s.Layer);
             Assert.That(s.Log.Last(), Is.EqualTo("no"));
+        }
+
+        private const string LongWords = ", text = ('line\\n'):rep(150) .. 'the end'";
+        private static ScrollView Scroll(Stage s) => s.Layer.Q<ScrollView>("mod-question-scroll");
+
+        [Test]
+        public void UpAndDownReadALongTextToItsEndBeforeAnyAnswer()
+        {
+            using var s = new Stage();
+            s.Ask(LongWords);
+            var scroll = Scroll(s);
+            var text = s.Layer.Q("mod-question-text");
+            Assert.That(text.worldBound.yMax, Is.GreaterThan(scroll.contentViewport.worldBound.yMax + 200f), "it does not fit");
+            int Press(ModUiConfirm.Keys key)
+            {
+                int moved = 0;
+                for (float before = float.NaN; !before.Equals(scroll.scrollOffset.y) && moved < 1000; moved++) { before = scroll.scrollOffset.y; s.Tick(key); }
+                return moved - 1;
+            }
+            Assert.That(Press(Down), Is.InRange(5, 150), "presses to the end");
+            Assert.That(text.worldBound.yMax, Is.LessThanOrEqualTo(scroll.contentViewport.worldBound.yMax + 1f), "the last line is in view");
+            Assert.That((s.Box.Open, s.Marked, s.Log.Count), Is.EqualTo((true, "cancel", 0)), "reading answers nothing and moves no mark");
+            Assert.That(Press(Up), Is.InRange(5, 150));
+            Assert.That(scroll.scrollOffset.y, Is.EqualTo(0f));
+            s.Tick(new ModUiConfirm.Keys { Down = true, Up = true });
+            Assert.That(scroll.scrollOffset.y, Is.EqualTo(0f), "both are none");
+            s.Tick(new ModUiConfirm.Keys { Down = true, Right = true });
+            Assert.That((scroll.scrollOffset.y > 0f, s.Marked), Is.EqualTo((true, "ok")), "a stick held aslant does both");
+            s.Tick(new ModUiConfirm.Keys { Down = true, Confirm = true });
+            Assert.That(s.Log.Last(), Is.EqualTo("yes"), "a held Down does not swallow the answer");
+            s.Ask(LongWords);
+            Assert.That(scroll.scrollOffset.y, Is.EqualTo(0f), "the next one starts at its top");
+        }
+
+        [Test]
+        public void ATextThatFitsDoesNotScroll()
+        {
+            using var s = new Stage();
+            foreach (string words in new[] { "", ", text = 'Short.'" })
+            {
+                s.Ask(words);
+                for (int i = 0; i < 3; i++) s.Tick(Down);
+                Assert.That((Scroll(s).scrollOffset.y, s.Box.Open, s.Marked), Is.EqualTo((0f, true, "cancel")));
+                s.Tick(CancelKey);
+            }
         }
 
         // a list acts on the press, so the second press of a double click on its row lands on the box
@@ -677,6 +723,9 @@ namespace FFXU.Tests
                 Assert.That(_pad[button].wasPressedThisFrame, Is.True, button + " went down in this frame");
             }
 
+            /// <summary>The pad as it is in the next frame.</summary>
+            internal void HoldPad(GamepadState state) { Frame(); InputState.Change(_pad, state, InputUpdateType.Editor); }
+
             internal void Poll() => _feed.Poll(_native, Game.Focused, Game.Captured, ++_update);
             internal bool GameHas(Key key) => _feed.SentKeyForTest(ScanCode.Of(key).Value);
 
@@ -732,6 +781,37 @@ namespace FFXU.Tests
             d.On.Box.Tick(false);
             Assert.That(d.On.Box.Open, Is.EqualTo(does != "cancel"));
             if (does != "cancel") Assert.That(d.On.Marked, Is.EqualTo(does == "ok" ? "ok" : "cancel"));
+        }
+
+        [TestCase("arrow")]
+        [TestCase("d-pad")]
+        [TestCase("left stick")]
+        [TestCase("right stick")]
+        public void TheKeyboardAndThePadScrollAndHoldingGoesOn(string with)
+        {
+            using var d = new Devices();
+            d.On.Ask(LongWords);
+            var scroll = Scroll(d.On);
+            void Frame(float y)
+            {
+                if (with == "arrow") { if (y == 0f) d.Hold(); else d.Hold(y < 0f ? Key.DownArrow : Key.UpArrow); }
+                else if (with == "d-pad") d.HoldPad(y == 0f ? new GamepadState() : new GamepadState().WithButton(y < 0f ? GamepadButton.DpadDown : GamepadButton.DpadUp));
+                else d.HoldPad(with == "left stick" ? new GamepadState { leftStick = new Vector2(0f, y) } : new GamepadState { rightStick = new Vector2(0f, y) });
+                d.On.Now += 1.0 / 60;
+                d.On.Box.Tick(false);
+            }
+            Frame(0f);
+            Frame(-1f);
+            float one = scroll.scrollOffset.y;
+            Assert.That(one, Is.GreaterThan(10f), "a line or two at the press");
+            for (int i = 0; i < 60; i++) Frame(-1f);
+            float held = scroll.scrollOffset.y;
+            Assert.That(held, Is.InRange(one * 5f, one * 40f), "held for a second it goes on, at the menus' own pace");
+            for (int i = 0; i < 30; i++) Frame(0f);
+            Assert.That(scroll.scrollOffset.y, Is.EqualTo(held), "let go, it stops");
+            Frame(1f);
+            Assert.That(scroll.scrollOffset.y, Is.EqualTo(held - one).Within(0.01f), "and up again");
+            Assert.That((d.On.Box.Open, d.On.Marked), Is.EqualTo((true, "cancel")));
         }
 
         [Test]

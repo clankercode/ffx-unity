@@ -142,9 +142,11 @@ namespace FFXU.Modding
         /// <summary>Presses are not heard for this long: a list acts on the press, so the second of a double click lands here.</summary>
         internal const double DoubleClickSeconds = 0.35;
         private const float CardWidth = 520f, CardMinWidth = 320f, ButtonMinWidth = 96f;
+        /// <summary>How far one press of Up or Down moves a text that does not fit: two lines or three.</summary>
+        private const float ScrollStep = 48f;
 
         /// <summary>What the player pressed this frame.</summary>
-        internal struct Keys { internal bool Left, Right, Toggle, Confirm, Cancel; }
+        internal struct Keys { internal bool Left, Right, Toggle, Confirm, Cancel, Up, Down; }
 
         private readonly ModPlayerHandler _player;
         private readonly Action<string, DynValue, string> _call;
@@ -167,6 +169,7 @@ namespace FFXU.Modding
         private ModUiQuestion _question;
         private string _mod;
         private bool _onOk, _cancelling;
+        private MenuRepeatDirections _scrollRepeat;
         private double _askedAt;
         private int _askedFrame = -1, _closedFrame = -1;
         private GameHost _held;
@@ -224,6 +227,7 @@ namespace FFXU.Modding
             _text.text = ModPlainText.Lines(question.Text, MostOf("text"));
             _text.style.display = _scroll.style.display = _text.text.Length > 0 ? DisplayStyle.Flex : DisplayStyle.None;
             _scroll.scrollOffset = Vector2.zero;
+            _scrollRepeat.Reset();
             _ok.text = Or(ModPlainText.OneLine(question.Ok, MostOf("ok")), "OK");
             _cancel.text = Or(ModPlainText.OneLine(question.Cancel, MostOf("cancel")), "Cancel");
             Place();
@@ -255,6 +259,7 @@ namespace FFXU.Modding
             KeepFocus();
             if (_askedFrame == ModKeys.Frame) return; // the press that opened it
             var keys = ReadKeys();
+            if (keys.Up != keys.Down) Scroll(keys.Down ? ScrollStep : -ScrollStep);
             if (keys.Cancel) Answer(false);
             else if (keys.Left || keys.Right || keys.Toggle) Mark(!keys.Left && (keys.Right || !_onOk));
             else if (keys.Confirm) Answer(_onOk);
@@ -276,12 +281,20 @@ namespace FFXU.Modding
         /// <summary>The keys of FFXU's menus, while nothing else has the keyboard (the bug report's box, another program).</summary>
         internal Keys ReadDevices()
         {
-            if (!FfxuKeys.WindowFocused(Host) || !FfxuKeys.ScreenInputFree()) return default;
+            if (!FfxuKeys.WindowFocused(Host) || !FfxuKeys.ScreenInputFree()) { _scrollRepeat.Reset(); return default; }
             var k = FfxuKeys.ScreenKeyboard();
             var p = FfxuKeys.ScreenPad();
-            int pad = GameInput.FreshPadDirMask(p); // 4 left, 8 right
+            int pad = GameInput.FreshPadDirMask(p); // 1 up, 2 down, 4 left, 8 right
+            // up and down repeat while they are held, as in FFXU's menus; the right stick scrolls too, as it does in the windows
+            float stick = p != null ? p.rightStick.ReadValue().y : 0f;
+            int held = GameInput.HeldPadDirMask(p) & 3 | (stick > 0.55f || k?.upArrowKey.isPressed == true ? 1 : 0)
+                | (stick < -0.55f || k?.downArrowKey.isPressed == true ? 2 : 0);
+            int fresh = pad & 3 | (k?.upArrowKey.wasPressedThisFrame == true ? 1 : 0) | (k?.downArrowKey.wasPressedThisFrame == true ? 2 : 0);
+            int scroll = _scrollRepeat.StepMask(held, fresh, Clock());
             return new Keys
             {
+                Up = (scroll & 1) != 0,
+                Down = (scroll & 2) != 0,
                 Left = (pad & 4) != 0 || k?.leftArrowKey.wasPressedThisFrame == true,
                 Right = (pad & 8) != 0 || k?.rightArrowKey.wasPressedThisFrame == true,
                 Toggle = k?.tabKey.wasPressedThisFrame == true,
@@ -299,6 +312,15 @@ namespace FFXU.Modding
             if (_held != null) _held.Capture(this, false);
             _held = on ? Host : null;
             if (_held != null) _held.Capture(this, true);
+        }
+
+        /// <summary>Moves a text that does not fit. Never by more than is in view, so no line is passed over.</summary>
+        private void Scroll(float by)
+        {
+            float view = _scroll.contentViewport.layout.height, over = _scroll.contentContainer.layout.height - view;
+            if (!(over > 0f)) return; // it fits, or there is none (then the sizes are no numbers)
+            by = Mathf.Clamp(by, -view, view);
+            _scroll.scrollOffset = new Vector2(0f, Mathf.Clamp(_scroll.scrollOffset.y + by, 0f, over));
         }
 
         private void Mark(bool ok)
