@@ -115,19 +115,75 @@ public sealed class RemoteFigureTests
         // a Remastered room is held black until its plants are ready. The black lies over the figures, which are ready under it
         // and come with the room; the tags lie over the black and are taken off until it lifts
         var tags = new UnityEngine.UIElements.VisualElement();
-        bool covered = false;
-        float Seen() => tags.style.opacity.value;
+        float seen = 1f;
+        RemoteFigureStage.CoverTags(tags, RemoteFigureTagCover.Cover(true, 0f, 0f, 0f), ref seen);
+        Assert.That(tags.style.opacity.value, Is.Zero);
+        Assert.That(RemoteFigures.FieldShows(Field()), Is.True, "else the figures would come a frame after the room");
+        RemoteFigureStage.CoverTags(tags, RemoteFigureTagCover.Cover(false, 0f, 0f, 0f), ref seen);
+        Assert.That(tags.style.opacity.value, Is.EqualTo(1f), "and come with the room");
+    }
+
+    /// <summary>A game update in which the game's fade from black covers the picture by <paramref name="alpha"/>.</summary>
+    private static FFXU.Api.Snapshot FadeIn(float alpha)
+    {
+        var s = new FFXU.Api.Snapshot();
+        if (alpha > 0f) s.Effects.Filters.Add(new FFXU.Api.ScreenFilter { Slot = 4, Active = true, Drawn = true, Mode = 2, Alpha = alpha });
+        return s;
+    }
+
+    [Test]
+    public void TagsComeUpWithTheRoomInTheGamesFadeFromBlack()
+    {
+        // 15 updates of fade, three drawn frames each: the tags are seen as far as the room is, and rise in every frame
+        var tags = new UnityEngine.UIElements.VisualElement();
+        float seen = 1f, last = -1f;
+        for (int i = 0; i < 15; i++)
+        {
+            var was = FadeIn(1f - i / 15f);
+            var now = FadeIn(1f - (i + 1) / 15f);
+            for (int k = 0; k < 3; k++)
+            {
+                float black = 1f - (i + k / 3f) / 15f;
+                RemoteFigureStage.CoverTags(tags,
+                    RemoteFigureTagCover.Cover(false, RemoteFigureTagCover.Fade(was, now, k / 3f, false), 0f, 0f), ref seen);
+                float opacity = tags.style.opacity.value;
+                Assert.That(opacity, Is.EqualTo(1f - black).Within(1e-4f), "update " + i + " frame " + k);
+                Assert.That(opacity, Is.GreaterThan(last), "update " + i + " frame " + k);
+                last = opacity;
+            }
+        }
+        RemoteFigureStage.CoverTags(tags, RemoteFigureTagCover.Cover(false, RemoteFigureTagCover.Fade(FadeIn(0f), FadeIn(0f), 0.5f, false), 0f, 0f), ref seen);
+        Assert.That(tags.style.opacity.value, Is.EqualTo(1f), "the fade is over");
+        Assert.That(RemoteFigureTagCover.Fade(FadeIn(0f), FadeIn(1f), 0.1f, true), Is.EqualTo(1f), "nothing is blended across a cut");
+        Assert.That(RemoteFigureTagCover.Fade(null, FadeIn(0.4f), 0.1f, false), Is.EqualTo(0.4f).Within(1e-5f), "the first update");
+        Assert.That(RemoteFigureTagCover.Cover(false, 0.2f, 0.7f, 0f), Is.EqualTo(0.7f), "the effects' own black");
+    }
+
+    [Test]
+    public void TagsComeBackAsTheGlassOfAClosedMenuEasesOut()
+    {
+        var menu = new PcMenuBackdrop(new UnityEngine.UIElements.VisualElement());
         try
         {
-            FFXU.Runtime.Effects.ScreenFilterView.HoldBlack = true;
-            RemoteFigureStage.CoverTags(tags, ref covered);
-            Assert.That(Seen(), Is.Zero);
-            Assert.That(RemoteFigures.FieldShows(Field()), Is.True, "else the figures would come a frame after the room");
-            FFXU.Runtime.Effects.ScreenFilterView.HoldBlack = false;
-            RemoteFigureStage.CoverTags(tags, ref covered);
-            Assert.That(Seen(), Is.EqualTo(1f), "and come with the room");
+            menu.EaseOutForTest(1f);
+            PcMenuBackdrop? last = null;
+            const float dt = 1f / 60f;
+            Assert.That(RemoteFigureTagCover.Cover(false, 0f, 0f, RemoteFigureTagCover.Menu(ref last, menu, 0f)), Is.EqualTo(1f), "open");
+            float cover = 1f;
+            int frames = 0;
+            for (; frames < 60 && last != null; frames++)
+            {
+                float now = RemoteFigureTagCover.Cover(false, 0f, 0f, RemoteFigureTagCover.Menu(ref last, null, dt));
+                Assert.That(now, Is.LessThan(cover), "frame " + frames);
+                cover = now;
+                menu.EaseOutForTest(PcMenuBackdrop.Step(menu.GlassFade, menu.GlassTarget, dt)); // as the backdrop does before the frame is drawn
+                Assert.That(now, Is.EqualTo(PcMenuBackdrop.Ease(menu.GlassFade)).Within(1e-5f), "the glass of this frame, not of the last");
+            }
+            Assert.That(cover, Is.Zero);
+            Assert.That(frames, Is.EqualTo(Mathf.CeilToInt(PcMenuBackdrop.FadeSeconds / dt)).Within(1), "over when the glass is gone");
+            Assert.That(RemoteFigureTagCover.Menu(ref last, null, dt), Is.Zero);
         }
-        finally { FFXU.Runtime.Effects.ScreenFilterView.HoldBlack = false; }
+        finally { menu.Dispose(); }
     }
 
     [Test]

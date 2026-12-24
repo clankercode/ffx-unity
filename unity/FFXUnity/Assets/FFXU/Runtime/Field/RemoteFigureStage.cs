@@ -432,22 +432,23 @@ namespace FFXU.Runtime.Field
 
         // ---- the name tags -----------------------------------------------------------------------------------------
 
-        private bool _tagsCovered;
+        /// <summary>The opacity the tags' layer was last given.</summary>
+        private float _tagsSeen = 1f;
 
         /// <summary>
-        /// Takes every tag off the picture while a Remastered room is held black until its plants are ready. The figures
-        /// stay posed: the black lies over them, and they come with the room in the frame it lifts.
+        /// Dims every tag by as much as the picture under it is covered (<paramref name="cover"/>, 0 to 1), and takes them off
+        /// under a full cover. The figures stay posed: the cover lies over them, and they come with the room as it lifts.
         /// </summary>
-        internal static void CoverTags(VisualElement? tags, ref bool covered)
+        internal static void CoverTags(VisualElement? tags, float cover, ref float seen)
         {
-            bool black = Effects.ScreenFilterView.HoldBlack;
-            if (tags == null || black == covered) return;
-            covered = black;
-            tags.style.opacity = black ? 0f : 1f; // not visibility: a tag's own would show it all the same
+            float now = 1f - Mathf.Clamp01(cover);
+            if (tags == null || now == seen) return;
+            seen = now;
+            tags.style.opacity = now; // not visibility: a tag's own would show it all the same
         }
 
-        /// <summary>Called by <see cref="RemoteFigureTagCover"/>, when the frame's hold is decided.</summary>
-        internal void CoverTags() => CoverTags(_tags, ref _tagsCovered);
+        /// <summary>Called by <see cref="RemoteFigureTagCover"/>, when the frame's covers are decided.</summary>
+        internal void CoverTags(float cover) => CoverTags(_tags, cover, ref _tagsSeen);
 
         /// <summary>From the top of the hair to the tag (world units): room for the step's bob.</summary>
         private const float TagGap = 1f;
@@ -598,7 +599,7 @@ namespace FFXU.Runtime.Field
             _tags.style.position = Position.Absolute;
             _tags.style.left = _tags.style.top = _tags.style.right = _tags.style.bottom = 0;
             root.Insert(0, _tags);
-            _tagsCovered = false;
+            _tagsSeen = 1f;
             for (int i = 0; i < _views.Count; i++)
             {
                 var v = _views[i];
