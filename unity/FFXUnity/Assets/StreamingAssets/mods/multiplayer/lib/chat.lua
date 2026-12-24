@@ -331,9 +331,10 @@ local talk = {}
 talk.__index = talk
 
 -- Our side of the chat. send(message): true when the link took it. changed(scope): there is something new to see.
+-- on: the player's setting; asked: this link was opened with chat asked for; able: and the relay gave it; granted: and it is on.
 -- lines[scope]: { text, handle, color, from, to, mine, history } in the order they came; without a handle it is nobody's.
 function chat.new(send, changed)
-  chat.talk = setmetatable({ send = send, changed = changed or function() end, granted = false, listen = 0, cid = 0, pending = {},
+  chat.talk = setmetatable({ send = send, changed = changed or function() end, on = false, asked = false, able = false, granted = false, listen = 0, cid = 0, pending = {},
     lines = { [PARTY] = {}, [REGION] = {}, [WORLD] = {}, [DM] = {} } }, talk)
   chat.talk.blocked = {}
   for _, name in pairs(type(ffxu.store.chat_blocked) == "table" and ffxu.store.chat_blocked or {}) do
@@ -447,7 +448,8 @@ end
 -- A new session: nothing is subscribed. info: the link's.
 function talk:welcome(info)
   give_up(self)
-  self.granted, self.me, self.sent = info.features % 2 == 1, info.player_id, nil
+  self.able, self.me, self.sent = self.asked and info.features % 2 == 1, info.player_id, nil
+  self.granted = self.able and self.on
   self:strangers()
   if info.boot == "" or info.boot ~= self.boot then self:forget() end
   self.boot, self.catching = info.boot, {}
@@ -455,7 +457,17 @@ function talk:welcome(info)
 end
 function talk:closed()
   give_up(self)
-  self.granted, self.sent = false, nil
+  self.able, self.granted, self.sent = false, false, nil
+  self.changed()
+end
+
+-- The player turns chat on or off. Off ends it at once, here and at the relay; on begins it again in a session that may chat.
+-- members: who is in our room.
+function talk:turn(on, members)
+  self.on = on
+  if self.granted == (self.able and on) then return end
+  self.granted, self.pending, self.catching = on, {}, {}
+  if on then self.waiting = members else self:subscribe(0, 0) end
   self.changed()
 end
 
@@ -605,10 +617,15 @@ function talk:say(scope, text, partner)
   return true
 end
 
--- Tells the relay what we hear, whenever that is something else than it knows: `listen`, our region, our room of the game.
+-- Tells the relay what we hear, whenever that is something else than it knows: `listen`, our region, our room of the game;
+-- nothing and nowhere while chat is off (which a new session is at the relay already).
 function talk:subscribe(region, room)
   local sent, listen = self.sent, self.listen
-  if not self.granted or sent and sent.listen == listen and sent.region == region and sent.room == room then return end
+  if not self.granted then
+    if not self.able or not sent then return end
+    listen, region, room = 0, 0, 0
+  end
+  if sent and sent.listen == listen and sent.region == region and sent.room == room then return end
   local hears_region = bit32.band(listen, chat.HEAR_REGION) ~= 0
   local message = { type = "ChatSub", listen = listen, region = region, room = room, have_world = self.have.world or "0",
     have_region = self.have[region] or "0" }
@@ -622,7 +639,8 @@ function talk:subscribe(region, room)
 end
 
 -- The player's choices, Settings › Mods. Whoever nobody answers for hears World and Region, and takes DMs from the room.
-function chat.settings(self)
+-- members(): who is in our room.
+function chat.settings(self, members)
   local DMS = { nobody = 0, room = chat.DM_ROOM, anyone = chat.DM_ANY }
   local function read()
     local s = ffxu.settings
@@ -631,7 +649,8 @@ function chat.settings(self)
   end
   ffxu.ui.settings({
     { key = "chat", kind = "bool", label = "Chat", default = false,
-      description = "Ask the relay for chat. Counts from the next Connect on." },
+      on_change = function() self:turn(ffxu.settings.chat == true, members()) end,
+      description = "Talk to other players. Off ends it at once. On starts it with the next Connect, or at once if this connection began with chat." },
     { key = "chat_world", kind = "bool", label = "World chat", default = true, on_change = read,
       description = "Hear what is said to everybody on the relay." },
     { key = "chat_region", kind = "bool", label = "Region chat", default = true, on_change = read,
@@ -641,6 +660,7 @@ function chat.settings(self)
       description = "Who may write to you alone." },
   })
   read()
+  self.on = ffxu.settings.chat == true
 end
 
 return chat

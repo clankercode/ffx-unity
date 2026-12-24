@@ -57,8 +57,10 @@ What is sent, in a Wander room only and while the link is up:
 
 ## Chat
 
-**Off until you turn it on**: Settings › Mods › Multiplayer, "Chat". It counts from the next Connect, and needs a relay
-that chats; with any other there is no chat window and nothing of chat is sent.
+**Off until you turn it on**: Settings › Mods › Multiplayer, "Chat". It starts with the next Connect, and needs a relay
+that chats; with any other there is no chat window and nothing of chat is sent. Turning it off ends it at once: the relay
+is told that you hear nothing and take no direct messages, and the window and the lines over the heads go. Turned on
+again on the same connection, it goes on at once.
 
 - **The window** stands at the bottom left and can be moved. Press **/** (or L, N or B, when another mod has it; the window
   names the key) or "Write" to write. Enter sends; an empty line closes the field. Enter does not open
