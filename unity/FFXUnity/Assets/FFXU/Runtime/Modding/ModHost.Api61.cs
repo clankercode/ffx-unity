@@ -108,19 +108,19 @@ namespace FFXU.Modding
             var bs = new Table(m.Script);
             void Call(string name, int cost, Func<CallbackArguments, DynValue> run) =>
                 bs.Set(name, DynValue.NewCallback((c, a) => { m.Budget.Charge(cost); return run(a); }, name));
-            // a call only the owner may make
-            void Own(string name, int cost, Func<CallbackArguments, IBattleSyncGame, DynValue> run) => Call(name, cost, a =>
+            // a call only the owner may make; one that answers with a value (gives) says no with nil, why
+            void Own(string name, int cost, Func<CallbackArguments, IBattleSyncGame, DynValue> run, bool gives = false) => Call(name, cost, a =>
             {
-                string refused = BattleOwnerRefusal(m);
-                if (refused != null) return Answer(refused);
-                return BattleGame is { Running: true } game ? run(a, game) : Answer(SharedBattle.NoGame);
+                var game = BattleGame;
+                string refused = BattleOwnerRefusal(m) ?? (game is { Running: true } ? null : SharedBattle.NoGame);
+                return refused == null ? run(a, game) : gives ? NilWith(refused) : Answer(refused);
             });
             Call("supported", 16, a => BattleSupported(m));
             Call("acquire", 8, a => Answer(BattleAcquire(m)));
             Call("release", 8, a => Answer(BattleRelease(m)));
             Own("arm", 32, (a, game) => Answer(BattleArm(m, a, game)));
             Own("set_seats", 32, (a, game) => Answer(_battle.Seat(game, BattleOwners(a.AsType(0, "set_seats", DataType.Table).Table))));
-            Own("start_message", 64, (a, game) => BattleStartMessage(m, a.AsType(0, "start_message", DataType.Table).Table, game));
+            Own("start_message", 64, (a, game) => BattleStartMessage(m, a.AsType(0, "start_message", DataType.Table).Table, game), gives: true);
             Call("read_start", 64, a =>
             {
                 var s = BattleBody(m, a, "read_start", out string why);
@@ -199,10 +199,31 @@ namespace FFXU.Modding
             t.Set("fiend_seats", DynValue.True);
             t.Set("overdrives", DynValue.False);
             // for FFXU players to compare: other tables, another battle. Nil before the game has read them.
-            uint hash = BattleGame is { Running: true } game ? game.DataHash() : 0;
+            uint hash = BattleHash();
             if (hash != 0) t.Set("data_hash", DynValue.NewNumber(hash));
             return ReadOnly(m, t, "battle_sync.supported()");
         }
+
+        // the digest, the game it is of, and the host's Version then
+        private uint _battleHash;
+        private IBattleSyncGame _battleHashOf;
+        private int _battleHashAt;
+
+        /// <summary>
+        /// The digest of the running game's battle tables, 0 before it has read them. It reads five whole tables, so it is kept
+        /// once it is there: for this game, and until a mod is loaded or stopped or changes its files
+        /// (<see cref="ForgetBattleHash"/>). The game itself reads the tables once, before its first update.
+        /// </summary>
+        private uint BattleHash()
+        {
+            var game = BattleGame is { Running: true } running ? running : null;
+            if (!ReferenceEquals(game, _battleHashOf) || _battleHashAt != Version) ForgetBattleHash();
+            (_battleHashOf, _battleHashAt) = (game, Version);
+            return _battleHash != 0 || game == null ? _battleHash : _battleHash = game.DataHash();
+        }
+
+        /// <summary>The game's files may be others now.</summary>
+        private void ForgetBattleHash() => _battleHash = 0;
 
         private string BattleArm(Mod m, CallbackArguments a, IBattleSyncGame game)
         {

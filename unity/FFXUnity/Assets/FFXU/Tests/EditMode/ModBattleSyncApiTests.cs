@@ -15,9 +15,10 @@ namespace FFXU.Tests
 {
     public sealed class ModBattleSyncApiTests
     {
-        private sealed class Services : ModBattleSyncServices, IModAutoBattle, IModCheats, IModEquipMarks, IModEquipGear
+        private sealed class Services : ModBattleSyncServices, IModAutoBattle, IModCheats, IModAutoLife, IModEquipMarks, IModEquipGear
         {
-            public int Grants;
+            public int Grants, Clears;
+            public bool ClearPartyEternalAutolife(out string error) { error = ""; Clears++; return true; }
             public bool CheatsAllowed => true;
             public long GrantAp(uint mask, uint amount, out string error) { error = ""; return ++Grants; }
             public int GrantApResult(long ticket, out string json) { json = ""; return 0; }
@@ -140,6 +141,51 @@ namespace FFXU.Tests
             Assert.That(_services.Said[2], Is.EqualTo("phase off 0"));
         }
 
+        /// <summary>The digest reads five whole tables: once for each game, and again when what it is of may be another.</summary>
+        [Test]
+        public void TheTablesAreDigestedOnceForEachGame()
+        {
+            Write("b", "");
+            Write("files", "ffxu.on('update', function() if go then go = false assert(ffxu.data.override_file('ffx_ps2/x.bin', 'x.bin')) end end) go = false\n"
+                + "ffxu.on('battle_end', function() go = true end)", "", 3);
+            File.WriteAllText(Path.Combine(_dir, "files", "x.bin"), "x");
+            Load("say('hash', bs.supported().data_hash)");
+            void Says(string hash, int digests, string when, int times = 3)
+            {
+                (Game.Hashed, _host.State.Update) = (0, _host.State.Update + 1);
+                _services.Logs.Clear();
+                for (int i = 0; i < times; i++) Update();
+                Assert.That(Said("hash"), Is.EqualTo(Enumerable.Repeat("hash " + hash, times)), when);
+                Assert.That(Game.Hashed, Is.EqualTo(digests), when);
+            }
+            Game.Hash = 0;
+            Says("nil", 3, "not read yet: asked again");
+            Game.Hash = 5;
+            Says("5", 1, "read");
+            Says("5", 0, "kept");
+            _services.Game = new BattleSyncFakeGame { Hash = 6 };
+            Says("6", 1, "another game");
+            _services.NoGame = true;
+            Says("nil", 0, "no game");
+            (_services.NoGame, Game.Hash) = (false, 7);
+            Says("7", 1, "it is back");
+            Game.Running = false;
+            Says("nil", 0, "it stopped");
+            (Game.Running, Game.Hash) = (true, 8);
+            Says("8", 1, "it runs again");
+            Game.Hash = 9;
+            _host.Reload("b");
+            Says("9", 1, "a mod was loaded anew");
+            Game.Hash = 10;
+            _host.Fire(ModEvent.BattleEnd); // "files" replaces a file at the next update, after "a" has asked
+            Says("9", 0, "before the file", 1);
+            Says("10", 1, "a mod replaced a file");
+            Game.Hash = 11;
+            _host.LoadAll(_dir);
+            Runs();
+            Says("11", 1, "every mod was loaded anew");
+        }
+
         [Test]
         public void OnlyTheOwnerGetsAnywhere()
         {
@@ -148,7 +194,7 @@ namespace FFXU.Tests
                 + "say('b', bs.command(1, 1, 'x')) say('b', bs.plain(1, 1)) say('b', bs.abort())");
             Load("");
             Assert.That(_host.Find("b").Running, Is.True, _host.Find("b").Error);
-            Assert.That(Said("b"), Is.EqualTo(Enumerable.Repeat("b false " + ModHost.BattleNotHeld, 8)));
+            Assert.That(Said("b"), Is.EqualTo(Enumerable.Range(0, 8).Select(i => (i == 2 ? "b nil " : "b false ") + ModHost.BattleNotHeld)), "start_message answers with a value, or nil");
             Assert.That(Game.Calls, Is.Empty);
         }
 
@@ -320,6 +366,49 @@ namespace FFXU.Tests
             if (!armedAgain) Assert.That((Game.Enforced, _host.Battle.Idle), Is.EqualTo((false, true)));
         }
 
+        /// <summary>The battle is won and its results are open: whatever ends the sharing now, the win is the player's.</summary>
+        [Test]
+        public void NoWayOutCostsAWin([Values("off", "reload", "switch", "link closed", "link lost", "new session", "release", "disarm")] string way)
+        {
+            GuestRuns("if way == 'release' then bs.release() elseif way == 'disarm' then bs.arm(nil) elseif way == 'link closed' then link:close() end way = '" + way + "'");
+            Game.LateReturnCosts = true;
+            Game.Over(results: true);
+            Tick();
+            Assert.That((_host.Battle.Phase, Game.Borrowed), Is.EqualTo((SharedBattle.Phases.Armed, true)));
+            _host.Fire(ModEvent.Update); // names the way
+            switch (way)
+            {
+                case "off": _host.SetEnabled("a", false); break;
+                case "reload": Write("a", ""); _host.Reload("a"); break;
+                case "switch": _services.Allowed = false; break;
+                case "link lost": _link.Close("gone", false); break;
+                case "new session": _link.Info.Session++; break;
+                default: Update(); break;
+            }
+            for (int i = 0; i < 3; i++) Tick();
+            Assert.That((Game.Armed, Game.Borrowed), Is.EqualTo((false, true)), "the sharing is over, the results are not");
+            Game.CloseResults();
+            Tick();
+            Assert.That(Game.LastExit, Is.EqualTo("win"));
+            Assert.That(Game.Save, Is.EqualTo(Game.Own));
+            Assert.That((Game.Enforced, _host.Battle.Idle), Is.EqualTo((false, true)));
+        }
+
+        /// <summary>What a mod does whose role changes: it arms again, without <c>arm(nil)</c>.</summary>
+        [Test]
+        public void ARoleThatChangesLeavesNoBattleWaiting()
+        {
+            Load("n = n + 1 if n == 1 then say('arm', bs.arm('host', 1)) elseif n == 2 then say('arm', bs.arm('guest')) end", "n = 0");
+            Update();
+            Update();
+            Assert.That(Said("arm"), Is.EqualTo(new[] { "arm true", "arm true" }));
+            Game.OwnBattle();
+            Tick();
+            Game.Loaded();
+            for (int i = 0; i < 3; i++) Tick();
+            Assert.That((Game.Armed, Game.AtBarrier, _host.Battle.Shared), Is.EqualTo((true, false, false)));
+        }
+
         [Test]
         public void ABrokenConnectionThatResumesEndsNothing()
         {
@@ -402,6 +491,44 @@ namespace FFXU.Tests
             Assert.That(Said("grant"), Is.EqualTo(new[] { "grant false " + ModHost.BattleSharing }));
             Assert.That(Said("mark"), Is.EqualTo(new[] { "mark false " + ModHost.BattleSharing }));
             Assert.That((_services.Grants, _services.EquipMarks.Version), Is.EqualTo(before));
+        }
+
+        [Test]
+        public void CheatsAllowedSaysWhatTheGateDoes()
+        {
+            Write("c", "ffxu.on('update', function() local a, w = ffxu.cheats.allowed() ffxu.log('allowed ' .. tostring(a) .. ' ' .. tostring(w)) end)", "cheats = true\n", 12);
+            GuestRuns();
+            Assert.That(Said("allowed").First(), Is.EqualTo("allowed true nil"), "nothing is shared yet");
+            _services.Logs.Clear();
+            Update();
+            Assert.That(Said("allowed"), Is.EqualTo(new[] { "allowed false " + ModHost.BattleSharing }));
+            Assert.That(_host.CheatGate(_host.Find("c")), Is.EqualTo(ModHost.BattleSharing));
+            Assert.That(_host.LeaveBattle(), Is.True);
+            _services.Logs.Clear();
+            Update();
+            Assert.That(Said("allowed"), Is.EqualTo(new[] { "allowed true nil" }), "the player plays alone again");
+        }
+
+        /// <summary>The bundled mod asks <c>allowed()</c> first. In a shared battle the switch it would name is on.</summary>
+        [Test]
+        public void TheAutoLifeOptionNamesTheSharedBattleAndNotTheSwitch()
+        {
+            string bundled = Path.Combine(UnityEngine.Application.streamingAssetsPath, "mods", "no-auto-life"), copy = Path.Combine(_dir, "no-auto-life");
+            Directory.CreateDirectory(copy);
+            foreach (string name in new[] { "mod.toml", "main.lua" }) File.Copy(Path.Combine(bundled, name), Path.Combine(copy, name));
+            GuestRuns();
+            Assert.That(_host.SetModSettingValue("no-auto-life", "no_eternal_autolife", true), Is.True);
+            _host.State.Battle = true;
+            _host.State.Battlers.Add(new ModBattler { Index = 20, Name = "Yu Yevon", Enemy = true, MonsterId = 0x1000 + 176, Hp = 1000, MaxHp = 1000 });
+            _services.Toasts.Clear();
+            void Updates(int n) { for (; n > 0; n--) { _host.State.Update++; Update(); } }
+            Updates(5);
+            Assert.That(_host.Find("no-auto-life").Running, Is.True, _host.Find("no-auto-life").Error);
+            Assert.That(_services.Toasts, Is.EqualTo(new[] { "No eternal Auto-Life: battle is shared." }));
+            Assert.That(_services.Clears, Is.Zero);
+            Assert.That(_host.LeaveBattle(), Is.True);
+            Updates(2);
+            Assert.That(_services.Clears, Is.EqualTo(2), "alone again: the option applies");
         }
 
         // ---- the documentation --------------------------------------------------------------------------------------

@@ -1,6 +1,6 @@
 // FFXU (lane B611, mp-battle-api): the game behind a shared battle, for the tests. It keeps the native side's rules that
 // the order of the calls hangs on: requests are served at the next update and in their order, a battle of another player
-// needs a borrowed save, and a borrowed save goes back only when no battle runs.
+// needs a borrowed save, and a borrowed save goes back only when no battle runs and its results are closed.
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -44,6 +44,8 @@ namespace FFXU.Tests
         private FfxGame.BattleSyncStart _start;
         private byte[] _kept, _startSave;
         private bool _returning, _go, _shared, _tapped;
+        /// <summary>How the battle on the borrowed save ended, while its results are open.</summary>
+        private string _exit;
         private uint _battle, _turn;
         private int _disarms;
         /// <summary>What the monsters can do.</summary>
@@ -62,13 +64,22 @@ namespace FFXU.Tests
         public void Step()
         {
             for (int n = _jobs.Count; n > 0; n--) _jobs.Dequeue()();
-            if (_returning && !InBattle) GiveBack("abort");
+            if (_returning && !InBattle && !Results) GiveBack("abort");
         }
+
+        /// <summary>The results screen of the battle is open: the borrowed save stays until it is closed.</summary>
+        public bool Results { get; private set; }
+        /// <summary>Set: an ask for the save that comes after the battle's end costs what was won. The native side does not do
+        /// that; with this a test sees whether one was sent at all.</summary>
+        public bool LateReturnCosts;
+        /// <summary>How the last borrow ended: "win" is the one that pays.</summary>
+        public string LastExit { get; private set; }
 
         private void GiveBack(string exit)
         {
-            _returning = false;
+            (_returning, Results, _exit) = (false, false, null);
             if (_kept == null) return;
+            LastExit = exit;
             Save = _kept;
             _kept = null;
             _told.Add(JObject.Parse("{\"kind\":\"restored\",\"exit\":\"" + exit + "\",\"spoils\":" + (exit == "win" ? "{\"gil\":120,\"items\":[[8192,2]],\"ap\":[[0,12],[1,34]]}" : "{}") + "}"));
@@ -124,13 +135,19 @@ namespace FFXU.Tests
             _commands[seq] = new FfxGame.BattleSyncCommand { Seq = seq, Battle = _battle, TurnNumber = _turn, MenuPoint = At(actor, 1), Actor = actor, Gil = gil, Taken = 1, Block = block };
         }
 
-        public void Over(uint result = TapEvent.Victory, string exit = "win")
+        /// <summary>The battle is over. <paramref name="results"/>: its results screen stays open until <see cref="CloseResults"/>.</summary>
+        public void Over(uint result = TapEvent.Victory, string exit = "win", bool results = false)
         {
             (InBattle, AtBarrier, _go, _shared) = (false, false, false, false);
             if (_tapped) Tell(TapEvent.End, result);
             _tapped = false;
-            if (_kept != null) GiveBack(_returning ? "abort" : exit);
+            if (_kept == null) return;
+            _exit = _returning ? "abort" : exit;
+            Results = results;
+            if (!results) GiveBack(_exit);
         }
+
+        public void CloseResults() => GiveBack(_exit);
 
         /// <summary>A load or the title: the game leaves the battle, and the player's own save is back at once.</summary>
         public void Leave(string exit)
@@ -171,7 +188,7 @@ namespace FFXU.Tests
         }
 
         public void Enforce(bool on) { Calls.Add(on ? "enforce" : "enforce off"); Enforced = on; }
-        public bool Hold(bool on) { Calls.Add("hold"); Held = on && Armed; return Armed; }
+        public bool Hold(bool on) { Calls.Add(on ? "hold" : "hold off"); Held = on && Armed; return Armed; }
 
         public bool Go()
         {
@@ -244,9 +261,9 @@ namespace FFXU.Tests
             var host = (byte[])save.Clone();
             _jobs.Enqueue(() =>
             {
-                if (BorrowRefusals.Count > 0 || InBattle)
+                if (BorrowRefusals.Count > 0 || InBattle || Results)
                 {
-                    _told.Add(new JObject { ["kind"] = "not_borrowed", ["text"] = InBattle ? "a battle runs" : BorrowRefusals.Dequeue() });
+                    _told.Add(new JObject { ["kind"] = "not_borrowed", ["text"] = InBattle ? "a battle runs" : Results ? "the last shared battle is not over yet" : BorrowRefusals.Dequeue() });
                     return;
                 }
                 _kept ??= Save;
@@ -257,7 +274,17 @@ namespace FFXU.Tests
         }
 
         public void Commanded(int characters) => Calls.Add("commanded " + characters);
-        public void ReturnSave() { Calls.Add("return"); _jobs.Enqueue(() => _returning = _kept != null); }
+        public void ReturnSave()
+        {
+            Calls.Add("return");
+            _jobs.Enqueue(() =>
+            {
+                // after the battle's end it changes nothing: the save goes back by itself, with what was won
+                if (_kept == null || _exit != null && !LateReturnCosts) return;
+                _returning = true;
+                if (_exit != null) _exit = "abort";
+            });
+        }
 
         public string BorrowEvents()
         {
@@ -267,7 +294,9 @@ namespace FFXU.Tests
             return text;
         }
 
-        public uint DataHash() => Hash;
+        /// <summary>How often the tables were digested.</summary>
+        public int Hashed;
+        public uint DataHash() { Hashed++; return Hash; }
         public FfxGame.BattleFiendMove[] Fiend(int actor) => Fiends.TryGetValue(actor, out var moves) ? moves : null;
     }
 }

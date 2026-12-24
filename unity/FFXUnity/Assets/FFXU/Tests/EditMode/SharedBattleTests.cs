@@ -151,9 +151,9 @@ namespace FFXU.Tests
             Assert.That(_battle.Apply(Start(), _now), Is.Null);
             _battle.Tick(_game, _now);
             _battle.Tick(_game, _now += 1);
-            Assert.That(_game.Calls.Skip(3), Is.EqualTo(new[] { "borrow" }), "no battle before the answer");
+            Assert.That(_game.Calls.Skip(4), Is.EqualTo(new[] { "borrow" }), "no battle before the answer");
             Tick();
-            Assert.That(_game.Calls.Skip(3), Is.EqualTo(new[] { "borrow", "commanded 2", "drive" }), "Yuna is this player's");
+            Assert.That(_game.Calls.Skip(4), Is.EqualTo(new[] { "borrow", "commanded 2", "drive" }), "Yuna is this player's");
             Assert.That(_game.Save, Is.EqualTo(Start().Save));
             Tick();
             Assert.That(_battle.Phase, Is.EqualTo(SharedBattle.Phases.Loading));
@@ -202,6 +202,57 @@ namespace FFXU.Tests
             Tick();
             Assert.That(Kinds(), Is.Empty);
             Assert.That(_battle.Phase, Is.EqualTo(SharedBattle.Phases.Armed));
+        }
+
+        // ---- armed anew, without arm(nil) in between ----------------------------------------------------------------
+
+        /// <summary>The player's own battle runs as ever: nothing holds it, and it is no shared one.</summary>
+        private void OwnBattleRuns()
+        {
+            _game.Loaded();
+            for (int i = 0; i < 4; i++) Tick(60);
+            Assert.That(_game.AtBarrier, Is.False, "nothing waits at the barrier");
+            Assert.That((_battle.Phase, _battle.Shared), Is.EqualTo((SharedBattle.Phases.Armed, false)));
+            Assert.That(Kinds(), Is.Empty);
+        }
+
+        [Test]
+        public void AHostThatBecomesAGuestHoldsNoBattleOfItsOwn()
+        {
+            Assert.That(_battle.Arm(_game, SharedBattle.Roles.Host, BattleStart.ParityV1), Is.Null);
+            Assert.That(_game.Held, Is.True);
+            Guest();
+            Assert.That((_game.Armed, _game.Held), Is.EqualTo((true, false)));
+            _game.OwnBattle();
+            Tick();
+            OwnBattleRuns();
+            // and the other way round its battles are shared again
+            _game.Over();
+            Tick();
+            Assert.That(_battle.Arm(_game, SharedBattle.Roles.Host, BattleStart.ParityV1), Is.Null);
+            _game.OwnBattle();
+            Tick();
+            Assert.That((_battle.Phase, _game.AtBarrier), Is.EqualTo((SharedBattle.Phases.Loading, true)));
+        }
+
+        /// <summary>The battle started after the last frame's look, so its Start is not read yet.</summary>
+        [Test]
+        public void ABattleThatIsHeldAlreadyIsLetGoByTheNextArm([Values(SharedBattle.Roles.Host, SharedBattle.Roles.Guest)] SharedBattle.Roles next)
+        {
+            Assert.That(_battle.Arm(_game, SharedBattle.Roles.Host, BattleStart.ParityV1), Is.Null);
+            Assert.That(_battle.Seat(_game, Seats(true)), Is.Null);
+            Tick();
+            _game.OwnBattle();
+            Assert.That(_game.AtBarrier, Is.True);
+            Assert.That(_battle.Arm(_game, next, BattleStart.ParityV1 | BattleStart.HashNoCues), Is.Null);
+            Assert.That((_game.Armed, _game.Enforced, _game.Rules), Is.EqualTo((true, true, (uint)(BattleStart.ParityV1 | BattleStart.HashNoCues))));
+            OwnBattleRuns();
+            Assert.That(_game.Seats[1], Is.EqualTo(Owner.Remote), "the seats stay");
+            _game.Over();
+            Tick();
+            _game.OwnBattle();
+            Tick();
+            Assert.That(_battle.Phase, Is.EqualTo(next == SharedBattle.Roles.Host ? SharedBattle.Phases.Loading : SharedBattle.Phases.Armed), "the next one");
         }
 
         // ---- a start that has to wait -------------------------------------------------------------------------------
@@ -331,6 +382,131 @@ namespace FFXU.Tests
             Assert.That(_battle.Shared, Is.False);
             _battle.End(_game, null);
             Assert.That((_game.Armed, _game.Enforced, _battle.Idle), Is.EqualTo((false, false, true)));
+        }
+
+        /// <summary>A guest that has won and reads its results.</summary>
+        private void GuestWon()
+        {
+            GuestTo(SharedBattle.Phases.Running);
+            _game.Turn(1, 7);
+            _game.Over(results: true);
+            Tick();
+            Assert.That(Kinds(), Is.EqualTo(new[] { "starting", "loaded", "began", "turn", "ended" }));
+            Assert.That((_battle.Phase, _game.Borrowed), Is.EqualTo((SharedBattle.Phases.Armed, true)));
+            _game.Calls.Clear();
+        }
+
+        /// <summary>The results are closed: the guest has its own save again, and what battle 1 brought.</summary>
+        private void TheWinIsPaid()
+        {
+            Assert.That(_game.Borrowed, Is.True, "the results still pay into the host's save");
+            _game.CloseResults();
+            Assert.That(_game.Save, Is.EqualTo(_game.Own));
+            Tick();
+            var restored = Taken().Single(e => e.Kind == "restored");
+            Assert.That((restored.Battle, restored.Text, restored.Spoils.Gil, restored.Spoils.Ap[1]), Is.EqualTo((0x00070001u, "win", 120u, 34u)));
+        }
+
+        [Test]
+        public void TheEndOfTheSharingLeavesAWinToItsResults()
+        {
+            _game.LateReturnCosts = true;
+            GuestWon();
+            _battle.End(_game, "the link is gone");
+            for (int i = 0; i < 4; i++) Tick();
+            Assert.That(_game.Calls, Has.None.EqualTo("return"), "the game gives the save back by itself");
+            Assert.That(_battle.Idle, Is.False, "it is still looked at");
+            TheWinIsPaid();
+            Assert.That(_battle.Idle, Is.True);
+        }
+
+        [Test]
+        public void AStartThatComesUnderTheResultsCostsNoWin([Values(false, true)] bool closedInTime)
+        {
+            _game.LateReturnCosts = true;
+            GuestWon();
+            var next = Start();
+            (next.Battle, next.Save) = (0x00070002, BattleSyncFakeGame.Block(5));
+            Assert.That(_battle.Apply(next, _now), Is.Null);
+            for (int i = 0; i < (closedInTime ? 40 : 200) && _battle.Phase == SharedBattle.Phases.Asked; i++) Tick(0.1);
+            if (closedInTime)
+            {
+                TheWinIsPaid();
+                for (int i = 0; i < 40 && _battle.Phase == SharedBattle.Phases.Asked; i++) Tick(0.1);
+                Assert.That((_battle.Phase, _battle.Battle, _game.Unborrowed), Is.EqualTo((SharedBattle.Phases.Loading, 0x00070002u, 0)));
+                Assert.That(_game.Save, Is.EqualTo(next.Save));
+                return;
+            }
+            var fault = Taken().Single();
+            Assert.That((fault.Kind, fault.Battle, fault.Text), Is.EqualTo(("fault", 0x00070002u, "the battle could not start in time: the last shared battle is not over yet")));
+            Assert.That((_battle.Phase, _game.Armed), Is.EqualTo((SharedBattle.Phases.Armed, true)));
+            Assert.That(_game.Calls, Has.None.EqualTo("return"));
+            for (int i = 0; i < 4; i++) Tick();
+            TheWinIsPaid();
+        }
+
+        /// <summary>The results are closed and the next battle's borrow is granted in one update, and the sharing ends before
+        /// either was read: that borrow has to go back too.</summary>
+        [Test]
+        public void ABorrowGrantedRightAfterTheResultsGoesBack()
+        {
+            GuestWon();
+            Assert.That(_battle.Apply(Start(), _now), Is.Null);
+            _battle.Tick(_game, _now); // asked for
+            _game.CloseResults();
+            _game.Step();
+            Assert.That(_game.Borrowed, Is.True, "the next battle's");
+            _battle.End(_game, null);
+            for (int i = 0; i < 4; i++) Tick();
+            Assert.That((_game.Borrowed, _battle.Idle), Is.EqualTo((false, true)));
+            Assert.That(_game.Save, Is.EqualTo(_game.Own));
+            Assert.That(Taken().Where(e => e.Kind == "restored").Select(e => (e.Text, e.Spoils.Gil)), Is.EqualTo(new[] { ("win", 120u), ("abort", 0u) }));
+        }
+
+        /// <summary>Another battle started over the shared one: the borrow is still held, and nothing on it is won.</summary>
+        [Test]
+        public void ABattleThatWasThrownAwayIsNotOverForTheSave()
+        {
+            GuestTo(SharedBattle.Phases.Running);
+            _game.Over(TapEvent.Aborted, "flee", results: true);
+            Tick();
+            Assert.That(Taken().Last().Text, Is.EqualTo("aborted"));
+            _battle.End(_game, null);
+            Assert.That(_game.Calls.Last(), Is.EqualTo("return"));
+            _game.CloseResults();
+            Tick();
+            Assert.That((_battle.Idle, _game.LastExit), Is.EqualTo((true, "flee")));
+            Assert.That(_game.Save, Is.EqualTo(_game.Own));
+        }
+
+        /// <summary>The link closes in the frame of the win, before its end was read: only the native side knows of it, and an ask
+        /// that comes after the end changes nothing there (save_borrow.rs).</summary>
+        [Test]
+        public void AWinNobodyHasReadYetIsPaidToo([Values(false, true)] bool abort)
+        {
+            GuestTo(SharedBattle.Phases.Running);
+            _game.Over(results: true);
+            if (abort) Assert.That(_battle.Abort(_game, "the player left"), Is.Null);
+            else _battle.End(_game, "the link is gone");
+            for (int i = 0; i < 4; i++) Tick();
+            TheWinIsPaid();
+        }
+
+        /// <summary>Who leaves a battle that still runs gets nothing for it, however often the save is asked for.</summary>
+        [Test]
+        public void ABattleLeftBeforeItsEndBringsNothing()
+        {
+            GuestTo(SharedBattle.Phases.Running);
+            Assert.That(_battle.Abort(_game, "the player left"), Is.Null);
+            Tick();
+            _game.Over(results: true);
+            Tick();
+            _battle.End(_game, null);
+            Tick();
+            _game.CloseResults();
+            Tick();
+            Assert.That(_game.LastExit, Is.EqualTo("abort"));
+            Assert.That(_game.Save, Is.EqualTo(_game.Own));
         }
 
         [Test]
