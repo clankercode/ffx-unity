@@ -274,6 +274,56 @@ namespace FFXU.Tests
             Assert.That(offenders, Is.Empty, "Unity Slider/SliderInt constructed in runtime code: " + string.Join(", ", offenders));
         }
 
+        /// <summary>The fields a Settings row opens in its value's place: Unity's own input box is near white, and so is the
+        /// menu's text (seen live in lane mp-stage1-polish: a typed address nobody could read).</summary>
+        [TestCase("Music", "80%")]
+        [TestCase("Multiplayer relay", "ws://127.0.0.1:4000/ffxmp")]
+        public void TheFieldARowOpensShowsWhatIsTyped(string row, string typed)
+        {
+            using var panel = new MenuPanel(1280, 720);
+            var go = new GameObject("row field test");
+            PauseView? view = null;
+            try
+            {
+                view = new PauseView(panel.Root, go.AddComponent<Ui>());
+                view.OpenForTest();
+                var options = view.Options;
+                options.SuppressSaveForTest = true;
+                options.Show(null, null);
+                bool relay = row != "Music";
+                options.SetCategory(relay ? OptionsPanel.ModsPageIndex : OptionsPanel.AudioPage);
+                if (relay) options.RelayRowForTest.Open();
+                else options.AudioRowForTest(row).Slider.OpenEntry();
+                var field = relay ? options.RelayRowForTest.Root.Q<TextField>() : options.AudioRowForTest(row).Slider.EntryForTest;
+                field.SetValueWithoutNotify(typed);
+                view.FitShell();
+                panel.Layout();
+
+                var input = field.Q(className: "unity-base-text-field__input");
+                var text = input.Q<TextElement>();
+                Assert.That(IsShown(text), Is.True, "the field is not shown");
+                Color ink = text.resolvedStyle.color, box = input.resolvedStyle.backgroundColor;
+                float line = text.MeasureTextSize(typed, 0f, VisualElement.MeasureMode.Undefined, 0f, VisualElement.MeasureMode.Undefined).y;
+                string seen = $"{ink} on {box}, a line of {line:F1} in {input.contentRect.height:F1}";
+                Assert.That(box.a, Is.EqualTo(1f).Within(0.01f), "the box is see-through: " + seen);
+                Assert.That(Contrast(ink, box), Is.GreaterThanOrEqualTo(7.0), seen);
+                Assert.That(input.contentRect.height, Is.GreaterThanOrEqualTo(line - 0.5f), seen);
+            }
+            finally
+            {
+                view?.Dispose();
+                UnityEngine.Object.DestroyImmediate(go);
+            }
+        }
+
+        private static double Contrast(Color a, Color b)
+        {
+            double Lin(float c) => c <= 0.04045f ? c / 12.92 : Math.Pow((c + 0.055) / 1.055, 2.4);
+            double Lum(Color c) => 0.2126 * Lin(c.r) + 0.7152 * Lin(c.g) + 0.0722 * Lin(c.b);
+            double x = Lum(a), y = Lum(b);
+            return (Math.Max(x, y) + 0.05) / (Math.Min(x, y) + 0.05);
+        }
+
         private static float ColorDistance(Color a, Color b) =>
             Mathf.Max(Mathf.Abs(a.r - b.r), Mathf.Abs(a.g - b.g), Mathf.Abs(a.b - b.b));
     }

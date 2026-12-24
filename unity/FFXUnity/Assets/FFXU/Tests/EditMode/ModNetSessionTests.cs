@@ -416,6 +416,82 @@ namespace FFXU.Tests
             Assert.That(_host.Dials, Is.InRange(12, 25), "backed off to one in 2 s");
         }
 
+        /// <summary>The relay closes the link; how long the session waits before it dials again (looked at every 10 ms).</summary>
+        private long WaitAfterAClose()
+        {
+            _session.Lost("the relay closed the connection", _now, NetEnd.Closed);
+            int dials = _host.Dials;
+            long from = _now;
+            _session.Tick(_now);
+            while (_host.Dials == dials && _now - from < 60000) Tick(10);
+            Assert.That(_host.Dials, Is.EqualTo(dials + 1));
+            return _now - from;
+        }
+
+        private void ResumeWell()
+        {
+            _session.Opened(_now);
+            _session.Received(Resumed(0, 1, 0), _now);
+            _session.Received(ResumeDone(0), _now);
+            Assert.That(_host.State, Is.EqualTo(NetState.Up));
+        }
+
+        /// <summary>A relay (or a proxy before it) that takes every resume and closes at once: 583 connections in 2 s once.</summary>
+        [Test]
+        public void ARelayThatResumesAndClosesAtOnceIsDialledMoreAndMoreSlowly()
+        {
+            Up();
+            var waits = new List<long>();
+            for (int i = 0; i < 8; i++) { waits.Add(WaitAfterAClose()); ResumeWell(); }
+            Assert.That(waits, Is.EqualTo(new long[] { 0, 250, 500, 1000, 2000, 2000, 2000, 2000 }));
+        }
+
+        /// <summary>The same with a relay that has forgotten the session each time and starts a new one.</summary>
+        [Test]
+        public void ARelayThatStartsASessionAndClosesAtOnceIsDialledMoreAndMoreSlowly()
+        {
+            Up();
+            var waits = new List<long>();
+            for (int i = 0; i < 6; i++)
+            {
+                waits.Add(WaitAfterAClose());
+                _session.Opened(_now);
+                _session.Received(new byte[] { NetType.ResumeFailed, 1 }, _now);
+                _session.Received(Welcome(), _now);
+                Assert.That(_host.State, Is.EqualTo(NetState.Up));
+            }
+            Assert.That(waits, Is.EqualTo(new long[] { 0, 250, 500, 1000, 2000, 2000 }));
+        }
+
+        [Test]
+        public void WithoutAGraceTimeTheWaitsGrowToo()
+        {
+            _session.Opened(_now);
+            _session.Received(Welcome(graceMs: 0), _now);
+            var waits = new List<long>();
+            for (int i = 0; i < 6; i++)
+            {
+                waits.Add(WaitAfterAClose());
+                _session.Opened(_now);
+                _session.Received(Welcome(graceMs: 0), _now);
+            }
+            Assert.That(waits, Is.EqualTo(new long[] { 1000, 1000, 1000, 1000, 2000, 2000 }));
+        }
+
+        [Test]
+        public void OnlyALinkThatStayedUpStartsTheWaitsAgain()
+        {
+            Up();
+            for (int i = 0; i < 4; i++) { WaitAfterAClose(); ResumeWell(); }
+            _now += NetSession.StableMs - 1;
+            Assert.That(WaitAfterAClose(), Is.EqualTo(2000), "up for a moment too short");
+            ResumeWell();
+            _now += NetSession.StableMs;
+            Assert.That(WaitAfterAClose(), Is.Zero, "a link that held comes back at once, as after any cut");
+            ResumeWell();
+            Assert.That(WaitAfterAClose(), Is.EqualTo(250));
+        }
+
         [Test]
         public void WithoutAGraceTimeALossStartsANewSession()
         {

@@ -293,6 +293,63 @@ namespace FFXU.Tests
             finally { UserSettings.Current.AllowNetworkMods = saved; }
         }
 
+        /// <summary>The relay's row, right under the network gate's: its name is shown, its whole address only while it is typed.</summary>
+        [Test]
+        public void SettingsModsTakesARelayAddress()
+        {
+            const string Row = "Multiplayer relay";
+            int mods = OptionsPanel.ModsPageIndex;
+            UserSettings.Current.NetworkRelay = "";
+            Publish(1, 1);
+            Build();
+            var options = _view.Options;
+            options.SuppressSaveForTest = true;
+            options.Show(null, null);
+            _view.OptionsPageForTest();
+            _view.SetCategoryForTest(mods);
+            string Shown() { Assert.That(options.TryRowTextForTest(mods, Row, out string text), Is.True, "no such row"); return text; }
+            Assert.That(Shown(), Does.Contain("Public relay"));
+            var names = new List<string>();
+            foreach (var row in options.RowsForTest(mods)) names.Add(row.Name);
+            Assert.That(names.IndexOf(Row), Is.EqualTo(names.IndexOf("Allow network mods") + 1));
+
+            options.FocusAndStepRowForTest(mods, Row, 1);
+            Assert.That(options.EntryEditing, Is.False, "left and right change nothing here");
+            options.ConfirmRowForTest(mods, Row);
+            Assert.That(options.EntryEditing, Is.True);
+            options.SetEntryTextForTest("http://relay.example/ffxmp");
+            _view.HandleOpenInput(Keys(confirm: true));
+            Assert.That(options.EntryEditing, Is.True, "a bad address stays open to be mended");
+            Assert.That(UserSettings.Current.NetworkRelay, Is.Empty);
+            options.TryRowDescriptionForTest(mods, Row, out string why, out _);
+            Assert.That(why, Does.Contain("must start with tcp://, ws:// or wss://"));
+
+            options.SetEntryTextForTest(" ws://127.0.0.1:4000/ffxmp ");
+            _view.HandleOpenInput(Keys(confirm: true));
+            Assert.That(options.EntryEditing, Is.False);
+            Assert.That(UserSettings.Current.NetworkRelay, Is.EqualTo("ws://127.0.0.1:4000/ffxmp"));
+            Assert.That(Shown(), Is.EqualTo("127.0.0.1:4000"));
+            options.TryRowDescriptionForTest(mods, Row, out why, out _);
+            Assert.That(why, Does.Not.Contain("must start"));
+
+            options.ConfirmRowForTest(mods, Row);
+            options.SetEntryTextForTest("tcp://127.0.0.1:1");
+            _view.HandleOpenInput(new PauseView.MenuKeys { Escape = true, Back = true });
+            Assert.That(options.EntryEditing, Is.False);
+            Assert.That(UserSettings.Current.NetworkRelay, Is.EqualTo("ws://127.0.0.1:4000/ffxmp"), "Esc leaves it as it was");
+
+            options.ConfirmRowForTest(mods, Row);
+            options.SetCategory(OptionsPanel.AudioPage);
+            Assert.That(options.EntryEditing, Is.False, "another page: the field is closed");
+
+            options.SetCategory(mods);
+            options.ConfirmRowForTest(mods, Row);
+            options.SetEntryTextForTest("");
+            _view.HandleOpenInput(Keys(confirm: true));
+            Assert.That(UserSettings.Current.NetworkRelay, Is.Empty);
+            Assert.That(Shown(), Does.Contain("Public relay"), "empty is the public relay again");
+        }
+
         [Test]
         public void SettingsModsCrumbsNameTheCategoryAndTheSettingsCrumbGoesBack()
         {

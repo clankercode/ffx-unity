@@ -448,6 +448,8 @@ struct Held {
     /// Updates since the battle (or the borrow), and those of free roam in a row.
     updates: u32,
     roam: u32,
+    /// The update last counted in both ([`Held::again`]).
+    counted: Option<u32>,
 }
 
 /// What of the game decides when the block can go back.
@@ -462,6 +464,8 @@ struct Facts {
     /// The battle's gains wait for a results screen.
     gains: bool,
     roam: bool,
+    /// Another look in an update that was counted already: the waits do not grow by it.
+    again: bool,
 }
 
 impl Held {
@@ -479,7 +483,14 @@ impl Held {
             results: false,
             updates: 0,
             roam: 0,
+            counted: None,
         }
+    }
+
+    /// Whether `update` (the frame boundaries so far) was looked at before. The hook that brings [`observe`] here,
+    /// `TrophyGetError`, runs in the game's update and again in its draw.
+    fn again(&mut self, update: u32) -> bool {
+        self.counted.replace(update) == Some(update)
     }
 
     /// The hold after a borrow in `room` over the block `live`: a new one, or the one there was (`first`), whose
@@ -503,15 +514,17 @@ impl Held {
         self.here.as_ref().filter(|here| here.0 == map).map_or(live, |here| &here.1)
     }
 
-    /// Each update: whether the block goes back now. Never while a battle runs (its end writes the block), the
-    /// results pay, a game screen is open (it may write its copy when it closes), or a room change is queued.
+    /// Each look: whether the block goes back now. The waits count updates, however many looks one has. Never while a
+    /// battle runs (its end writes the block), the results pay, a game screen is open (it may write its copy when it
+    /// closes), or a room change is queued.
     fn due(&mut self, f: Facts) -> bool {
         if f.battle {
             (self.fought, self.results, self.updates, self.roam) = (true, false, 0, 0);
             return false;
         }
-        self.updates = self.updates.saturating_add(1);
-        self.roam = if f.roam { self.roam.saturating_add(1) } else { 0 };
+        let one = u32::from(!f.again);
+        self.updates = self.updates.saturating_add(one);
+        self.roam = if f.roam { self.roam.saturating_add(one) } else { 0 };
         if f.results {
             self.results = true;
             return false;
@@ -751,7 +764,7 @@ pub(crate) fn restore(exec: &mut Exec, spoils: Spoils) -> Result<String, String>
     Ok(format!("save restore: {}", if borrowed() { waits(exec) } else { "the player's own block is back" }))
 }
 
-/// Each update while the block is borrowed: puts it back when it is due.
+/// Each look while the block is borrowed: puts it back when it is due.
 fn serve(exec: &mut Exec) {
     use crate::map_jump::{JUMP_REQUEST, MENU_ACTIVE_MASK, MENU_RESERVE};
     let facts = {
@@ -764,12 +777,15 @@ fn serve(exec: &mut Exec) {
             screen: screen(exec),
             gains: mem.read::<[u8; 8]>(COUNTS) != [0; 8],
             roam: crate::abi::saves::roaming(),
+            again: false,
         }
     };
+    let update = exec.shared().clock.frame();
     let map = exec.mem().read::<u32>(crate::map_jump::CURRENT_MAP);
     let due = held().as_mut().is_some_and(|h| {
         h.here.take_if(|here| here.0 != map);
-        h.due(facts)
+        let again = h.again(update);
+        h.due(Facts { again, ..facts })
     });
     if due {
         put_back(exec, Held::exit, true);
@@ -941,7 +957,8 @@ pub(crate) fn stopped(arena: Option<&ffx_host::arena::Arena>) {
     reset();
 }
 
-/// Every update, on the game's thread: no autosave waits while the block is borrowed, and it goes back when due.
+/// Every update, on the game's thread, and again before its draw: no autosave waits while the block is borrowed, and it
+/// goes back when due.
 pub(crate) fn observe(exec: &mut Exec) {
     if borrowed() && exec.mem().read::<u32>(NEED_AUTO_SAVE) != 0 {
         refuses(Writer::NeedAutoSave);
@@ -1124,7 +1141,7 @@ mod tests {
     }
 
     const FIGHT: Facts =
-        Facts { battle: true, jump: false, results: false, screen: false, gains: true, roam: false };
+        Facts { battle: true, jump: false, results: false, screen: false, gains: true, roam: false, again: false };
     const PAYING: Facts = Facts { battle: false, results: true, ..FIGHT };
     const AFTER: Facts = Facts { battle: false, ..FIGHT };
     const FIELD: Facts = Facts { gains: false, roam: true, ..AFTER };
@@ -1393,6 +1410,49 @@ mod tests {
         let mut h = held_block();
         assert_eq!((1..).find(|_| h.due(FIELD)), Some(NO_BATTLE_UPDATES));
         assert_eq!(h.exit(), "no battle");
+    }
+
+    /// The waits are as long as they say with two looks an update.
+    #[test]
+    fn a_second_look_in_an_update_does_not_shorten_a_wait() {
+        let waited = |h: &mut Held, facts: Facts| {
+            (1u32..).find(|&update| {
+                (0..2).any(|_| {
+                    let again = h.again(update);
+                    h.due(Facts { again, ..facts })
+                })
+            })
+        };
+        assert_eq!(waited(&mut held_block(), FIELD), Some(NO_BATTLE_UPDATES));
+        for (facts, updates) in [(Facts { roam: true, ..AFTER }, ROAM_UPDATES), (AFTER, RESULTS_UPDATES)] {
+            let mut h = held_block();
+            h.due(FIGHT);
+            h.ended = Some((2, [0; ACTORS]));
+            assert_eq!(waited(&mut h, facts), Some(updates), "{facts:?}");
+        }
+    }
+
+    /// `TrophyGetError` runs in the update and again in its draw, so [`observe`] looks more than once an update. In a
+    /// process of its own, as the hold is the whole library's. The clock of this executor stands still: one update.
+    #[test]
+    fn looks_in_one_update_are_one_update_of_the_wait() {
+        use crate::map_jump::MENU_RESERVE;
+        if !crate::test_support::alone("save_borrow::tests::looks_in_one_update_are_one_update_of_the_wait") {
+            return;
+        }
+        let mut exec = crate::test_support::test_exec(Table::new());
+        exec.mem().write(MENU_RESERVE, u32::MAX);
+        exec.mem().write(COUNTS, [1u8; 8]);
+        let mut h = held_block();
+        h.fought = true;
+        h.ended = Some((2, [0; ACTORS]));
+        *held() = Some(h);
+        guard().borrow();
+        for look in 1..=2 * RESULTS_UPDATES {
+            observe(&mut exec);
+            assert!(borrowed(), "given back at look {look} of one update");
+        }
+        assert_eq!(held().as_ref().map(|h| h.updates), Some(1));
     }
 
     #[test]

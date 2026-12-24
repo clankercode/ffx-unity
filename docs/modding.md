@@ -2062,7 +2062,7 @@ scripts place. Both tables are read-only.
 
 | Name | What it does |
 | --- | --- |
-| `ffxu.map_markers.set(id, spec)` | Adds the mod's marker `id`, or replaces it when the mod set that `id` before. `id` is 1 to 48 letters, digits, `-` or `_`. `spec.room` (required) is the room's map number, an integer `0..65535`, as `ffxu.state.map` gives it. `spec.x`, `spec.y`, `spec.z` (required, finite numbers) are where it stands, in the game's field space (y down), as `ffxu.jecht_spheres` gives places. Optional: `icon` is `"star"` (the default: a lavender star unlike the game's own markers), `"chest"`, `"save"`, `"exit"` or `"primer"` (the game's own shape, in the mod's colour); `state` is `"active"` (the default) or `"done"` (drawn dimmed, a little over a third bright); `color` is a number `0xRRGGBB`, `"#rrggbb"` or one of the HUD palette's names (default `0xc6acff`, the mod colour); `size` is `0.5..2.5` against the icon's own size (default 1; clamped); `pinned` is `true` to keep it on the minimap's rim with a pointer when it lies beyond the edge (default `false`); `label` is a string or a number, 24 letters at most, drawn beside it in the room map as the exits' names are (never on the minimap; trimmed, and `nil` when empty). Returns `true`. |
+| `ffxu.map_markers.set(id, spec)` | Adds the mod's marker `id`, or replaces it when the mod set that `id` before. `id` is 1 to 48 letters, digits, `-` or `_`. `spec.room` (required) is the room's map number, an integer `0..65535`, as `ffxu.state.map` gives it. `spec.x`, `spec.y`, `spec.z` (required, finite numbers) are where it stands, in the game's field space (y down), as `ffxu.jecht_spheres` gives places. Optional: `icon` is `"star"` (the default: a lavender star unlike the game's own markers), `"chest"`, `"save"`, `"exit"` or `"primer"` (the game's own shape, in the mod's colour); `state` is `"active"` (the default) or `"done"` (drawn dimmed, a little over a third bright); `color` is a number `0xRRGGBB`, `"#rrggbb"` or one of the HUD palette's names (default `0xc6acff`, the mod colour); `size` is `0.5..2.5` against the icon's own size (default 1; clamped); `pinned` is `true` to keep it on the minimap's rim with a pointer when it lies beyond the edge (default `false`); `label` is a string or a number, 24 letters at most, drawn beside it in the room map as the exits' names are (never on the minimap; trimmed, and `nil` when empty). The room map names 24 things at most (below). Returns `true`. |
 | `ffxu.map_markers.remove(id)` | Takes the mod's marker `id` away. `true` when the mod had it. |
 | `ffxu.map_markers.clear()` | Takes every marker of the mod away. Returns how many there were. |
 | `ffxu.map_markers.list()` | The mod's own markers, read-only, in the order they were added: rows `{ id, room, x, y, z, icon, state, color, label, pinned, size }`. Built once and kept until one of the mod's markers changes. |
@@ -2076,6 +2076,9 @@ The rules:
 - **Where they show.** In the room `spec.room` names, on the minimap and in the room map alike, and only while the
   game's *Markers* setting is on. Under fog of war a mod's marker is hidden like a chest. The room map's legend lists it as *Mod marker* while one is drawn.
   Markers of other rooms stay held for their room and are not drawn.
+- **Names.** The room map names 24 things at most: the room's own (its exits) first, then the mods' markers with a
+  `label`, in the order they were added. Every labelled marker of the room counts, also one that is out of the picture.
+  A marker after those is still drawn, without its name.
 - **Refusals.** A call that cannot be drawn throws (a `pcall` catches it) and changes nothing: a missing `room`, `x`,
   `y` or `z`; a `room` that is not a whole number in `0..65535`; a coordinate that is not a finite number; an unknown
   `icon`, `state` or `color`; a `size` or `label` of the wrong kind; an id with other letters than those above.
@@ -3264,15 +3267,17 @@ protocol document says what is in each; FFXU does not look inside the mod's mess
 1. `mod.toml` says `net = true`.
 2. The player turned on Settings › Mods › **Allow network mods** (off by default; `--allow-network-mods` turns it on for
    one run). Turning it off closes every link at once.
-3. The run has a relay: `--net-relay=URL`, or the player's saved address. There is no built-in one. `URL` is
-   `tcp://host[:port]` (port 33333), `ws://host[:port]/path` or `wss://host[:port]/path`. A bad `--net-relay` is an error,
-   never a fall back to the saved one; so is one without a value (`--net-relay=`, or `--net-relay URL` with a space).
-4. An automated run (`--selftest-*`, `--devsave=`, a benchmark) ignores the saved address and takes only a `--net-relay`
-   on this machine (`127.x.x.x`, `::1`, `localhost`).
+3. The run has a relay it can use: `--net-relay=URL`, else the player's own address (Settings › Mods › **Multiplayer
+   relay**), else the public relay. `URL` is `tcp://host[:port]` (port 33333), `ws://host[:port]/path` or
+   `wss://host[:port]/path`. A bad address is an error, never a fall back to the next one; so is a `--net-relay` without a
+   value (`--net-relay=`, or `--net-relay URL` with a space).
+4. A run nobody plays (`--selftest-*`, `--devsave=`, a benchmark, a picture run, `-batchmode`) ignores the player's address
+   and the public relay, and takes only a `--net-relay` on this machine (`127.x.x.x`, `::1`, `localhost`).
 
 | Name | What it does |
 | --- | --- |
 | `ffxu.net.allowed()` | `true`, or `false, why`: whether `connect` would be let through now |
+| `ffxu.net.relay()` | The relay's name to show, `host[:port]` (the port only when it is not the scheme's own): the one the mod's link was made to, or without a link the one `connect` would take now. `false, why` when `connect` would be refused. It opens nothing. The path of the address is never told, since it can hold a secret, and a mod cannot change the relay. Added after the rest of API 56: a mod that must also run on an older FFXU asks `ffxu.net.relay and ffxu.net.relay()` |
 | `ffxu.net.connect{ name =, color =, features = }` | starts a link and returns it at once, or `false, why`. `name`: 1 to 24 characters, no control characters. `color`: `0xRRGGBBAA`. `features`: what to ask the relay for, a sum of 1 (chat), 2 (boot id, the default) and 4 (host handover). Any other key is an error. One link a mod; one `connect` a second |
 | `link:send(body)` | `true` when queued, else `false` and one word (below) |
 | `link:poll([max])` | the received bodies, oldest first: a list of up to `max` (64 at most, the default), empty when there are none. It stops early after 1 MiB. A closed link still gives what came before its end |
@@ -3297,7 +3302,11 @@ in a string, or `""`), `session`, `resumed` and `why`. Player ids start at 1; be
 what the relay missed and gives the mod what it missed, each message once and in order; the mod sees `resuming`, then
 `up` with `info.resumed` true and the same `info.session`. When that fails, `net_state("connecting", why)` comes and then
 `up` with a **higher `info.session`**: the mod has a new player id and is in no room, and what was queued for the old
-session is dropped. So compare `info.session` at every `up`.
+session is dropped. So compare `info.session` at every `up`. An outage longer than those 30 s ends in `closed`: the mod
+has to `connect` again.
+
+A link that was up for 5 s is dialled again at once. A relay that takes the connection and closes it sooner is dialled
+after 250 ms, then 500 ms, 1 s and every 2 s from then on, until a link has held for 5 s again.
 
 **What `send` refuses.** `closed`; `offline` (no session yet); `type` (a message FFXU owns: Hello, Ping, ReportPing,
 Resume, Ack, Bye, ReportLink; also Admin, and any type the protocol does not have); `size` (over 1 MiB); `rate` (over 250
@@ -3594,7 +3603,7 @@ shows. It is what a multiplayer mod needs for its Pose message, and any other mo
 | --- | --- |
 | `x`, `y`, `z` | As in API 1: the character the player walks with, in the **game's own field coordinates**. `y` points down (a higher place has a smaller `y`). FFXU mirrors them for its own scene, but never here, so there is no second set. |
 | `yaw` | The facing in radians, in (-pi, pi]: the game's own angle. It turns about the vertical axis, and the character looks along `(math.cos(yaw), math.sin(yaw))` on the (`x`, `z`) plane: 0 is +`x`, pi/2 is +`z`. This is the Pose's `facing` as it stands. |
-| `speed` | How fast it moves over the ground (`x`, `z`), in game units per second of the **game's** clock, smoothed over the last 0.2 s: the same at any game speed and frame rate. The desktop multiplayer mod measures by the wall clock, so a Pose sends `speed * ffxu.state.speed` (at game speed 2 the body covers twice the ground in a real second). A walk is about 24, a full run about 57; 0 at 0.2 s after it stops. A step faster than 400 units a second is a jump (a room's entrance, a script), not a walk: it starts again from 0. |
+| `speed` | How fast it moves over the ground (`x`, `z`), in game units per second of the **game's** clock, smoothed over the last 0.2 s: the same at any game speed and frame rate. The desktop multiplayer mod measures by the wall clock, so a Pose sends `speed * ffxu.state.speed` (at game speed 2 the body covers twice the ground in a real second). A walk is about 24, a full run about 57; 0 at 0.2 s after it stops, and at once while the game is held (`ffxu.state.paused`: the Esc menu, a pause); `gait` and `motion` keep their last values then. A step faster than 400 units a second is a jump (a room's entrance, a script), not a walk: it starts again from 0. |
 | `gait` | The game's own motion speed for it: 0 standing, about 37.7 at a full run, above 18 a run rather than a walk; never above 200. `-1` when it is not known. It is read live, so it can be one update newer than `x`, `y`, `z`. It is what the legs do, `speed` is what the body does: running against a wall has a gait and no speed. |
 | `motion` | The motion playing, `character * 65536 + number`, as `motion` events give it. |
 | `model` | The model's name in the game's files, for example `"c001"`. It is the game's own character: a walk model picked in FFXU does not change it. |
@@ -3617,9 +3626,18 @@ number a mod has read into a local or a table of its own never changes behind it
 | `no_player` | 32 | no character is the player's; also before the game was first read |
 | `free` | none set | `bits == 0`: the player can walk about |
 
-`ffxu.state.scene.bits` is the sum, the Pose's `state` byte as it stands. Bits can be set together (a talk in a
-battle is 9). Bit 64 (typing) belongs to a mod's own text box: FFXU never sets it, so add it yourself. The table is
-looked at every frame, not only on a game update, so opening the Esc menu shows at once.
+`ffxu.state.scene.bits` is the sum, with the bits of the Pose's `state` byte, and can be sent as that byte. It is not
+always the number the desktop mod would send: it differs in three ways, each a bit that is set in more cases here.
+
+1. `cutscene` is also set by a movie, with or without a player character: a movie with nobody there is 36 here (4 + 32)
+   and 32 on the desktop, which knows no movies.
+2. `loading` also covers the room's own load after the request, and FFXU's loading screen. The desktop's is the request for a
+   room change alone, which ends when the new room starts to load.
+3. `menu` also covers the save screens, the sphere grid, the name entry and FFXU's Esc menu. The desktop's is the game's
+   main menu mask alone (the field menu, the shops, the results page).
+
+Bits can be set together (a talk in a battle is 9). Bit 64 (typing) belongs to a mod's own text box: FFXU never sets it,
+so add it yourself. The table is looked at every frame, not only on a game update, so opening the Esc menu shows at once.
 
 | Event | When |
 | --- | --- |
@@ -3629,8 +3647,13 @@ A mod that loads with FFXU runs its file before the game was read, so `bits` is 
 event: take it from `ffxu.state.scene.bits` in the first `update`. A mod reloaded during play has it at once.
 
 The room of a Pose is `ffxu.state.room.id` (API 1): it is the game's own room number out of the save block, the same one
-the desktop multiplayer mod sends, so there is no second id. During a room change it is already the room being
-entered (`loading` is set).
+the desktop multiplayer mod sends, so there is no second id.
+
+**During a room change** the id follows the game, not the request. `loading` is set as soon as the change is asked for, and
+`room.id` still names the room being left while that room fades out (about 12 updates). It changes when the game sets the
+new room up, which is also when the request ends. So the id at the first `loading` is not the destination: take the new
+room from `map_loaded`, or from `room.id` once `loading` is clear. A Pose sent during the fade is right as it is: the player
+still stands in the old room.
 
 ### `ffxu.field.actors()`: everybody in the room
 
@@ -3772,7 +3795,7 @@ budget.
 | `ttl` | Seconds until it goes by itself (over 0; an hour at most). It fades over its last second. Setting the marker again starts the time again, and setting it without a `ttl` makes it stay. The time is real time: a pause does not stop it and the game's speed does not change it, so a ping lasts as long for every player. |
 
 A mod of API 62 or newer may hold 64 markers over every room, and all mods together 128. While fewer than 128 are held in
-all, older mods keep their own limits: 16 a mod and 64 between them. A `set` past a limit raises an error, as before; a marker whose `ttl` is over has freed
+all, older mods keep their own limits: 16 a mod and 64 between them. The room map still names 24 things at most (API 37). A `set` past a limit raises an error, as before; a marker whose `ttl` is over has freed
 its place. Rows of `ffxu.map_markers.list()` also have `heading`, `over_fog` and `ttl` (as it was given, not what is left).
 
 ### `ffxu.world.label`: a label in the field
@@ -3797,7 +3820,7 @@ its place. Rows of `ffxu.map_markers.list()` also have `heading`, `over_fog` and
   known. All of a mod's labels go when it stops.
 - A label gets smaller with the distance, down to a readable size. Walls do not hide it.
 - Labels are hidden in battles and their results, under menus, the room map, movies and save screens, and while a room
-  loads; in a cutscene or a talk they fade out. They are drawn under the game's own windows, take no clicks, and one that
+  loads; in a cutscene or a talk they fade out, and when a room fades in from black they come up with the picture. They are drawn under the game's own windows, take no clicks, and one that
   would lie over the minimap, another part of the HUD, a mod's HUD group or its anchored window is not drawn until it is clear.
 - A wrong field raises an error and changes nothing. `set` is cheap: a moving player's label can be set every update.
 
