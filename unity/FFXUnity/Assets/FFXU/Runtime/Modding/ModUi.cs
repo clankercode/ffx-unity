@@ -141,6 +141,8 @@ namespace FFXU.Modding
         /// through it (node ids, in order). Null until a flow item is read.</summary>
         public FlowGraph Flow;
         public int FlowWidth, FlowHeight;
+        /// <summary>Lane B610: the canvas height the mod asked for, 0 for what the graph needs; <c>ffxu.ui.set</c> keeps it.</summary>
+        internal int FlowAskedHeight;
         public string[] FlowPath = Array.Empty<string>();
         /// <summary>API 58 (lane B597): the text field of a <see cref="ModItemKind.TextInput"/> item (null for the others). Its
         /// text and focus belong to its id, not to this place in the window (<see cref="ModWindow.Inputs"/>).</summary>
@@ -155,7 +157,7 @@ namespace FFXU.Modding
             Kind = kind; Id = ""; Text = ""; Value = ""; Number = 0; Color = 0; Size = 0; Width = 0; Bold = false; Highlight = false; Align = 0;
             ImagePath = ""; Rows.Clear(); Selected = 0; Collapsed = false; Disabled = false; Hint = ""; MaxHeight = 0;
             ScrollVersion = 0; ScrollDelta = 0f; Tabs.Clear(); Cards.Clear(); Columns.Clear(); Table.Clear(); Handler = null; Dirty = true;
-            Input = null; Cut = 0; CutColumns = 0; Flow = null; FlowWidth = 0; FlowHeight = 0; FlowPath = Array.Empty<string>();
+            Input = null; Cut = 0; CutColumns = 0; Flow = null; FlowWidth = 0; FlowHeight = 0; FlowAskedHeight = 0; FlowPath = Array.Empty<string>();
         }
     }
 

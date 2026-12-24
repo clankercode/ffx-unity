@@ -255,5 +255,93 @@ namespace FFXU.Tests
             }
         });
 
+        // ---- m4, m6: ffxu.ui.set ----------------------------------------------------------------------------------------
+
+        [Test]
+        public void B610ReviewSetOnAChartKeepsTheHeightItsModAskedFor()
+        {
+            using var s = B610("fh", @"
+                ffxu.ui.window('w', { title = 'W', show = 'always', items = {
+                  {'flow', { height = 333, nodes = { { id = 'a' } } }, id = 'x'}, {'flow', { nodes = { { id = 'a' } } }, id = 'y'} } })
+                local two = { { id = 'b' }, { id = 'c' } }
+                local edge = { { from = 'b', to = 'c' } }
+                ffxu.menu.action('go', 'Go', function() for _, id in ipairs({ 'x', 'y' }) do ffxu.ui.set('w', id, { nodes = two, edges = edge }) end end)
+                ffxu.menu.action('own', 'Own', function() ffxu.ui.set('w', 'x', { height = 200, nodes = { { id = 'd' } } }) end)
+                ffxu.menu.action('again', 'Again', function() ffxu.ui.set('w', 'x', { nodes = { { id = 'e' } } }) end)
+                ffxu.menu.action('fit', 'Fit', function() ffxu.ui.set('w', 'x', { height = 0, nodes = { { id = 'e' } } }) end)");
+            int Height(int i) => s.Window().Items[i].FlowHeight;
+            int one = Height(1);
+            Assert.That(Height(0), Is.EqualTo(333));
+            s.Run("go");
+            Assert.That(Height(0), Is.EqualTo(333), "asked for: kept, as its width is");
+            Assert.That(Height(1), Is.GreaterThan(one), "not asked for: what the new graph needs");
+            s.Run("own");
+            s.Run("again");
+            Assert.That(Height(0), Is.EqualTo(200), "the height set last is the one kept");
+            s.Run("fit");
+            Assert.That(Height(0), Is.EqualTo(one), "0 is what the graph needs again, the same graph too");
+        }
+
+        [TestCase("flow", "{'flow', { nodes = { { id = 'a', label = 'A' } } }, id = 'x'}")]
+        [TestCase("list", "{'list', { 'A' }, id = 'x'}")]
+        [TestCase("table", "{'table', { 'H' }, { { 'A' } }, id = 'x'}")]
+        [TestCase("tabs", "{'tabs', { { id = 'a', label = 'A' } }, id = 'x'}")]
+        [TestCase("cards", "{'cards', { { title = 'A' } }, id = 'x'}")]
+        public void B610ReviewSetAnswersFalseToAWordWhereRowsGo(string kind, string item)
+        {
+            using var s = B610("word", "ffxu.ui.window('w', { title = 'W', show = 'always', width = 300, items = { " + item + " } })\n" +
+                "ffxu.menu.action('go', 'Go', function() for _, v in ipairs({ 'word', true }) do ffxu.log('answered ' .. tostring(ffxu.ui.set('w', 'x', v))) end\n" +
+                "  ffxu.log('answered ' .. tostring(ffxu.ui.set('w', 'x', nil))) end)");
+            string before = B610Look(s.Item(0));
+            s.Host.RunAction("word", "go");
+            Assert.That(s.Mod.Running, Is.True, kind + ": " + s.Mod.Error);
+            Assert.That(B610Said("word", "answered false"), Is.EqualTo(3));
+            s.Tick();
+            Assert.That(B610Look(s.Item(0)), Is.EqualTo(before), "it shows what it did");
+        }
+
+        // ---- m7, m9: what a cap says --------------------------------------------------------------------------------------
+
+        [Test]
+        public void B610ReviewAPanelPastItsLinesSaysSo()
+        {
+            const string many = "local function many(n) local t = {} for i = 1, n do t[i] = 'line ' .. i end return t end\n";
+            Write("p20", many + "ffxu.ui.panel('P', many(20))", Toml("p20", ModManifest.CurrentApi));
+            Write("p17", many + "ffxu.ui.panel('P', table.concat(many(17), '\\n'))", Toml("p17", ModManifest.CurrentApi));
+            Write("p16", many + "ffxu.ui.panel('P', many(16))", Toml("p16", ModManifest.CurrentApi));
+            Write("p16s", many + "ffxu.ui.panel('P', table.concat(many(16), '\\n') .. '\\n')", Toml("p16s", ModManifest.CurrentApi));
+            var host = Load();
+            string kept = "P|" + string.Join("|", Enumerable.Range(1, 16).Select(i => "line " + i));
+            Assert.That(_services.Panels["p20"], Is.EqualTo(kept + "|4 more lines are not shown: a panel keeps its first 16."));
+            Assert.That(_services.Panels["p17"], Is.EqualTo(kept + "|1 more line is not shown: a panel keeps its first 16."));
+            Assert.That(_services.Panels["p16"], Is.EqualTo(kept), "all of it fits");
+            Assert.That(_services.Panels["p16s"], Is.EqualTo(kept), "a line end after the last line is no line");
+            host.UnloadAll();
+        }
+
+        [Test]
+        public void B610ReviewTheNoteUnderASettingsListHasNoBox()
+        {
+            bool cut = true;
+            var setting = new ModsPage.ModSetting
+            {
+                Key = "things", Label = "Things", Kind = ModsPage.SettingKind.List,
+                ReadList = () => new ModsPage.ModSettingList
+                {
+                    Rows = Enumerable.Range(1, cut ? 2 : 3).Select(i => new ModsPage.ModSettingRow { Text = "r" + i, Found = false }).ToArray(),
+                    Note = cut ? "2 more rows are not shown" : "", Summary = "",
+                },
+            };
+            var card = new ModsPage.ModCard { Id = "note", Name = "Note", Settings = new[] { setting }, SettingsRevision = 1 };
+            var ui = new PcMenuModCard(card, _ => { }, _ => { }, (c, e, d) => { }, (c, e, i) => { }, startExpanded: true, animateAppear: false, now: 0);
+            var entry = ui.ActiveSettings[0];
+            bool Box(int i) => entry.ListBoxes[i].style.visibility != Visibility.Hidden;
+            Assert.That(entry.ListTexts[2].text, Is.EqualTo("2 more rows are not shown"));
+            Assert.That((Box(0), Box(1), Box(2)), Is.EqualTo((true, true, false)), "the note is no entry to tick off");
+            cut = false;
+            ui.SyncFromModel(card, 0.4, false);
+            Assert.That(entry.ListTexts[2].text, Is.EqualTo("r3"));
+            Assert.That(Box(2), Is.True, "an entry in its place has its box");
+        }
     }
 }

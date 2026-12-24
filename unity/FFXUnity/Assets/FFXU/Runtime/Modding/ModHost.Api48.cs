@@ -26,7 +26,7 @@ namespace FFXU.Modding
         /// Reading the same nodes and edges again keeps the graph the item holds (no layout, no new boxes for the
         /// view); a changed graph is laid out, and only a changed graph or path marks the item dirty.
         /// <paramref name="set"/>: the graph comes from <c>ffxu.ui.set</c>, so what it does not name of the item's own (its
-        /// <c>on_click</c>, its <c>width</c>) stays as it was (lane B610).
+        /// <c>on_click</c>, its <c>width</c>, the <c>height</c> asked for) stays as it was (lane B610).
         /// </summary>
         private bool ReadFlowItem(Mod m, ModItem item, Table t, Where where, bool set = false)
         {
@@ -35,7 +35,8 @@ namespace FFXU.Modding
                 throw new ScriptRuntimeException($"{where.Format()}: a flow's second value must be its graph, a table");
             var spec = specValue.Table;
             int width = (int)Clamp(Number(spec, "width", set && item.FlowWidth > 0 ? item.FlowWidth : 300), 120, 900);
-            int height = (int)Clamp(Number(spec, "height", 0), 0, 1200);
+            int height = (int)Clamp(Number(spec, "height", set ? item.FlowAskedHeight : 0), 0, 1200);
+            int asked = height;
             var handler = Function(spec, "on_click", where);
             if (set && handler == null) handler = item.Handler;
 
@@ -105,7 +106,8 @@ namespace FFXU.Modding
             // holds, laid out already. A mod shows its chart again for every turn's route, so this is the common
             // case: the view keeps its boxes and lights the new route (it rebuilt every box on each turn: 13.6 ms
             // for a 119-rule chart).
-            bool sameGraph = item.Flow != null && item.FlowWidth == width && item.Flow.SameAs(graph);
+            // (Lane B610: not when an asked height goes: the height the layout needs is worked out again.)
+            bool sameGraph = item.Flow != null && item.FlowWidth == width && (asked > 0 || item.FlowAskedHeight == 0) && item.Flow.SameAs(graph);
             if (sameGraph)
             {
                 graph = item.Flow;
@@ -122,6 +124,7 @@ namespace FFXU.Modding
             item.Flow = graph;
             item.FlowWidth = width;
             item.FlowHeight = height;
+            item.FlowAskedHeight = asked;
             item.FlowPath = path;
             item.Handler = handler;
             return changed;

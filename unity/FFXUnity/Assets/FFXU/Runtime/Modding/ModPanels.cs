@@ -6,8 +6,8 @@ using UnityEngine.UIElements;
 namespace FFXU.Modding
 {
     /// <summary>
-    /// One small panel per mod (<c>ffxu.ui.panel</c>): a title and up to 16 lines, stacked down the left side under the
-    /// booster badges, in the mods' load order. Its own UI document (sorted under the menus), hidden with the other
+    /// One small panel per mod (<c>ffxu.ui.panel</c>): a title and up to 16 lines (and one that says how many more
+    /// there were), stacked down the left side under the booster badges, in the mods' load order. Its own UI document (sorted under the menus), hidden with the other
     /// overlays while a menu, the map, a movie or a save screen is up. Labels are rebuilt only when their text changed.
     /// </summary>
     internal sealed class ModPanels

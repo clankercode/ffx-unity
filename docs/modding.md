@@ -116,13 +116,13 @@ A mod's first three calls after it loads or reloads get the loading budget, sinc
 A call over its time that has done little work (under 20,000 steps) is not stopped: the time went to the host (a
 garbage collection, a loaded CPU), not the mod. A loop passes that much work in well under a millisecond.
 
-**Limits.** A panel shows 16 lines of up to 120 characters under a 64-character title, and a toast keeps up to 120
-characters. A toast is one row of the pickup toasts' feed (380 px: about 40 characters in regular, 37 in the host's bold
-error rows), and FFXU cuts every toast a mod raises to that row itself, at a word's end with an ellipsis, so say what
-matters first. A row is one line: only a toast's first line shows, and while the Esc menu is up its Mods page shows
-what was said, whole. A toast that leads with the mod's own name (`Grant AP & Spheres: not in battle`) gets the name
-rule of the cheat refusals: the reason shows whole where it can, and the name is what is cut. The log takes 50 lines a
-second per mod; the rest are dropped, with one line saying so.
+**Limits.** A panel shows 16 lines of up to 120 characters under a 64-character title (past 16 a last line says how many
+more there were), and a toast keeps up to 120 characters. A toast is one row of the pickup toasts' feed (380 px: about
+40 characters in regular, 37 in the host's bold error rows), and FFXU cuts every toast a mod raises to that row itself,
+at a word's end with an ellipsis, so say what matters first. A row is one line: only a toast's first line shows, and
+while the Esc menu is up its Mods page shows what was said, whole. A toast that leads with the mod's own name (`Grant AP
+& Spheres: not in battle`) gets the name rule of the cheat refusals: the reason shows whole where it can, and the name
+is what is cut. The log takes 50 lines a second per mod; the rest are dropped, with one line saying so.
 
 ## API version 1
 
@@ -287,8 +287,9 @@ A window with a button, a list or `on_key` takes the mouse where it is drawn: a 
 (click-to-move) or reaches the game. The wheel over such a window, or over any window with more than it shows, is the
 window's: neither the game nor FFXU's cameras turn with it. The same goes for the pad's right stick and R2 while a
 window has something they scroll, and for L2 while one folds (lane B610).
-Buttons, list rows, section heads and cards act when the button is let go on them; a press that is dragged, or let go
-elsewhere, does nothing (sections and cards acted on the press before lane B610).
+Buttons, list rows, section heads and cards act when the mouse button is let go on them, and do nothing when it is let go
+elsewhere (sections and cards acted on the press before lane B610). A section head or a card also does nothing when the
+press was dragged 4 px or more, even if it ends on it; a button or a list row still acts then.
 FFXU's toasts stand clear of the mods' windows while there is room beside them.
 A window opened on an anchor where another one is steps aside only when the two would overlap: windows that `x` and `y`
 put side by side stay where they are.
@@ -331,13 +332,15 @@ What is past a cap is not drawn, and the element's last line says so ("3 more ro
 | `list`, `cards` | the rows, or a number: the selected one (0 none) |
 | `tabs` | the tabs |
 | `table` | the rows |
-| `flow` | the graph; without `on_click` or `width` in it the chart keeps its own |
+| `flow` | the graph; without `on_click`, `width` or `height` in it the chart keeps the ones it was given |
 | `text_input` | the text |
 
 It answers `true` when the element is there and can show the value (changed or not), and `false` when there is no such
-element or when `tabs` or `cards` are given something that is no table. Before lane B610 `tabs` and `cards` answered
-`true` to any value and showed no change, and a `flow` stopped the mod. Cards keep their `max_height` and their selected
-card when their rows are set.
+element or when a `list`, `cards`, `tabs`, a `table` or a `flow` is given something that is no table (nor a number, for the
+first two). A mistake inside the table (a chart without `nodes`, a table's row that is no table) is still an error, and
+so is a `bar` given neither a number nor a table. Before lane B610 `tabs` and `cards` answered `true` to any value and
+showed no change, a `list` or a `table` given a word stopped the mod, and a `flow` stopped it whatever it was given. Cards
+keep their `max_height` and their selected card when their rows are set.
 
 ### Keys
 
