@@ -4,9 +4,11 @@
 using System.Collections.Generic;
 using FFXU.Runtime;
 using FFXU.Runtime.Field;
+using FFXU.Runtime.Saves;
 using FFXU.Runtime.UI;
 using NUnit.Framework;
 using UnityEngine;
+using UnityEngine.UIElements;
 
 public sealed class RemoteFigureTests
 {
@@ -115,19 +117,164 @@ public sealed class RemoteFigureTests
         // a Remastered room is held black until its plants are ready. The black lies over the figures, which are ready under it
         // and come with the room; the tags lie over the black and are taken off until it lifts
         var tags = new UnityEngine.UIElements.VisualElement();
-        bool covered = false;
-        float Seen() => tags.style.opacity.value;
+        float seen = 1f;
+        RemoteFigureStage.CoverTags(tags, RemoteFigureTagCover.Cover(true, 0f, 0f, 0f), ref seen);
+        Assert.That(tags.style.opacity.value, Is.Zero);
+        Assert.That(RemoteFigures.FieldShows(Field()), Is.True, "else the figures would come a frame after the room");
+        RemoteFigureStage.CoverTags(tags, RemoteFigureTagCover.Cover(false, 0f, 0f, 0f), ref seen);
+        Assert.That(tags.style.opacity.value, Is.EqualTo(1f), "and come with the room");
+    }
+
+    /// <summary>A game update in which the game's fade from black covers the picture by <paramref name="alpha"/>.</summary>
+    private static FFXU.Api.Snapshot FadeIn(float alpha)
+    {
+        var s = new FFXU.Api.Snapshot();
+        if (alpha > 0f) s.Effects.Filters.Add(new FFXU.Api.ScreenFilter { Slot = 4, Active = true, Drawn = true, Mode = 2, Alpha = alpha });
+        return s;
+    }
+
+    [Test]
+    public void TagsComeUpWithTheRoomInTheGamesFadeFromBlack()
+    {
+        // 15 updates of fade, three drawn frames each: the tags are seen as far as the room is, and rise in every frame
+        var tags = new UnityEngine.UIElements.VisualElement();
+        float seen = 1f, last = -1f;
+        for (int i = 0; i < 15; i++)
+        {
+            var was = FadeIn(1f - i / 15f);
+            var now = FadeIn(1f - (i + 1) / 15f);
+            for (int k = 0; k < 3; k++)
+            {
+                float black = 1f - (i + k / 3f) / 15f;
+                RemoteFigureStage.CoverTags(tags,
+                    RemoteFigureTagCover.Cover(false, RemoteFigureTagCover.Fade(was, now, k / 3f, false), 0f, 0f), ref seen);
+                float opacity = tags.style.opacity.value;
+                Assert.That(opacity, Is.EqualTo(1f - black).Within(1e-4f), "update " + i + " frame " + k);
+                Assert.That(opacity, Is.GreaterThan(last), "update " + i + " frame " + k);
+                last = opacity;
+            }
+        }
+        RemoteFigureStage.CoverTags(tags, RemoteFigureTagCover.Cover(false, RemoteFigureTagCover.Fade(FadeIn(0f), FadeIn(0f), 0.5f, false), 0f, 0f), ref seen);
+        Assert.That(tags.style.opacity.value, Is.EqualTo(1f), "the fade is over");
+        Assert.That(RemoteFigureTagCover.Fade(FadeIn(0f), FadeIn(1f), 0.1f, true), Is.EqualTo(1f), "nothing is blended across a cut");
+        Assert.That(RemoteFigureTagCover.Fade(null, FadeIn(0.4f), 0.1f, false), Is.EqualTo(0.4f).Within(1e-5f), "the first update");
+        Assert.That(RemoteFigureTagCover.Cover(false, 0.2f, 0.7f, 0f), Is.EqualTo(0.7f), "the effects' own black");
+    }
+
+    [Test]
+    public void TagsComeBackAsTheGlassOfAClosedMenuEasesOut()
+    {
+        var menu = new PcMenuBackdrop(new UnityEngine.UIElements.VisualElement());
         try
         {
-            FFXU.Runtime.Effects.ScreenFilterView.HoldBlack = true;
-            RemoteFigureStage.CoverTags(tags, ref covered);
-            Assert.That(Seen(), Is.Zero);
-            Assert.That(RemoteFigures.FieldShows(Field()), Is.True, "else the figures would come a frame after the room");
-            FFXU.Runtime.Effects.ScreenFilterView.HoldBlack = false;
-            RemoteFigureStage.CoverTags(tags, ref covered);
-            Assert.That(Seen(), Is.EqualTo(1f), "and come with the room");
+            menu.EaseOutForTest(1f);
+            PcMenuBackdrop? last = null;
+            const float dt = 1f / 60f;
+            Assert.That(RemoteFigureTagCover.Cover(false, 0f, 0f, RemoteFigureTagCover.Menu(ref last, menu, 0f)), Is.EqualTo(1f), "open");
+            float cover = 1f;
+            int frames = 0;
+            for (; frames < 60 && last != null; frames++)
+            {
+                float now = RemoteFigureTagCover.Cover(false, 0f, 0f, RemoteFigureTagCover.Menu(ref last, null, dt));
+                Assert.That(now, Is.LessThan(cover), "frame " + frames);
+                cover = now;
+                menu.EaseOutForTest(PcMenuBackdrop.Step(menu.GlassFade, menu.GlassTarget, dt)); // as the backdrop does before the frame is drawn
+                Assert.That(now, Is.EqualTo(PcMenuBackdrop.Ease(menu.GlassFade)).Within(1e-5f), "the glass of this frame, not of the last");
+            }
+            Assert.That(cover, Is.Zero);
+            Assert.That(frames, Is.EqualTo(Mathf.CeilToInt(PcMenuBackdrop.FadeSeconds / dt)).Within(1), "over when the glass is gone");
+            Assert.That(RemoteFigureTagCover.Menu(ref last, null, dt), Is.Zero);
         }
-        finally { FFXU.Runtime.Effects.ScreenFilterView.HoldBlack = false; }
+        finally { menu.Dispose(); }
+    }
+
+    private static int OrderOf(System.Type type) =>
+        ((DefaultExecutionOrder)System.Attribute.GetCustomAttribute(type, typeof(DefaultExecutionOrder))).order;
+
+    [Test]
+    public void APoseAModPassesOnIsDrawnInTheSameFrame()
+    {
+        // drawn before the mods, the first pose of a new room showed its figure a frame after the room
+        int stage = OrderOf(typeof(RemoteFigureStage));
+        Assert.That(stage, Is.GreaterThan(OrderOf(typeof(FFXU.Modding.ModRuntime))), "after the mods passed their poses on");
+        Assert.That(stage, Is.GreaterThan(OrderOf(typeof(StateView3D))), "after the room and its camera");
+        Assert.That(stage, Is.GreaterThan(OrderOf(typeof(FFXU.Runtime.Cameras.CameraModes))), "after the player's camera");
+        Assert.That(stage, Is.LessThan(OrderOf(typeof(RemoteFigureTagCover))), "before the tags are dimmed");
+
+        // the frame: the player stands in room 21, the old room's poses are held, then the mod passes on the first of 21
+        double clock = 5000;
+        RemoteFigures.ClockForTest = () => clock;
+        var f = Make();
+        Pose(f, 20, 4900);
+        Assert.That(RemoteFigures.Shown(f, Field(21)), Is.False, "nothing of the old room is shown in the new one");
+        var first = new RemotePose { T = 5000, Room = 21, X = 7f, Gait = 0f };
+        Assert.That(f.Playout.Push(first, RemoteFigures.NowMs, out string why), Is.True, why);
+        Assert.That(RemoteFigures.Shown(f, Field(21)), Is.True);
+        Assert.That(f.Playout.Sample(RemoteFigures.NowMs, out var s), Is.True, "one pose is enough, at the time it came");
+        Assert.That(s.Position.x, Is.EqualTo(7f));
+        Assert.That(s.Snapped, Is.True, "not on the way from its place in the old room");
+    }
+
+    [Test]
+    public void ATagHasItsSizeBeforeItIsFirstSeenAndKeepsItHidden()
+    {
+        using var host = new FFXU.Tests.BattleMenuListFitTests.LayoutHost();
+        var tag = new RemoteFigureLabel(host.Root);
+        tag.Look("Rikku", new Color32(255, 170, 51, 255));
+        host.LayoutAt(1280, 720, 1f);
+        Assert.That(tag.Seen, Is.False);
+        var size = tag.Size;
+        Assert.That(size.x, Is.GreaterThan(20f), "laid out before its figure comes: it can be placed in the figure's first frame");
+        Assert.That(size.y, Is.GreaterThan(10f));
+        Assert.That(host.Root.Q<Label>().resolvedStyle.visibility,
+            Is.EqualTo(Visibility.Hidden), "and nothing of it is drawn");
+
+        tag.See(true);
+        host.LayoutAt(1280, 720, 1f);
+        Assert.That(tag.Size, Is.EqualTo(size));
+        Assert.That(host.Root.Q<Label>().resolvedStyle.visibility,
+            Is.EqualTo(Visibility.Visible));
+
+        tag.See(false); // a room load, a menu, a battle
+        host.LayoutAt(1280, 720, 1f);
+        Assert.That(tag.Size, Is.EqualTo(size), "hidden, it keeps its size for the frame it comes back in");
+        tag.Remove();
+        Assert.That(host.Root.Q<Label>(), Is.Null);
+    }
+
+    [Test]
+    public void ALoadDoesNotCarryTheOldRoomsGateIntoTheLoadedOne()
+    {
+        const string old = "/map/bsil/bsil00/", loaded = "/map/bsil/bsil02/";
+        var gate = new WalkModel.Gate();
+        uint update = 100;
+        bool Playing(string level, bool control) =>
+            RemoteFigureStage.Playing(gate, new FFXU.Api.World { Level = level, PlayerControl = control }, false, false, update);
+        try
+        {
+            Assert.That(Playing(old, true), Is.True);
+            LoadCover.Begin();
+            update++;
+            Assert.That(Playing(old, false), Is.True, "only asked for: a load that is refused leaves the room as it is");
+            LoadCover.Queued();
+            update++;
+            Assert.That(Playing(old, false), Is.False, "the game took the load");
+            for (int i = 0; i < 40; i++, update++) Assert.That(Playing(loaded, false), Is.False, "under the cover, update " + i);
+            LoadCover.Fail(); // the cover goes
+            for (int i = 0; i < 40; i++, update++) Assert.That(Playing(loaded, false), Is.False, "a save made in a scene, update " + i);
+            Assert.That(Playing(loaded, true), Is.True, "the scene gave the leader back");
+
+            // a save made in play: the figures are ready under the cover and stay as it goes, within one update too
+            LoadCover.Queued();
+            update++;
+            Assert.That(Playing(old, true), Is.True);
+            Assert.That(Playing(old, true), Is.True, "the same update drawn again");
+            LoadCover.Fail();
+            Assert.That(Playing(old, true), Is.True, "the first frame without the cover");
+            update++;
+            Assert.That(Playing(old, false), Is.True, "a talk is no scene");
+        }
+        finally { LoadCover.Fail(); }
     }
 
     [Test]
@@ -344,11 +491,13 @@ public sealed class RemoteFigureTests
         for (int i = 0; i < RemoteFigures.MaxTotal; i++) tags.Add(Tag(640f + i, 300f, 120f, 60f - i * 3f));
         var taken = new List<Rect> { new Rect(600f, 250f, 40f, 50f) };
         RemoteFigureTag.Arrange(tags, taken, 1280f, 720f);
+        RemoteFigureTag.Settle(tags, taken, 1280f, 720f);
         long before = System.GC.GetAllocatedBytesForCurrentThread();
         for (int k = 0; k < 200; k++)
         {
             for (int i = 0; i < tags.Count; i++) { tags[i].Depth = 20f + (i * 7 + k) % 16 * 3f; tags[i].Step(0.016f, false); }
             RemoteFigureTag.Arrange(tags, taken, 1280f, 720f);
+            RemoteFigureTag.Settle(tags, taken, 1280f, 720f);
         }
         Assert.That(System.GC.GetAllocatedBytesForCurrentThread() - before, Is.EqualTo(0));
     }
@@ -427,6 +576,170 @@ public sealed class RemoteFigureTests
         Assert.That(far.Gone, Is.False);
         for (int i = 0; i < 60; i++) far.Step(0.016f, false);
         Assert.That(far.Alpha, Is.GreaterThan(0.99f));
+    }
+
+    // ---- the tags of figures that cross ----------------------------------------------------------------------------------
+
+    /// <summary>How far two rectangles lie on each other, the shorter way out; negative while they are apart.</summary>
+    private static float Overlap(Rect a, Rect b) =>
+        Mathf.Min(Mathf.Min(a.xMax, b.xMax) - Mathf.Max(a.xMin, b.xMin), Mathf.Min(a.yMax, b.yMax) - Mathf.Max(a.yMin, b.yMin));
+
+    /// <summary>One frame of the stage's: arranged, moved on, settled. Every tag that is seen is clear of every other and of
+    /// what is taken (the leader's head).</summary>
+    private static void Frame(List<RemoteFigureTag> tags, List<Rect> taken, float dt, bool first, string when)
+    {
+        RemoteFigureTag.Arrange(tags, taken, 1280f, 720f);
+        for (int i = 0; i < tags.Count; i++) tags[i].Step(dt, first);
+        RemoteFigureTag.Settle(tags, taken, 1280f, 720f);
+        for (int i = 0; i < tags.Count; i++)
+        {
+            if (!tags[i].Placed || tags[i].Alpha < 0.02f) continue;
+            var a = tags[i].Drawn;
+            for (int k = i + 1; k < tags.Count; k++)
+            {
+                if (!tags[k].Placed || tags[k].Alpha < 0.02f) continue;
+                var b = tags[k].Drawn;
+                Assert.That(Overlap(a, b), Is.LessThan(0.05f), when + ": " + a + " lies on " + b);
+            }
+            foreach (var r in taken) Assert.That(Overlap(a, r), Is.LessThan(0.05f), when + ": " + a + " lies on what is taken, " + r);
+        }
+    }
+
+    private static void At(RemoteFigureTag t, float x, float y, float depth)
+    {
+        t.Wanted = new Rect(x - t.Wanted.width / 2f, y - 24f, t.Wanted.width, 24f);
+        t.Depth = depth;
+    }
+
+    [Test]
+    public void TagsOfFiguresThatCrossNeverLieOnEachOther([Values(240f, 600f, 1200f)] float speed, [Values(28f, 34f)] float depth,
+        [Values(30, 60, 144)] int fps)
+    {
+        // one runs past one that stands, in front of it and behind it, at speeds (pixels a second) of the review's pictures
+        var runner = Tag(300f, 200f, 60f, depth);
+        var stands = Tag(660f, 204f, 50f, 31f);
+        var tags = new List<RemoteFigureTag> { runner, stands };
+        var none = new List<Rect>();
+        float dt = 1f / fps, aside = 0f, faint = 0f;
+        // sideways a tag is carried by the one it meets or eases back: no jump on top of that
+        float most = Mathf.Max(speed * dt, RemoteFigureTag.MaxAside * (1f - Mathf.Exp(-dt / 0.06f))) + 0.5f;
+        for (int i = 0; i * dt < 800f / speed + 0.5f; i++) // past it, then half a second at rest
+        {
+            At(runner, Mathf.Min(1100f, 300f + speed * i * dt), 200f, depth);
+            Frame(tags, none, dt, i == 0, "frame " + i);
+            float now = runner.Aside - stands.Aside;
+            Assert.That(Mathf.Abs(now - aside), Is.LessThanOrEqualTo(most), "sideways in one frame, frame " + i);
+            aside = now;
+            float alpha = Mathf.Min(runner.Alpha, stands.Alpha);
+            Assert.That(alpha, Is.GreaterThanOrEqualTo(faint), "no tag blinks, frame " + i);
+            faint = alpha;
+        }
+        foreach (var t in tags)
+        {
+            Assert.That(t.Drawn.x, Is.EqualTo(t.Wanted.x).Within(0.1f), "over its head again");
+            Assert.That(t.Drawn.y, Is.EqualTo(t.Wanted.y).Within(0.1f));
+            Assert.That(t.Alpha, Is.GreaterThan(0.99f));
+        }
+    }
+
+    [Test]
+    public void ATagPassesTheLeadersHeadWithoutLyingOnItOrBlinking([Values(-1f, 0f, 60f)] float beside, [Values(150f, 300f, 600f)] float speed,
+        [Values(30, 60, 144)] int fps)
+    {
+        // a figure runs past the leader, alone (-1) or past another that stands so many pixels from the leader
+        var runner = Tag(340f, 304f, 60f, 54f);
+        var tags = new List<RemoteFigureTag> { runner };
+        if (beside >= 0f) tags.Add(Tag(640f + beside, 300f, 60f, 60f));
+        var taken = new List<Rect> { new Rect(630f, 250f, 20f, 36f) };
+        float dt = 1f / fps, faint = 0f, aside = 0f;
+        float most = Mathf.Max(speed * dt, RemoteFigureTag.MaxAside * (1f - Mathf.Exp(-dt / 0.06f))) + 0.5f;
+        for (int i = 0; i * dt < 600f / speed + 0.5f; i++)
+        {
+            At(runner, Mathf.Min(940f, 340f + speed * i * dt), 304f, 54f);
+            Frame(tags, taken, dt, i == 0, "frame " + i);
+            Assert.That(Mathf.Abs(runner.Aside - aside), Is.LessThanOrEqualTo(most), "sideways in one frame, frame " + i);
+            aside = runner.Aside;
+            Assert.That(runner.Alpha, Is.GreaterThanOrEqualTo(faint), "it does not blink, frame " + i);
+            faint = runner.Alpha;
+        }
+        Assert.That(runner.Drawn.x, Is.EqualTo(runner.Wanted.x).Within(0.1f), "over its head again");
+        Assert.That(runner.Drawn.y, Is.EqualTo(runner.Wanted.y).Within(0.1f));
+    }
+
+    [TestCase(3, 60)]
+    [TestCase(7, 30)]
+    [TestCase(7, 144)]
+    public void TagsOfAGroupRunningInCirclesNeverLieOnEachOther(int count, int fps)
+    {
+        // the review's scene: figures standing, walking and running on circles 16 to 28 units wide, seen from 60 units
+        var tags = new List<RemoteFigureTag>();
+        for (int i = 0; i < count; i++) tags.Add(Tag(0f, 0f, 46f + 6f * i, 60f));
+        var all = tags.ToArray(); // the list is sorted
+        var none = new List<Rect>();
+        for (int f = 0; f < 6 * fps; f++)
+        {
+            for (int i = 0; i < count; i++)
+            {
+                float r = 16f + 2f * i, a = i * 2f * Mathf.PI / count + f / (float)fps * (i % 3 == 0 ? 0f : i % 3 == 1 ? 12f : 40f) / r;
+                float d = 60f + r * Mathf.Sin(a);
+                At(all[i], 640f + 900f * r * Mathf.Cos(a) / d, 354f - 900f * (12f - 0.25f * (d - 60f)) / d, d);
+            }
+            Frame(tags, none, 1f / fps, f == 0, "frame " + f);
+        }
+    }
+
+    [Test]
+    public void StackedTagsKeepTheirOrderUntilTheFiguresAreClearlyTheOtherWayRound()
+    {
+        var a = Tag(640f, 300f, 60f, 30f);
+        var b = Tag(645f, 300f, 50f, 33f);
+        var tags = new List<RemoteFigureTag> { a, b };
+        var none = new List<Rect>();
+        const float dt = 1f / 60f;
+        for (int i = 0; i < 240; i++)
+        {
+            b.Depth = 30f + 4.5f * Mathf.Cos(i * dt * 8f); // it goes round the other, from 4.5 behind to 4.5 in front
+            Frame(tags, none, dt, i == 0, "frame " + i);
+            Assert.That((a.Shift, b.Shift), Is.EqualTo((0f, -26f)), "frame " + i);
+        }
+        b.Depth = 23f; // now it is really in front
+        for (int i = 0; i < 60; i++) Frame(tags, none, dt, false, "after the swap, frame " + i);
+        Assert.That(b.Shift, Is.EqualTo(0f).Within(0.05f));
+        Assert.That(a.Shift, Is.EqualTo(-26f).Within(0.05f));
+
+        // side by side there is nothing to turn over: the nearer one comes first when they meet again
+        At(b, 900f, 300f, 23f);
+        Frame(tags, none, dt, false, "apart");
+        At(b, 900f, 300f, 32f);
+        Frame(tags, none, dt, false, "apart");
+        Assert.That(tags[0], Is.SameAs(a));
+        // and one that left and comes back is a new one
+        b.Leave();
+        At(b, 645f, 300f, 28f);
+        RemoteFigureTag.Arrange(tags, none, 1280f, 720f);
+        Assert.That(tags[0], Is.SameAs(b));
+    }
+
+    [Test]
+    public void ATagHeldBesideAnotherStaysOnTheScreenAndOffTheLeadersHead()
+    {
+        // pushed to the right by a runner in front of it: once into the screen's edge, once into the leader's head
+        foreach (var (x, head) in new[] { (1250f, new Rect(0f, 0f, 1f, 1f)), (660f, new Rect(690f, 190f, 40f, 60f)) })
+        {
+            var runner = Tag(x - 200f, 200f, 60f, 28f);
+            var stands = Tag(x, 204f, 50f, 31f);
+            var tags = new List<RemoteFigureTag> { runner, stands };
+            var taken = new List<Rect> { head };
+            const float dt = 1f / 60f;
+            for (int i = 0; i < 40; i++)
+            {
+                At(runner, x - 200f + 10f * i, 200f, 28f);
+                At(stands, x, 204f, 31f);
+                Frame(tags, taken, dt, i == 0, "frame " + i);
+                Assert.That(stands.Drawn.xMax, Is.LessThanOrEqualTo(1280f), "frame " + i);
+                Assert.That(stands.Drawn.Overlaps(head), Is.False, "frame " + i);
+            }
+        }
     }
 
     // ---- cost ------------------------------------------------------------------------------------------------------------

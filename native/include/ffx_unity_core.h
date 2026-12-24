@@ -395,7 +395,9 @@ int32_t ffxu_hook_census_dump(void);
  *
  * ffxu_battle_sync_arm: on != 0 taps every battle that starts from now on (one already running is not
  * tapped, nor is one the tap was armed or disarmed in the start of); rules is the protocol's Start rules
- * byte (0: no parity rule, the hash with the cue count).
+ * byte (0: no parity rule, the hash with the cue count). Turns are always counted as under ParityV1 (0x01), whatever
+ * the rules: only cues the game accepted. Without ParityV1 the desktop mod counts every call, so after a refused cue
+ * (a full input queue, rare) its later turn numbers are one higher than these.
  * Returns 1, or 0 without a game or for rules the tap cannot hash truthfully (0x02 ParityV2, 0x20 Pvp),
  * leaving the tap as it was. on == 0 disarms it (always 1); what was captured stays readable. */
 int32_t ffxu_battle_sync_arm(ffxu_game *g, int32_t on, uint32_t rules);
