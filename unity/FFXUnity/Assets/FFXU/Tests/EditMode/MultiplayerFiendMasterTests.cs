@@ -1293,8 +1293,9 @@ function game(players, host, masters, take_turns) return assert(Seats.new(Seats.
         private static readonly string[] Floods = { "fiend commands", "fiend commands for far turns", "settings of 4 KiB", "roles", "hashes and roles", "Starts of 33 KiB", "seats", "all of them" };
 
         /// <summary>Each at 10 and 30 frames a second, but for settings and roles alone at 10, which are NOT covered here: while a
-        /// whole room of sixteen walks about, more of those come than a frame may take, and the link closes, in Co-op rooms too.
-        /// That is the co-op lane's to mend; both belong back in this list once the two are merged.</summary>
+        /// whole room of sixteen walks about, more of those come than a frame may take, in Co-op rooms too. No mod is stopped, but
+        /// settings close the link after 14 to 21 s, and of roles over a thousand messages wait after 25 s. That is the co-op
+        /// lane's to mend; both belong back in this list once the two are merged.</summary>
         private static readonly string[] FloodsAndRates = Floods.SelectMany(x => new[] { x + " at 10", x + " at 30" }).Except(new[] { "settings of 4 KiB at 10", "roles at 10" }).ToArray();
 
         /// <summary>
