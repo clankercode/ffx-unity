@@ -900,6 +900,45 @@ namespace FFXU.Tests
             Assert.That(bytes, Is.Zero);
         }
 
+        // ---- docs/modding.md ---------------------------------------------------------------------------------------------------------------------
+
+        private static string Api66DocsExample()
+        {
+            string text = B610Docs();
+            int from = text.IndexOf("### Example: a settings window", text.IndexOf("## API version 66", StringComparison.Ordinal), StringComparison.Ordinal);
+            from = text.IndexOf("```lua\n", from, StringComparison.Ordinal) + 7;
+            return text.Substring(from, text.IndexOf("```", from, StringComparison.Ordinal) - from);
+        }
+
+        [Test]
+        public void Api66TheExampleInTheDocsRunsAndItsControlsWork()
+        {
+            // (its window shows in the field alone; what is asked here is the host's)
+            Write("doc66", Api66DocsExample() + "ffxu.menu.action('say', 'Say', function() ffxu.log(tostring(opts.hp) .. ' ' .. opts.size .. ' ' .. opts.side) end)\nshow()", Toml("doc66", 66));
+            using var s = new AskStage(Api66Load());
+            var mod = s.On.Mods.Find("doc66");
+            Assert.That(mod.Running, Is.True, mod.Error);
+            var w = mod.OpenWindows.Single();
+            string Said() { s.On.Mods.RunAction("doc66", "say"); return Api66Log("doc66").Last(); }
+            int At(string id) => w.Items.FindIndex(i => i.Id == id);
+            s.On.Mods.Toggle(w, At("hp"));
+            s.On.Mods.StepChoice(w, At("side"), 1);
+            s.On.Mods.StepNumber(w, At("size"), 1);
+            s.On.Mods.EndNumber(w, w.Items[At("size")]);
+            Assert.That(Said(), Is.EqualTo("false 105 right"));
+            Assert.That(w.Items[At("size")].Value, Is.EqualTo("105%"));
+            s.On.Mods.Click(w, At("reset"));
+            Assert.That(s.Box.Open, Is.True);
+            s.Settle();
+            s.Box.ReadKeys = () => new ModUiConfirm.Keys { Right = true };
+            s.Frame();
+            s.Box.ReadKeys = () => new ModUiConfirm.Keys { Confirm = true };
+            s.Frame();
+            Assert.That(Said(), Is.EqualTo("true 100 left"));
+            Assert.That((w.Items[At("hp")].Checked, w.Items[At("size")].Value, w.Items[At("side")].Selected), Is.EqualTo((true, "100%", 1)));
+            Assert.That(Api66Log("doc66").Where(l => l.Contains("unknown field")), Is.Empty);
+        }
+
         // ---- the mods below ---------------------------------------------------------------------------------------------------------------------
 
         [Test]
