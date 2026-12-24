@@ -47,6 +47,7 @@ entry = "main.lua"       # optional, main.lua by default: a .lua file inside the
 enabled = true           # optional, true by default: on until the player switches it
 keep_store = false       # optional (API 2): save ffxu.store beside settings.json, read at the next start
 net = false              # optional (API 56): asks for the multiplayer link (ffxu.net); the player must allow it too
+shared_battle = false    # optional (API 63): asks to steer battles and rooms for players together; needs net = true
 
 [settings]               # optional: the mod's settings and their defaults (ffxu.settings)
 title = "Hello FFXU"
@@ -97,6 +98,8 @@ Changed from plain Lua:
 out: one link to one multiplayer relay, for a mod whose `mod.toml` says `net = true`, while Settings › Mods › **Allow
 network mods** is on (off by default). The player names the relay; a mod cannot give an address or read it. FFXU
 owns the socket, the encryption, the handshake and the session's secret token, and shows the mod only whole messages.
+A mod that also says `shared_battle = true` may switch random battles off, hold one for a moment and take the player to
+another room ([API 63](#api-version-63)), under the same switch.
 
 **Time budgets.** Each call into a mod has a budget of real time: loading (the entry script) 100 ms, a `frame`
 handler 2 ms, any other handler 4 ms. A hook counts the interpreter's instructions and reads the clock every 256 of
@@ -3851,6 +3854,89 @@ ffxu.on("room_enter", function(room)
 end)
 ```
 
+## API version 63
+
+`api = 63` in `mod.toml` (lane B614, mp-encounters). What players who walk together need of the game: a guest without
+random battles of their own, a random battle that waits until the others know of it, and a way to the host's room.
+Everything before stays; a mod at `api = 62` or lower sees none of it.
+
+**Who may.** Reading (`enabled`, `zone`) needs no permission. Every other call answers `false, why` unless `mod.toml` says
+`shared_battle = true` and the player turned on Settings › Mods › **Allow network mods**. `shared_battle` needs `net = true`
+beside it: without it the mod does not load. No relay is needed, so a mod whose link is down can still let go.
+
+| Name | What it does |
+| --- | --- |
+| `ffxu.encounters.enabled()` | `true` when random battles can come, else `false` and who says no: `"game"` (its own switch, or a script of the room that has them off now), `"player"` (the encounter booster), `"gear"` (somebody wears No Encounters) or the id of a mod. `nil, why` while no game runs. It does not say whether this place has any: that is `zone`. |
+| `ffxu.encounters.set(on)` | `false`: no random battles while this mod runs. `true`: the mod takes that back. |
+| `ffxu.encounters.hold(on)` | `true`: a random battle that comes waits, and `encounter_roll` tells this mod. `false`: the one that waits now starts, and later ones start as always. One mod at a time: `false, "<id> holds them"` for another. |
+| `ffxu.encounters.zone([room])` | The random battles of a room (`ffxu.state.map`'s number; the player's own room without one), from the game's own tables, or `nil, why`. Read-only: below. |
+| `ffxu.field.warp(room, entrance)` | Takes the player to an entrance of a room (0 without one). `true` when the game was asked, else `false, why`: below. |
+
+| Event | When |
+| --- | --- |
+| `encounter_roll(label, seconds)` | A random battle waits, for `seconds` more at most. Only the mod that holds is told, once a battle. `label` names it as `map * 65536 + formation` (`nil` if it cannot be read). |
+
+**Nothing stays behind.** FFXU never writes the game's own switch. While a mod says no, FFXU answers the game's roll with "no
+battle", and when the mod stops, fails, reloads or is switched off, or mods or the player's switch go off, the game's own
+word counts again at once: also when a script changed it meanwhile. After the player's switch went off and on again, a mod
+has to ask again.
+
+**A held battle always starts.** It waits 8 seconds at most, of real time, and then starts by itself. It starts at once when
+its mod lets go or stops, for whatever reason. While it waits, the player cannot open the field menu and no other battle
+comes; a room change drops it, as the game does with any battle that has not begun. `hold(false)` followed by `hold(true)`
+starts this one and holds the next.
+
+**Story battles are never touched**, by `set` or by `hold`: neither those a script starts nor a formation a script forces.
+
+**A zone** is `{ room, map, groups }`. `map` is the number the game's encounters go by, which is not the room's (`nil`, with
+no groups, for a room without random battles). Each group is a part of the room: `rate` (0: only scripts start its
+battles), `level` (the battle map) and `formations`, each `{ id, weight, label }`. A formation's chance is its `weight`
+against the group's sum; no battle comes while the sum is 0. Where the player is it is the weight now, which the room's
+script may have changed; for any other room it is the default, which the game sets when the room is entered. In a few rooms
+every default is 0 (86 to 88, 267, 268 and 335), and room 223's script moves its battles to other maps, which `zone` does
+not tell.
+
+**`warp` answers the player's choice and nothing else.** Call it from the mod's own key or button, never from a message or a
+timer: another player must not be able to move this one. It is refused in a battle, a menu, a cutscene, a talk, a room
+load or a pause, for the title and opening rooms (23, 348, 349), for the game over screen (292), for 399 (it resets the
+game), for the Eternal Calm scenes (393 to 398, which end the game here), for the leftover rooms 0, 1 and 2 (no way leads
+out of 0) and 230, 240, 321 and 352 (the game never leads there), for 365 (a scene on a snowmobile with no way out,
+which the autosave would load again), for rooms the game cannot load, and for an entrance the room does not have. A room
+it accepts can still be wrong for the story: the game's scripts run there as they would for anyone who walked in.
+
+<!-- ModEncounters tests run this block: keep it whole. -->
+```lua
+-- mod.toml: api = 63, net = true, shared_battle = true
+local enc = ffxu.encounters
+local host = { room = 97, entrance = 0 }          -- where the host is, as their last message said
+local following = false
+
+ffxu.keys.bind("follow", "H", "Follow the host")
+ffxu.keys.bind("join", "J", "Go to the host's room")
+
+ffxu.on("key", function(name)
+  if name == "follow" then                        -- a guest has no random battles of their own
+    local ok, why = enc.set(following)
+    if ok then following = not following end
+    ffxu.log(ok and (following and "following" or "on my own") or "no: " .. why)
+  elseif name == "join" then                      -- only ever on the player's own key
+    local ok, why = ffxu.field.warp(host.room, host.entrance)
+    ffxu.log(ok and "on the way" or "cannot go: " .. why)
+  end
+end)
+
+-- a host: each random battle waits until the guests know of it
+local ok, why = enc.hold(true)
+if not ok then ffxu.log("no: " .. why) end
+
+ffxu.on("encounter_roll", function(label, seconds)
+  ffxu.log("battle " .. tostring(label) .. " waits " .. seconds .. " s at most")
+  -- send the label to the guests here, and do this when they have answered:
+  enc.hold(false)                                 -- this one starts now
+  enc.hold(true)                                  -- the next one waits again
+end)
+```
+
 ## API version 65
 
 `api = 65` in `mod.toml` (lane B609, mp-place). Everything before stays; a mod at `api = 64` or lower sees neither
@@ -3898,7 +3984,7 @@ ffxu.on("place_changed", say)
 
 ## API version 67
 
-`api = 67` in `mod.toml` (lane menu-instant-select; 66 is another lane's). Everything before stays; a mod at `api = 65`
+`api = 67` in `mod.toml` (lanes menu-instant-select and menu-instant-select-lists; 66 is another lane's). Everything before stays; a mod at `api = 66`
 or lower does not see `ffxu.game_menu`. No permission is needed: a mod can only do what the player's own keys can.
 
 `ffxu.game_menu` is **the game's own menu that is up**. It is not `ffxu.menu`, the mod's rows on the Esc › Mods page.
@@ -3915,32 +4001,60 @@ or lower does not see `ffxu.game_menu`. No permission is needed: a mod can only 
 | `kind` | Which menu: see below. |
 | `index`, `count` | The entry under the cursor and how many there are. **The first entry is 1**, so `index` goes straight back into `select`. (`ffxu.progress.navmap().row` counts from 0.) |
 | `first`, `visible` | The first entry shown and how many are shown at once, for a list that scrolls. |
-| `selectable` | Whether `select` and `trigger` take it now. |
-| `picked` | `airship_confirm` only: the entry of the list the question is about. |
+| `selectable` | Whether `select` takes it now. `false` while the menu is busy: opening, scrolling, played by a tutorial. |
+| `triggerable` | Whether `trigger` does too. `false` with `selectable` `true`: the menu can only be moved in. |
+| `picked` | `airship_confirm`: the entry of the list the question is about. `item_sort` and `gear_sort`: the first of the two entries, once it is taken up. Not there otherwise. |
 
 | `kind` | The menu |
 | --- | --- |
 | `airship_list` | The airship's list of destinations. `ffxu.progress.navmap()` ([API 49](#api-version-49)) says which place is under its cursor. |
 | `airship_menu` | The airship's List / Input / Search. |
 | `airship_confirm` | The airship's "travel here?" question. Read only: these calls cannot answer it, so the flight stays the player's choice. |
+| `main_menu` | The Triangle menu itself. Which entries it has, and so their order, depends on the story: Items is first until the Sphere Grid opens (`ffxu.state.story` 67, `0x43`), then it is Sphere Grid, Items, Abilities, Overdrive, Equipment and the rest. Equipment joins at 210 (`0xd2`). `state()` gives the index and the count only, not which entry is which. |
+| `menu_tabs` | The bar along the top of Items, Aeons, Overdrive and the shops. Items opens in its Use list (`items`): its bar has the cursor after a Cancel, which no call here presses. |
+| `items` | Triangle › Items › Use. |
+| `item_sort` | Items › Sort › Manual. Two triggers make a swap: the entry to move, then where to. |
+| `gear_sort` | Items › Sort Equipment › Manual, the same way. |
+| `key_items` | Items › Key Items. Select only. |
+| `abilities` | Triangle › Abilities: the command list. |
+| `equipment` | Triangle › Equipment: the list of weapons or armour of the slot that is open. |
+| `overdrives` | Triangle › Overdrive › Overdrives. Select only. |
+| `overdrive_modes` | Triangle › Overdrive › Overdrive Modes. |
+| `aeon_growth` | Triangle › Aeons › Abilities: what the aeon can be taught. |
+| `aeon_stats` | Triangle › Aeons › Attributes. |
+| `customize_gear` | Triangle › Customize: the piece of gear. |
+| `customize_abilities` | Triangle › Customize: the ability to put on it. |
+| `gear_shop_buy` | A weapon shop's Buy list. |
+| `gear_shop_sell` | A weapon shop's Sell list. |
+| `item_shop_buy` | An item shop's Buy list. |
+| `item_shop_sell` | An item shop's Sell list. |
+| `dialog_choice` | A choice in a dialog window. Select only: the cursor goes to an answer, and the player gives it. |
 
-Later versions may add kinds. The Triangle menu's pages, shops, battle lists and the sphere grid are not among them.
+An entry is one of the game's own list, in the game's order: where an FFXU page shows it in another order (favourites
+first), `index` still counts the game's. In a list of two columns the entries count across: 1 and 2 are the first line.
+
+Later versions may add kinds. Not among them: yes/no questions, amounts, the choice of a party member or a target,
+Config, Formation, the save list, battle lists and the sphere grid.
 
 **One step.** The cursor goes straight to the entry in one of the game's updates: no keys are pressed for the entries
-between, and the game's cursor sound does not play. What a trigger opens makes its own sound.
+between, and the game's cursor sound does not play. A trigger is the game's own Confirm on the entry: it sounds as the
+player's does, and what the game refuses the player (a greyed item, gear that is worn) it refuses here, with its buzzer.
+FFXU's own pages use the same step for a click on a far entry.
 
 **`true` means it was asked.** The game does it in one of its next updates, so read `state()` in a later `update`. The
-game can still refuse then (it was busy just that moment); the menu is then as it was.
+game can still refuse then (it was busy just that moment, or the entry cannot be confirmed); the menu is then as it was.
+A key the player presses in that very update goes first, and the request waits for the next one.
 
 **`opts.kind`** names the menu the index is for: `select(3, { kind = "airship_list" })` is refused when another menu is
 up. Without it the index is for whichever menu is up.
 
 **Refusals** (`false, why`): no known menu is open; another one than `opts.kind`; an index past the entries; the menu
-is a question, or busy; another screen has the input (the Esc menu, a window that captures it); the game is paused; a
+is a question, or busy; a trigger where a Confirm does nothing (`triggerable` is `false`); another screen has the input (the Esc menu, a window that captures it); the game is paused; a
 shared multiplayer battle. An index that is not a whole number is an error, not a refusal.
 
 **FFXU's airship screen** (Settings › Interface › Airship map on Glass or Minimal) stands in front of the game's list.
-There `state()` gives its cursor, and `select` and `trigger` act on it, exactly as the player's own pick does.
+There `state()` gives its cursor and the entries it shows, and `select` and `trigger` act on it, exactly as the player's
+own pick does.
 
 `state()` is cheap: an unchanged menu gives back the very same table, and FFXU makes nothing new for it. What is left is
 what the interpreter takes for any call into FFXU (a few hundred bytes).
@@ -3957,9 +4071,130 @@ ffxu.on("key", function(name)
 end)
 ```
 
+```lua
+-- mod.toml: api = 67. Two keys for any open list: its first and its last entry. Nothing is confirmed.
+ffxu.keys.bind("first", "Digit7", "First entry")
+ffxu.keys.bind("last", "Digit8", "Last entry")
+ffxu.on("key", function(name)
+  local menu = ffxu.game_menu.state()
+  if not menu or not menu.selectable then return end
+  if name == "first" then ffxu.game_menu.select(1, { kind = menu.kind }) end
+  if name == "last" then ffxu.game_menu.select(menu.count, { kind = menu.kind }) end
+end)
+```
+
+```lua
+-- mod.toml: api = 67. On the tab bar of Triangle › Items, one key goes to the last key item. Each step waits for its menu.
+local steps = {
+  { "menu_tabs", 4 }, -- Key Items. The other pages' bars have fewer entries, so they refuse it.
+}
+local at, waited = nil, 0
+ffxu.keys.bind("keys", "Digit0", "Last key item")
+ffxu.on("key", function(name)
+  if name == "keys" then at, waited = 1, 0 end
+end)
+ffxu.on("update", function()
+  if not at then return end
+  waited = waited + 1
+  if waited > 240 then at = nil return end -- the menu never came: give up
+  local menu = ffxu.game_menu.state()
+  if not menu or not menu.selectable then return end
+  local step = steps[at]
+  if step then
+    if menu.kind == step[1] and ffxu.game_menu.trigger(step[2], { kind = step[1] }) then at = at + 1 end
+  elseif menu.kind == "key_items" then
+    ffxu.game_menu.select(menu.count, { kind = "key_items" })
+    at = nil
+  end
+end)
+```
+
+## API version 68
+
+`api = 68` in `mod.toml` (lane mp-fiends-host). Everything before stays; a mod at `api = 67` or lower sees none of the
+additions below. No permission is needed: the ground's shape is read, and figures are drawing only.
+
+### The walkable floor
+
+Three questions about the ground of the room the player is in, in the game's own coordinates (as `ffxu.state.leader`:
+y grows downwards). They are for things a mod moves over the field itself, such as fiends.
+
+| Call | What it does |
+| --- | --- |
+| `ffxu.field.floor(x, y, z)` | The height of the walkable floor at `x`, `z`: `y, true`, or `nil, false, why`. Of several floors over one spot (a bridge over a road) the one nearest `y`, at most 60 units above or below it. |
+| `ffxu.field.floor_nearest(x, y, z [, max_radius])` | The nearest place to stand, `x, y, z`, or `nil, why`: the spot itself where it has a floor near `y`, else the nearest edge within `max_radius` (0 to 200, 60 when left out). Heights count as much as ways, so beside a bridge it is the bridge and not the road below. |
+| `ffxu.field.floor_step(x, y, z, dx, dz)` | One step over the ground from there by `dx`, `dz` (each within 200): where it ends, `x, y, z` with the floor's height, or `nil, why` when the straight way leaves the walkable floor. |
+
+- **Where the player may walk** is what counts: parts of the walk mesh that keep the player out are no floor, and the parts
+  a room's scripts open and close follow the game. People and objects in the way are not seen.
+- **A step follows the ground.** It never crosses a gap, drops off a ledge onto a floor below or climbs a cliff (steeper
+  than about 72 degrees for more than 10 units), however far it goes. When it is refused, turn and try another way.
+- **The floor is read in the background** when a mod first asks in a room: for a moment the answer is `nil` with
+  `"the room's floor is not read yet"`. Ask again in a later `update`. In a battle, on the title or in a room
+  load it is `nil` with the reason.
+- An argument that is not a number is an error of the mod. A number that is no place (NaN, infinite, over 100000) is
+  refused with its reason.
+- **Cost.** `floor` charges 20 steps of the mod's budget, `floor_step` 100, `floor_nearest` 100 and one for each unit of
+  its radius. FFXU makes nothing new for the search; the answers cost what any call's do.
+
+### Fiends for `ffxu.field.figure`
+
+`ffxu.field.figure{ fiend = N, name, color, visible }` makes a fiend instead of a party member: `N` is the number of a
+monster's model, 1 to 999 (`9` for `m009`; `ffxu.data.monster(id).model` names the model of a monster). Its handle is the one
+of [API 60](#api-version-60), and so is everything it says about poses, playout, rooms, hiding, feet and tags.
+
+- `f:set{ fiend = N }` makes it another fiend. A figure stays what it was made as: `f:set{ model = 1 }` on a fiend answers
+  `false, "this figure is a fiend"`, and the other way round. Giving both `model` and `fiend` is an error, and so is a `fiend`
+  that is not a number; a number that cannot be one is refused with `"fiend must be 1 to 999"`.
+- **Motion.** A fiend plays the motion it stands in, also while it moves, so it slides rather than steps. Only three models'
+  files name a walk and a run (`m112`, `m124`, `m250`), and those are not played yet. The few models without a stance that fits
+  them (parts, props, `m248` to `m250`) keep their rest pose.
+- **On the ground.** Pose a fiend at the floor's height and it stands on it. Many models have their origin in the middle of
+  the body, so the host looks for the lowest point of the whole stance (or of the rest pose) once and raises the model until that
+  rests on the ground. Do not add a height of your own for this. A model that is over the ground of itself is left there,
+  never pulled down.
+- **Flyers** are raised the same way, so a bird beats its wings with its feet or tail just over the ground. To let one hover, pose it
+  more than 4 units over the floor (a smaller `y`): its lowest point is then that far up. Nearer than that a figure is set on
+  the ground.
+- **Tags** hang over the highest point the stance reaches, with or without a skinned body.
+- **A number the game has no monster for**, or a model that cannot be made, is drawn as a ring on the ground where the fiend
+  would be, with its tag. The call itself succeeds: the model is read later.
+- **Blank models.** `m143`, `m146`, `m149`, `m160`, `m161`, `m255` and `m272` to `m274` are placeholders in the game's own files,
+  a single triangle without a size: only the tag shows, and no ring.
+- **Limits:** 16 fiends a mod and 24 over all mods, beside the 8 and 16 party members (`"too many figures"`).
+- **Loading.** At most 4 different models are read at once and 32 kept in memory, over all mods; fiends of one number share theirs. The
+  others wait their turn, and a number changed again before its turn is never read. A model a figure shows is never
+  dropped; of the others the one unused for longest goes first and is read again when it is next asked for. Until its new model is
+  there a fiend keeps the old one, and a new fiend is not seen.
+- Both looks draw the same model, with that look's light and shadows.
+
+```lua
+-- mod.toml: api = 68. One fiend that roams the ground near the leader.
+local fiend, why = ffxu.field.figure{ fiend = 9, name = "Roamer", color = 0xFF8866FF }
+if not fiend then ffxu.log(why) return end
+local at, room                                        -- where it is, and in which room
+local heading, steps, due = 0, 0, 0
+ffxu.on("update", function()
+  local s, now = ffxu.state, os.clock()
+  if room ~= s.map then room, at = s.map, nil end
+  if not s.leader.x or now < due then return end
+  due = now + 0.1                                     -- ten poses a second are enough
+  if not at then                                      -- a place to stand near the leader
+    local x, y, z = ffxu.field.floor_nearest(s.leader.x + 40, s.leader.y, s.leader.z)
+    if not x then return end                          -- the floor is not read yet, or there is none
+    at = { x = x, y = y, z = z }
+  end
+  if steps <= 0 then heading, steps = math.random() * 2 * math.pi, 30 end
+  steps = steps - 1
+  local x, y, z = ffxu.field.floor_step(at.x, at.y, at.z, 1.6 * math.cos(heading), 1.6 * math.sin(heading))
+  if x then at.x, at.y, at.z = x, y, z else steps = 0 end   -- a wall or a ledge: another way next time
+  fiend:pose{ t = now * 1000, room = room, x = at.x, y = at.y, z = at.z, facing = heading, speed = x and 16 or 0 }
+end)
+```
+
 ## API version 69
 
-`api = 69` in `mod.toml` (lane mp-scene-actors; 68 is another lane's). Everything before stays; a mod at `api = 68` or
+`api = 69` in `mod.toml` (lane mp-scene-actors). Everything before stays; a mod at `api = 68` or
 lower does not see these calls. No permission is needed: they change who is seen where in this room, for as long as the
 mod holds them. Nothing of it is written to a save, and the story goes on as it would.
 
@@ -4101,14 +4336,31 @@ end)
 
 ## Checks
 
-- EditMode `ModdingTests` (`ModGameMenuTests.cs`, API 67, lane menu-instant-select): `ffxu.game_menu.state` for each
-  menu, its first entry 1, `select`/`trigger` asking for the right row, every refusal before the game is asked, an
-  unchanged menu read without making anything, and the example above run as written.
+- EditMode `WalkMeshFloorTests`, `RemoteFigureFiendTests` and `ModdingTests` (`ModFiendsHost*Tests.cs`), API 68, lane
+  mp-fiends-host: the floor on made-up walk meshes (slopes, a bridge over a road, ledges, gaps, steps, cliffs, closed and
+  switched parts, broken files) against a search of the whole mesh, with nothing allocated; the three calls' answers,
+  refusals and errors; a room's floor read once and forgotten with the room; which numbers are fiends, their limits beside
+  the party's, the stance named by every monster's file (with the game), its pose; the example above run as written.
+  `RemoteFigureFiendSeatTests`: a stance or rest pose that reaches into the ground is raised by its lowest point, one over it
+  is not lowered, parts without a skin count for the ground and the tag. `RemoteFigureFiendModelsTests`: going through every
+  monster reads 4 at once and keeps 32, a shown model stays, a dropped one's mesh, material and texture are destroyed.
+  `RemoteFigureFiendCensusTests` measures every monster over every frame of its stance; it needs the game and
+  `FFXU_HD_CENSUS_DIR`, an import cache's `chr` folder with the `mNNN.glb` files, and is skipped without them.
+- EditMode `ModdingTests` (`ModGameMenuTests.cs`, API 67, lanes menu-instant-select and menu-instant-select-lists):
+  `ffxu.game_menu.state` for each menu, its first entry 1, every kind named here, `select`/`trigger` asking for the right
+  row, every refusal before the game is asked, an unchanged menu read without making anything, and the three examples
+  above run as written.
 - EditMode `ModdingTests` (`ModPlaceTests.cs`, API 65, lane B609): `state.place` for an index, 0, -1 and one past the
   dictionary, absent at API 64, in step with `map_name` through changes, an unnamed place and a new text language;
   an equal reading asks for no name and allocates nothing; `place_changed` once a change, its arguments' order, nil for
   none, refused at API 64; a reloaded mod has the place and no event, and mods switched off forget it; the example
   above, read out of this file and run.
+- EditMode `ModEncountersTests` (API 63, lane B614): `shared_battle` in `mod.toml` and its refusal without `net`; who says
+  no to random battles; `set` and `hold` behind both keys; every way out, one test each (the mod itself, stop, error,
+  reload, folder gone, mod off, mods off, the player's switch), for the switch and for a held battle; `encounter_roll` once a
+  battle and to the holding mod only; a zone's shape; `warp`'s refusals; the example above, read out of this file and run.
+  The native side (`encounter_gate.rs`, `encounters.rs`, `map_jump.rs`): the veto and the hold on the game's own functions,
+  the 8 s limit, story battles and forced slots let through, labels and entrances against the game's tables.
 - EditMode `ModdingTests` (`ModFieldReadTests.cs`, API 59, lane B599): `leader.yaw` and `state.scene` absent at API
   58; the leader followed, gone and back; speed, gait, motion, model and number out of a made-up snapshot, the
   speed on the game's clock (a repeated update, three updates in a frame, a stop, a jump, a load); a number read earlier kept while the host rewrites its own; the scene

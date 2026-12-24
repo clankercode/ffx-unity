@@ -1,5 +1,6 @@
 #nullable enable
 using System;
+using FFXU.Interop;
 
 namespace FFXU.Runtime.UI.FieldMenu
 {
@@ -48,6 +49,9 @@ namespace FFXU.Runtime.UI.FieldMenu
         private double _cancelAt = double.NegativeInfinity;
         private byte _commitMode;
         private OverdriveFocus _commitFocus;
+
+        /// <summary>Lane menu-instant-select-lists: a click's way to its entry; the keys are what is left when it cannot be had.</summary>
+        internal readonly ClickJump Jump = new ClickJump();
 
         public bool Busy => _goal != GoalKind.None;
         public int FocusedModeTarget => _goal == GoalKind.FocusMode ? _target : -1;
@@ -117,13 +121,15 @@ namespace FFXU.Runtime.UI.FieldMenu
 
         /// <summary>
         /// Clicks a learned Overdrive mode (at <paramref name="gameListIndex"/> in <c>LIMIT_WINDOW2</c>, id
-        /// <paramref name="modeId"/>) to equip it through the game's own inputs.
+        /// <paramref name="modeId"/>) to equip it through the game's own inputs. <paramref name="jump"/> false: a Confirm on
+        /// the player's keys, during a walk of theirs.
         /// </summary>
-        public bool ClickMode(int gameListIndex, byte modeId, OverdriveMenuState state, double now)
+        public bool ClickMode(int gameListIndex, byte modeId, OverdriveMenuState state, double now, bool jump = true)
         {
             if (state == null || !state.Open || state.IsFallback || state.IsAeon) return false;
             if (gameListIndex < 0 || gameListIndex >= state.LearnedModeCount) return false;
             BeginGoal(GoalKind.SelectMode, gameListIndex, modeId, false, state, now);
+            if (!jump) Jump.Begin(false);
             return true;
         }
 
@@ -169,6 +175,7 @@ namespace FFXU.Runtime.UI.FieldMenu
         {
             _goal = kind;
             _walk.Begin(); // lane B476: a new walk, for one move of the player's
+            Jump.Begin(kind is GoalKind.PickTab or GoalKind.SelectMode or GoalKind.FocusTech);
             _target = target;
             _targetModeId = modeId;
             _enterTab = enterTab;
@@ -235,9 +242,13 @@ namespace FFXU.Runtime.UI.FieldMenu
                 _waiting = false;
             }
 
+            if (Jump.Answering(state.Update)) return 0;
+            // a key of the goal before may still be on its way: it would take the cursor on from where a click puts it
+            if (Jump.Click && _sentAny && unchecked(state.Update - _lastSentUpdate) < SettleUpdates) return 0;
             if (!state.InputReady || state.ListScrolling) return 0;
 
             int scan = PlanStep(state, out bool isCommit, out int distance);
+            if (scan == Carried) return 0;
             if (scan == 0)
             {
                 Clear();
@@ -290,6 +301,17 @@ namespace FFXU.Runtime.UI.FieldMenu
             return scan;
         }
 
+        /// <summary>A step's answer: the game is putting the cursor there, and the goal goes on.</summary>
+        private const int Carried = -1;
+
+        /// <summary>The next step along the bar, and across a list, to the goal's entry: the game's own where a click asks for
+        /// it (<see cref="ClickJump.Carries"/>), else a key.</summary>
+        private int Bar(OverdriveMenuState s, int tab) =>
+            Jump.Carries(GameMenuKind.MenuTabs, tab, s.BarCursor) ? Carried : StepBar(s.BarCursor, tab);
+
+        private int Grid(GameMenuKind menu, OverdriveMenuState s, int total) =>
+            Jump.Carries(menu, _target, s.ListCursor) ? Carried : StepTwoColGrid(s.ListCursor, _target, total);
+
         private int PlanStep(OverdriveMenuState s, out bool isCommit, out int distance)
         {
             isCommit = false;
@@ -318,7 +340,7 @@ namespace FFXU.Runtime.UI.FieldMenu
                         if (s.BarCursor != _target)
                         {
                             distance = 2;
-                            return StepBar(s.BarCursor, _target);
+                            return Bar(s, _target);
                         }
                         if (_enterTab)
                         {
@@ -343,7 +365,7 @@ namespace FFXU.Runtime.UI.FieldMenu
                         if (s.BarCursor != 1)
                         {
                             distance = 90;
-                            return StepBar(s.BarCursor, 1);
+                            return Bar(s, 1);
                         }
                         distance = 80;
                         return ScanConfirm;
@@ -352,7 +374,7 @@ namespace FFXU.Runtime.UI.FieldMenu
                     {
                         int total = Math.Max((int)s.ListTotal, (int)s.LearnedModeCount);
                         if (_target < 0 || _target >= total) return 0;
-                        int step = StepTwoColGrid(s.ListCursor, _target, total);
+                        int step = Grid(GameMenuKind.OverdriveModes, s, total);
                         if (step != 0)
                         {
                             distance = DistanceTwoColGrid(s.ListCursor, _target, total) + 1;
@@ -388,7 +410,7 @@ namespace FFXU.Runtime.UI.FieldMenu
                         if (s.BarCursor != 0)
                         {
                             distance = 90;
-                            return StepBar(s.BarCursor, 0);
+                            return Bar(s, 0);
                         }
                         distance = 80;
                         return ScanConfirm;
@@ -397,7 +419,7 @@ namespace FFXU.Runtime.UI.FieldMenu
                     {
                         int total = Math.Max((int)s.ListTotal, s.TechCount);
                         if (_target < 0 || _target >= total) return 0;
-                        int step = StepTwoColGrid(s.ListCursor, _target, total);
+                        int step = Grid(GameMenuKind.Overdrives, s, total);
                         distance = DistanceTwoColGrid(s.ListCursor, _target, total);
                         return step;
                     }

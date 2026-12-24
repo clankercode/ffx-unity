@@ -224,7 +224,7 @@ namespace FFXU.Runtime.UI.FieldMenu
             {
                 var r = st.Modes[i];
                 if (r.Learned && r.GameListIndex == target)
-                    return _driver.ClickMode(target, r.ModeId, st, now);
+                    return _driver.ClickMode(target, r.ModeId, st, now, jump: false);
             }
             return false;
         }

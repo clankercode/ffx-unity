@@ -17,6 +17,33 @@ namespace FFXU.Interop
         AirshipMenu = 2,
         /// <summary>The airship's "travel here?" question: read only, its answer is the player's.</summary>
         AirshipConfirm = 3,
+        /// <summary>The Triangle menu itself.</summary>
+        MainMenu = 4,
+        /// <summary>The bar along the top of Items, Aeons, Overdrive and the shops.</summary>
+        MenuTabs = 5,
+        Items = 6,
+        /// <summary>Items › Sort › Manual, and Sort Equipment: two entries are picked, and change places.</summary>
+        ItemSort = 7,
+        GearSort = 8,
+        /// <summary>A Confirm does nothing there but leave.</summary>
+        KeyItems = 9,
+        Abilities = 10,
+        /// <summary>A slot's list of weapons or armour.</summary>
+        Equipment = 11,
+        /// <summary>A Confirm does nothing there but leave.</summary>
+        Overdrives = 12,
+        OverdriveModes = 13,
+        /// <summary>The abilities an aeon can be taught, and its attributes.</summary>
+        AeonGrowth = 14,
+        AeonStats = 15,
+        CustomizeGear = 16,
+        CustomizeAbilities = 17,
+        GearShopBuy = 18,
+        GearShopSell = 19,
+        ItemShopBuy = 20,
+        ItemShopSell = 21,
+        /// <summary>A dialog's choice: the cursor can be put on an answer; answering is the player's.</summary>
+        DialogChoice = 22,
     }
 
     /// <summary>The game menu that is up (<c>ffxu_game_menu</c>; rows are 0-based).</summary>
@@ -28,12 +55,16 @@ namespace FFXU.Interop
         public int Row, Count;
         /// <summary>The first row shown, and how many are shown at once.</summary>
         public int Top, Visible;
-        /// <summary>The question: the list's row it asks about; -1 in any other menu.</summary>
+        /// <summary>The airship's question: the list's row it asks about. A sort: the first of its two entries, once it is
+        /// taken up. -1 otherwise.</summary>
         public int Picked;
-        private uint _selectable;
+        private uint _can;
 
-        /// <summary>A row can be selected (<see cref="FfxGame.SelectGameMenu"/>); a menu that is only read says false.</summary>
-        public bool Selectable { readonly get => _selectable != 0; set => _selectable = value ? 1u : 0u; }
+        /// <summary>A row can be selected now (<see cref="FfxGame.SelectGameMenu"/>); false for a menu that is busy, or only
+        /// read.</summary>
+        public bool Selectable { readonly get => (_can & 1) != 0; set => _can = value ? _can | 1u : _can & ~1u; }
+        /// <summary>And confirmed.</summary>
+        public bool Triggerable { readonly get => (_can & 2) != 0; set => _can = value ? _can | 2u : _can & ~2u; }
     }
 
     /// <summary>How a selection went (<see cref="FfxGame.GameMenuSelection"/>).</summary>

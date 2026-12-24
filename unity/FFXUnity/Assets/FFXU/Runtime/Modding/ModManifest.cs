@@ -34,8 +34,10 @@ namespace FFXU.Modding
         // 65 B609 mp-place (ffxu.state.place, place_changed). Tests pin CurrentApi with >=, so lanes
         // may land out of order; on a merge CurrentApi is the larger side.
         // 62 B602 (mp-world-marks: ffxu.map_markers' player, ping and waypoint icons, heading, over_fog, ttl; ffxu.world).
+        // 63 B614 (mp-encounters: shared_battle in mod.toml, ffxu.encounters, encounter_roll, ffxu.field.warp).
         // 66 reserved (ui-api66-foundations: ffxu.ui), 67 menu-instant-select (ffxu.game_menu: the game's own menu that is up).
-        // 68 reserved (mp-fiends-host, in flight), 69 mp-scene-actors (ffxu.field.borrow_actor, pose_actor, set_leader_hidden).
+        // 68 mp-fiends-host (ffxu.field.floor, floor_nearest, floor_step; fiends for ffxu.field.figure).
+        // 69 mp-scene-actors (ffxu.field.borrow_actor, pose_actor, set_leader_hidden).
         public const int CurrentApi = 69;
         public const string FileName = "mod.toml", DefaultEntry = "main.lua";
         private static readonly Regex IdPattern = new Regex("^[a-z0-9][a-z0-9_-]{0,63}$", RegexOptions.CultureInvariant);
@@ -56,6 +58,10 @@ namespace FFXU.Modding
         /// <summary>API 56 (lane B595): the mod asks for the network (<c>ffxu.net</c>). It gets it only while
         /// Settings › Mods › "Allow network mods" is on.</summary>
         public bool Net;
+        /// <summary>API 63 (lane B614): the mod asks to steer the game's battles together with other players
+        /// (<c>ffxu.encounters</c>, <c>ffxu.field.warp</c>; API 61's battles). Only with <see cref="Net"/>, and it gets
+        /// them only while Settings › Mods › "Allow network mods" is on.</summary>
+        public bool SharedBattle;
         public Dictionary<string, object> Settings = new Dictionary<string, object>(StringComparer.Ordinal);
 
         /// <summary>Whether <paramref name="id"/> is a valid mod id (lowercase letters, digits, - and _; 64 at most).</summary>
@@ -109,6 +115,12 @@ namespace FFXU.Modding
             {
                 if (net is not bool netOn) { error = "mod.toml: 'net' must be true or false"; return null; }
                 m.Net = netOn;
+            }
+            if (toml.TryGetValue("shared_battle", out var shared))
+            {
+                if (shared is not bool sharedOn) { error = "mod.toml: 'shared_battle' must be true or false"; return null; }
+                if (sharedOn && !m.Net) { error = "mod.toml: 'shared_battle' needs net = true"; return null; }
+                m.SharedBattle = sharedOn;
             }
             m.Authors = ReadAuthors(toml, strict: true, out error);
             if (error != null) return null;

@@ -12,6 +12,10 @@ save-editor skipped (`FFXU_RELEASE_SKIP`). Logged in `.scratch/release-244/flake
   the 300 s run limit. It must treat a half-built read as "not yet" and fail fast with a FAIL line, never hang.
   Happened again in release 245 (same place, exit 124 after 314 s; passed alone; skipped again). B543
   (flakes-244) has both logs.
+  Fixed by B543 (the throw, the hang, the reader's one-byte race). Lane flakes-291-reliability closed what was left:
+  a page or a row that is JSON null still threw, and the verdict after a wait was a single read, so one half-built
+  answer failed the check. The verdict's row is now asked for again for up to 3 s (`SaveEditorRead.ReadingAbility`),
+  then a FAIL line carries the row.
 - (c) `BossBarsApi14Tests.PlateNamesFitAndDrawWithZeroBytesPerUpdateAfterTheFirst` and
   `ModdingTests.TasksGoWithTheirModOverAHundredReloads`: one failure each in a full run, passed alone (the
   ModdingTests one is the known timing flake).
@@ -46,8 +50,17 @@ save-editor skipped (`FFXU_RELEASE_SKIP`). Logged in `.scratch/release-244/flake
   `TrippedByLimit` false guard on `pattern` would restore some; (2) `RealDataIsolation.cs` comment still says "500 ms
   instead of 100"; a smaller test load budget is an option; (3) the "about 0.7 s" comment in `ModHost.Eval.cs` /
   `LuaEvalTests.cs` is wrong.
+  All three done by lane flakes-291-reliability: `pattern` runs on a spent budget and must stop by the clock within
+  256 steps of `FreeSteps`; both comments corrected (about half a second).
 - (f) `BlitzScorersTests.Api21CardSectionCapAndUnresolvedNameRetryAndZeroAllocVersionPoll`: failed once in release
   283's second full run, passed alone (likely the zero-alloc window under load, the (d) class).
+  Fixed by lane flakes-291-reliability. Not (d): nothing leaked into the window. The window itself allocates (60
+  events, 230,400 B against a bound of 245,760), and a window this thread allocates in is answered with the whole
+  process's bytes. 19 of 20 red beside four allocating threads. It now measures the `scorers_version` call alone, at
+  0 B: 0 of 20 red, and a number made on every poll fails it (the old bound let that through).
+  Open, the same class: `BossBarsApi14Tests.BattlerPushGatesUnchangedFieldsOnScreenCoordJitter` (an event in the
+  window, bound 4,096 B) is 7 to 20 of 20 red beside four allocating threads (6 sessions). Any `LeastBytes` window
+  with a bound above 0 whose body allocates has it.
 - (g) `ModdingTests.SmartAutobattle2ReviewDefaultProfileNoResumePassesTheFreeStepFloor` and
   `AutoRunUntilTests.EndReasonReachesTheModWindowAndToast`: release 291 (2026-12-23) failed both once in the full run, with
   the machine at a load of 40 to 58 from other projects; both passed in the rerun of the two. The first stopped at
@@ -55,6 +68,9 @@ save-editor skipped (`FFXU_RELEASE_SKIP`). Logged in `.scratch/release-244/flake
   after the same mod's load; its message does not say why, so the same cause is likely but not shown. No change since
   build 290 touches the mod, the test or `ModBudget`. Fix at the cause (RULES, B543): a test that is not about the load
   budget should not be able to fail on it. Reproduce under load first; let `CreateHost` assert `Running` with the mod's error.
+  Fixed by lane flakes-291-reliability: tests start with a load budget of a minute (a runaway stops at the instruction
+  cap), tests of the budget set their own, and the auto-battle fixtures' `CreateHost` fails with the mod's error. With
+  a spent load budget both tests fail as release 291's did, the second now naming the stopped mod.
 - (h) `abi::core::tests::c_header_calls_the_library`: failed once under load in batch 278 (`smoke.c:86` returned 33,
   `ffxu_classic_has_x2_archive() != 0`), passed on retry. `abi::classic` tests open the process-wide `classic()` singleton
   with the real game folder (which has `FFX2_Data.vbf`), racing `c_header_calls_the_library` in the same `cargo test` binary.

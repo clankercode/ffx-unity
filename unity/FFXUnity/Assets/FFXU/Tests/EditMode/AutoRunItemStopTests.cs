@@ -75,7 +75,7 @@ namespace FFXU.Tests.EditMode
                 SettingsFolder = _settingsDir,
             };
             host.LoadAll(_modsDir, BundledModRoot);
-            return host;
+            return host.BundledRunning();
         }
 
         /// <summary>Five named items. By name (lower case) they run: antidote, elixir, hi-remedy, phoenix feather, remedy.</summary>
