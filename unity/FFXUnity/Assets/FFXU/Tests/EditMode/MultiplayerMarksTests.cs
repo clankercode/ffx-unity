@@ -672,6 +672,45 @@ namespace FFXU.Tests
         }
 
         /// <summary>
+        /// Somebody leaves, comes back and marks a spot while many other messages wait to be read: what they sent is of the new
+        /// stay, and must not be read as the old one's (review 1). Their place's name is lost the same way.
+        /// </summary>
+        [Test]
+        public void WhatANewStayBringsIsReadInItHoweverMuchWaitsBefore([Values(0, 12, 30, 60)] int others)
+        {
+            using var p = new Player(_dir);
+            p.Say(FakeRelay.MemberJoined(Auron), p.From(12, 6, Mark(Set, 40, x: 1)), p.Walk(12, 1));
+            Assert.That(p.Markers, Is.EqualTo("player-12 waypoint-12"));
+            // (each of another member, so that none takes another's place in the queue)
+            var all = Enumerable.Range(0, others).Select(i => MemberLink((uint)(2000 + i), 0)).ToList();
+            all.AddRange(new[]
+            {
+                FakeRelay.MemberLeft(12, 0), FakeRelay.MemberJoined(Auron), p.From(12, 6, Mark(Set, 1, x: 5)), p.From(12, 6, Mark(Ping, 2, x: 6)),
+                p.Walk(12, 30), p.From(12, 2, new byte[] { 10, 7, 0, 5, 0, (byte)'B', (byte)'e', (byte)'a', (byte)'c', (byte)'h' }),
+            });
+            p.Say(all.ToArray());
+            p.Frames(30);
+            Assert.That(p.Markers, Is.EqualTo("ping-12 player-12 waypoint-12"));
+            Assert.That(p.Marker("waypoint-12").Field.x, Is.EqualTo(5f));
+            p.Frame(1100);
+            Assert.That(p.Window.Items.Take(p.Window.Count).Single(x => x.Id == "members").Cards.Single(c => c.Title.StartsWith("Auron")).Sub, Is.EqualTo("Beach"));
+        }
+
+        /// <summary>A MemberLeft that does not read ends nobody's stay, so what that member sends is still read.</summary>
+        [TestCase(5)]
+        [TestCase(7)]
+        public void AMemberLeftThatDoesNotReadSilencesNobody(int size)
+        {
+            using var p = new Player(_dir);
+            p.Say(p.Walk(7, 1));
+            p.Say(FakeRelay.MemberLeft(7, 0).Concat(new byte[1]).Take(size).ToArray());
+            p.Say(p.Walk(7, 100), p.From(7, 6, Mark(Set, 1, x: 5)));
+            p.Frames(5);
+            Assert.That(p.Markers, Is.EqualTo("player-7 waypoint-7"));
+            Assert.That(p.Marker("player-7").Field.x, Is.EqualTo(100f));
+        }
+
+        /// <summary>
         /// While we are in a battle many come one after another, mark a spot and leave: the frames of the battle and the first one
         /// after it stay small, and those who are still there are seen at once (review 1: the mod was stopped, or never drew again).
         /// </summary>
@@ -907,6 +946,7 @@ end)
                         case 9: if (random.Next(8) == 0) { Do("here = 15 - here avatars.here = here"); what += "door "; } break;
                         case 10: if (random.Next(8) == 0) { Do("bits = 1 - bits"); what += "battle "; } break;
                         case 11: Do($"if room.members[{id}] then goes({id}) else comes({id}) end"); what += "comes or goes "; break;
+                        case 12: if (random.Next(2) == 0) Do($"room.ending[{id}] = not room.ending[{id}] or nil"); what += "a leave waits "; break;
                         case 13:
                             if (random.Next(8) != 0) break;
                             if (host.Markers.CountForMod("another") > 0) host.Markers.ClearMod("another");
@@ -1017,7 +1057,9 @@ end)
 
         /// <summary>
         /// A full room of sixteen, all walking, while everybody sends marks as fast as the relay lets them (300 messages a second
-        /// each), at 10 and 30 frames a second: the window open, records changing, us going through doors.
+        /// each), at 10 and 30 frames a second: the window open, records changing, us going through doors. With `leaving` all who send
+        /// leave and join again several times a second, but for 7: 20 does it for them, and 7's marks must still be read. (What
+        /// somebody sends between a leave that waits and the join after it is of the next stay, which here may never come.)
         /// </summary>
         [Test]
         public void AFloodOfMarksNeverStopsTheMod([Values(10, 30)] int fps, [Values(1, 15)] int senders, [Values] bool leaving)
@@ -1035,15 +1077,15 @@ end)
                 p.Dialer.Say(p.Link, ids.Select(id => p.Walk(id, i + id, i, i % 3, (ushort)p.State.Map)).ToArray());
                 for (int k = 0; k < 300 / fps * senders && p.Link.Stats().Waiting < 300; k++, n++)
                 {
-                    uint id = ids[n % senders];
+                    uint id = ids[n % senders], goes = id == 7 ? 20 : id;
                     p.Dialer.Say(p.Link, (n / senders % (leaving ? 11 : 9)) switch
                     {
                         0 => FakeRelay.MemberUpdated(Of(id, n)),
                         1 => p.From(id, 6, Mark(x: float.NaN)),
                         2 => p.From(id, 6, Mark(size: 100)),
                         3 => p.From(id, 6, Mark(Clear, (ushort)n)),
-                        9 => FakeRelay.MemberLeft(id, 0),
-                        10 => FakeRelay.MemberJoined(Of(id, n)),
+                        9 => FakeRelay.MemberLeft(goes, 0),
+                        10 => FakeRelay.MemberJoined(Of(goes, n)),
                         4 or 5 => p.From(id, 6, Mark(Set, (ushort)n, (ushort)p.State.Map, n % 500, 0, n % 300)),
                         _ => p.From(id, 6, Mark(Ping, (ushort)n, (ushort)p.State.Map, n % 500, 0, n % 300, style: (byte)(n % 3))),
                     });

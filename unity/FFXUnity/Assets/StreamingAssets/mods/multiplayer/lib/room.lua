@@ -70,6 +70,7 @@ function room.new(opts)
   self.announced = {} -- the members whose announce of this stay has been let through, by id
   self.opened = {} -- the channels of room:open, by number
   self.waiting = {} -- waiting[player id][channel]: the newest body on an opened channel, not read yet
+  self.ending = {} -- the players whose MemberLeft has come and was not read yet, by id
   self.version = 0 -- another number whenever a member comes, goes, has another record, or is cut off or back (member.gone)
   return self
 end
@@ -85,17 +86,18 @@ end
 function room:waits(channel) return self.opened[channel].any end
 
 -- Calls read(member, body) for each member whose newest message on an opened channel was not read yet; for `most` of them
--- (nil: all), and the next call then goes on with the member after them. Answers how many it read.
+-- (nil: all), and the next call then goes on with the member after them. Answers how many it read. What came after a
+-- MemberLeft that waits itself is not read: it is of the member's next stay, and add() has it looked at then.
 function room:newest(channel, read, most)
   local open = self.opened[channel]
   if not open.any then return 0 end
-  local waiting, order, n = self.waiting, self.order or {}, 0
+  local waiting, order, ending, n = self.waiting, self.order or {}, self.ending, 0
   for i = 0, #order - 1 do
     local at = (open.at + i) % #order + 1
     local id = order[at]
     local of = waiting[id]
     local body = of and of[channel]
-    if body then
+    if body and not ending[id] then
       of[channel] = nil
       read(self.members[id], body)
       n = n + 1
@@ -146,7 +148,7 @@ local function add(self, m)
   self.version = self.version + 1
   if not old then
     self.order[#self.order + 1] = m.id
-    -- what came before the sender's own arrival was read is looked at again
+    -- what came before the sender's own arrival was read is looked at (again)
     if self.waiting[m.id] then for channel in pairs(self.waiting[m.id]) do self.opened[channel].any = true end end
   end
   -- a member's record outlives an update, with what other messages said of it
@@ -184,6 +186,7 @@ function take.MemberUpdated(self, m)
 end
 
 function take.MemberLeft(self, m)
+  self.ending[m.id] = nil
   local member = self.members[m.id]
   if not member then return end
   self.members[m.id], self.version = nil, self.version + 1
@@ -232,6 +235,8 @@ local JOINED, LEFT_ROOM, MEMBER_LEFT, RELAYED = 0x83, 0x8C, 0x85, 0x89
 local ANNOUNCE, DROPPED = room.ANNOUNCE, room.DROPPED
 -- Where the payload of a Relayed begins: after its type u8, from u32, channel u8, flags u8, seq u64, server_ms u64 and length u32.
 local PAYLOAD = 28
+-- A MemberLeft's length: type u8, id u32, reason u8.
+local LEAVING = 6
 
 -- Looks at the first bytes of a body as it comes, in the order they come. True and its type for one that nothing here
 -- reads, which is counted and never decoded: a room of eight sends some hundred poses a second, and a member may send
@@ -260,9 +265,10 @@ function room:skim(body)
     end
     self.announced[id] = true
   elseif kind == MEMBER_LEFT and id then
-    self.announced[id], self.waiting[id] = nil, nil
+    -- (one of another length will not read, so it ends no stay: nothing may wait for it)
+    self.announced[id], self.waiting[id], self.ending[id] = nil, nil, #body == LEAVING or nil
   elseif kind == JOINED or kind == LEFT_ROOM then
-    self.announced, self.waiting = {}, {}
+    self.announced, self.waiting, self.ending = {}, {}, {}
   end
   return false, kind, id
 end
