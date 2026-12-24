@@ -133,7 +133,8 @@ local HEARD, BORROWING = 450, 70 -- one of the HEARING; to borrow somebody, besi
 --   pose(slot, row): what they are to look like at row.t (ms, the relay's clock): true, or false when they are not ours any
 --     more, because their own script took them, or they are gone. FFXU plays the rows out and moves them every frame.
 --     row.loops: the rounds left, 0 for ever; 1 whenever row.held, so that the clip stands still where it ended.
---   release(slot), release_all(): gives one or all of the scene's back, as they were. For somebody who is not borrowed: nothing.
+--   release(slot): gives one of the scene's back, as they were; for somebody who is not borrowed: nothing. Every way out calls
+--     it for each of them, while has(slot) still says so: nobody else needs a list, and lib/possess.lua keeps its people.
 --   lead(member id, row): the member's own character, which no person of ours plays: their figure does. nil: no more.
 --   clock_ms(), and send(message): true when the link took it.
 function mirror.new(room, deps)
@@ -255,20 +256,17 @@ local MENU_MS = 500
 -- Nobody is asked by an older look at the room than FRESH_MS: they may be somebody else, or the player's, by now.
 local LATER_MS, MISSING_MS, FRESH_MS = 2000, 1000, 200
 
--- Everybody goes back to their own scripts.
-local function let_go(self)
-  local lead, borrowed = self.lead, self.borrowed
-  self.lead, self.from, self.frame = nil, nil, nil
-  if lead then self.deps.lead(lead, nil) end
-  if next(borrowed) then
-    self.borrowed = {}
-    self.deps.release_all()
-  end
+local function give_back(self, slot)
+  self.deps.release(slot)
+  self.borrowed[slot] = nil
 end
 
-local function give_back(self, slot)
-  self.borrowed[slot] = nil
-  self.deps.release(slot)
+-- Everybody goes back to their own scripts.
+local function let_go(self)
+  local lead = self.lead
+  self.lead, self.from, self.frame = nil, nil, nil
+  if lead then self.deps.lead(lead, nil) end
+  for slot in pairs(self.borrowed) do give_back(self, slot) end
 end
 
 -- The newest message of a member on the channel: a whole Relayed. One that does not read changes nothing.

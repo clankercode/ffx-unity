@@ -270,7 +270,7 @@ namespace FFXU.Tests
         /// <summary>
         /// The room as main.lua keeps it, fed with the relay's messages (hear), and a game that knows who is borrowed and
         /// stops the test at a call the real one could not take: an actor borrowed twice, posed without being borrowed, or
-        /// the player's own. `calls` says what was asked: b3 borrowed slot 3, r3 released it, all, lead 7, lead off.
+        /// the player's own. `calls` says what was asked: b3 borrowed slot 3, r3 released it, lead 7, lead off.
         /// busy[slot]: a borrow is refused; script[slot]: the actor's own script takes it at the next pose.
         /// </summary>
         private const string World = @"
@@ -305,8 +305,11 @@ deps = {
     posed[slot] = entry
     return true
   end,
-  release = function(slot) borrowed[slot] = nil say('r' .. slot) end,
-  release_all = function() borrowed = {} say('all') end,
+  release = function(slot)
+    assert(mirror:has(slot), 'forgotten before it was released: ' .. slot)
+    borrowed[slot] = nil
+    say('r' .. slot)
+  end,
   lead = function(id, row) if (row ~= nil) ~= (lead_of ~= nil) then say(row and 'lead ' .. id or 'lead off') end lead_of = row end,
   send = function(m) if not link_up then return false end sent[#sent + 1] = { at = now, body = assert(proto.encode(m)) } return true end,
 }
@@ -812,7 +815,7 @@ end
             lua.DoString(lines);
             Run(lua, 16);
             Assert.That((Borrowed(lua), Get(lua, "lead_of"), Get(lua, "mirror:watching()")), Is.EqualTo(("", "nil", "nil")));
-            Assert.That(Calls(lua), Is.EqualTo("lead off, all"));
+            Assert.That(Calls(lua), Is.EqualTo("lead off, r3, r4"), "each by its slot: Possess may hold others");
             Run(lua, 5000);
             Assert.That(Calls(lua), Is.Empty, "and once");
         }
@@ -829,7 +832,7 @@ end
             lua.DoString("state.room.id = 8");
             Hear(lua, From(7, Scene(2, 8, 0, Three)));
             Run(lua, 16);
-            Assert.That((Calls(lua), Borrowed(lua)), Is.EqualTo(("b3, all, b3", "3")));
+            Assert.That((Calls(lua), Borrowed(lua)), Is.EqualTo(("b3, r3, b3", "3")));
         }
 
         [Test]
@@ -857,7 +860,7 @@ end
             Assert.That(Borrowed(lua), Is.EqualTo("3"));
             Run(lua, 20, 10);
             Assert.That(Borrowed(lua), Is.Empty);
-            Assert.That(Calls(lua), Is.EqualTo("b3, all"));
+            Assert.That(Calls(lua), Is.EqualTo("b3, r3"));
         }
 
         [Test]
@@ -905,7 +908,7 @@ end
             lua.DoString("state.scene.bits = 2");
             Hear(lua, From(7, Scene(3, 7, 0, Three, Four)));
             Run(lua, 530, 10);
-            Assert.That((Calls(lua), Borrowed(lua)), Is.EqualTo(("all", "")));
+            Assert.That((Calls(lua), Borrowed(lua)), Is.EqualTo(("r3, r4", "")));
         }
 
         [Test]
@@ -996,7 +999,7 @@ end
                 for (int i = 0; i < 30; i++) { Hear(lua, From(7, bad)); Run(lua, 64); }
                 Assert.That((Calls(lua), Borrowed(lua)), Is.EqualTo(("", "3")), "one bad frame changes nothing");
                 for (int i = 0; i < 5; i++) { Hear(lua, From(7, bad)); Run(lua, 64); }
-                Assert.That((Calls(lua), Borrowed(lua)), Is.EqualTo(("all", "")), "but nobody is kept with them");
+                Assert.That((Calls(lua), Borrowed(lua)), Is.EqualTo(("r3", "")), "but nobody is kept with them");
                 Run(lua, 2500);
             }
             // a spectator's game is not one to show, our own frames never come back, a stranger is nobody
@@ -1157,7 +1160,7 @@ ffxu.on('frame', function() now = now + 16 mirror:tick(state) end)
             Assert.That(Calls(lua), Is.EqualTo("b3, b4"), "a little each time");
             Hear(lua, From(7, Scene(2, 7, 1)));
             lua.DoString("now = now + 16 mirror:tick(state, 0)");
-            Assert.That(Calls(lua), Is.EqualTo("all"));
+            Assert.That(Calls(lua), Is.EqualTo("r3, r4"));
         }
 
         // ---- walking as somebody of the room -------------------------------------------------------------------------
