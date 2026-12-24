@@ -49,7 +49,7 @@ local MOST_OUT, MOST_IN, MOST_HELD = 128, 512, 48
 local NEAR = 2
 -- What a frame takes here, measured as main.lua's costs are: in a room of battles, a look at it (and for each member), the
 -- question what the game has done, a message that goes out, the deadlines, and what a Start costs for each of its bytes.
-local IDLE, LOOKING, LOOKING_EACH, POLLING, SENDING, DEADLINES = 200, 800, 120, 120, 550, 600
+local IDLE, LOOKING, LOOKING_EACH, POLLING, SENDING, DEADLINES = 200, 900, 160, 120, 550, 600
 local READING_BYTE, SENDING_BYTE = 0.2, 0.2
 -- To judge a message, by its kind, and to take in an event of the game's: any other, and those that take more.
 local JUDGING, JUDGE = 500, { seat = 3500, start = 2600, left = 1100, host = 1100, dropped = 1100, ["end"] = 1100, command = 700 }
@@ -81,6 +81,7 @@ function battle.new(o)
   local self = setmetatable({ room = o.room, sync = o.sync, send = o.send, now_ms = o.clock, up = o.up, say = o.say, log = o.log,
     pulse = o.pulse or function() end, changed = o.changed or function() end, renew = o.renew or function() end,
     names = o.names or function() return {} end, counter = 0 }, battle)
+  self.opened = function() end -- opened(open): the room shares battles from now on, or no more
   self.look = function(id, body) return self:lets_in(id, body) end
   self:reset()
   return self
@@ -119,6 +120,7 @@ function battle:enter()
   if open then
     self:reset()
     self.open = true
+    self.opened(true)
     self.room:listen(Proto.CHANNEL, { look = self.look, deaf = self.deaf, long = HEAD + SMALLEST_START,
       sizes = { [HEAD + 13] = true, [HEAD + Proto.MOST] = true } })
   else self.look_ms = 0 end -- the look closes it, once a battle that runs is over and all is said
@@ -132,6 +134,7 @@ function battle:close()
   end
   self.held = false
   self:reset()
+  self.opened(false)
 end
 
 -- The room is gone, and all that was to be said in it.
