@@ -122,11 +122,9 @@ The native side restores by itself; C# need not ask.
 | no battle came | after 900 updates of free roam | none | unit test `a_borrow_nobody_uses_ends_by_itself` |
 
 An abort during a battle waits: the battle's end writes the party into the live block (`MsSetSaveData`) and would
-write it over the guest's. The guard stays on until then. An abort that comes after the battle's end
-(`AtelBattleEndCallback`) is not kept: the block goes back by itself then, and what was won while the battle was
-shared is the guest's, whatever ends the sharing under the results. Who left before the end gets nothing. After a
-battle the block goes back when no map change is queued and the results are done. If gains are unpaid and no results
-screen comes, it goes back after 30 updates of free roam, or 600 updates at most.
+write it over the guest's. The guard stays on until then. After a battle the block goes back when no map change is
+queued and the results are done. If gains are unpaid and no results screen comes, it goes back after 30 updates of
+free roam, or 600 updates at most.
 
 What a shared battle earned lies in the game's reward record (`0x02310ea0`: who counts, AP, gil, items, gear) until
 the results pay it. Every exit after a battle empties that record, or the results would pay it into the player's own
@@ -135,6 +133,10 @@ list are ended too. A developer save cannot reach the game's memory where it end
 same frame clears the record, before any game code runs; if that battle is still on, its end clears it again. Gains in
 memory when no battle was fought on the borrow are the player's own, whose results are still to come: they stay
 (`a_borrow_without_a_battle_keeps_the_players_own_gains`).
+
+An abort that comes after the battle's end (`AtelBattleEndCallback`) is not kept. The block goes back by itself then, and
+what was won while the battle was shared is the guest's, whatever ends the sharing under the results. Who left before the
+end gets nothing.
 
 The block never goes back while a game menu is open. The sphere grid works on its own copy of the nodes, and
 `AbmapStoreSave` (`0x00a5bb70`) writes that copy into the live block when the player leaves it. A restore under it
