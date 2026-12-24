@@ -770,7 +770,7 @@ reason FFXU and the game can give has its short form; the test `ModdingCheatToas
 
 | Call | What it does |
 | --- | --- |
-| `ffxu.cheats.allowed()` | `true`, or `false, reason` (the same gate as below). |
+| `ffxu.cheats.allowed()` | `true`, or `false, reason` (the same gate as below). While a battle is shared with other players ([API 61](#api-version-61)) no cheat runs, and this says so. |
 | `ffxu.cheats.grant_ap(who, amount[, done])` | Grants AP to `who` (a member index 0 Tidus .. 6 Rikku, or `"all"`: every member who has joined). `amount` is 1 to 99,999,999, or `"next"`: what each member's next sphere level needs. Returns `true` (queued) or `false, reason`. 8 grants a mod may have waiting. |
 | `ffxu.cheats.members()` | The seven members as the save holds them: `{index, name, joined, s_lv, ap, total_ap}`. A read: needs no permission. |
 
@@ -3183,7 +3183,9 @@ every update: turning **Allow cheat mods** on mid-battle applies from the next u
 the only one the option is for), and turning the option's own row off mid-battle stops the clears. Only an
 ask the game itself refused ends the asking for that battle; the host's refusal toast and log line say why
 (the mod adds nothing, since the gate is on). The row's description names the exact switch
-(Settings › Mods › Allow cheat mods).
+(Settings › Mods › Allow cheat mods). In a battle that is shared with other players no cheat runs
+([API 61](#api-version-61)): the one toast says that instead ("No eternal Auto-Life: battle is shared."), and the option
+applies from the update in which the player plays alone again.
 
 ## API version 55
 
@@ -3721,19 +3723,26 @@ save, the same formation. After that only the players' commands travel. A hash a
 still agree. FFXU starts, holds and restores; the mod decides who plays whom and carries the messages over its
 [`ffxu.net`](#api-version-56) link.
 
-**Who may.** All of these, or every call answers `false, why`:
+**Who may.** A call that does something needs all of these:
 
 1. `mod.toml` says `net = true` and `shared_battle = true`. The second is a key of its own because a guest plays on the
    host's save.
 2. The player turned on Settings › Mods › **Allow network mods**.
-3. The mod holds the battle: `acquire()`. One mod at a time does. `supported`, `read_start` and `status` need no
-   holding, and `poll` gives every other mod an empty list.
+3. The mod holds the battle: `acquire()`, which needs the first two only. One mod at a time does.
+
+Without them `acquire`, `arm`, `set_seats`, `apply_start`, `go`, `command`, `plain` and `abort` answer `false, why`, and
+`start_message`, `fiend` and `fiend_command`, which answer with a value, `nil, why`. `release` asks only whether the mod
+holds the battle (`false, why`).
+
+`supported`, `read_start`, `status` and `poll` only read, and ask for none of the three: any mod at `api = 61` or
+higher may call them. `read_start` reads the bytes it is given, and tells neither the save nor the random numbers in
+them. `poll` gives a mod that does not hold the battle an empty list.
 
 | Name | What it does |
 | --- | --- |
-| `bs.supported()` | read-only `{ parity1, parity2, hash_no_cues, fiend_seats, overdrives, data_hash }`: what this game can do. `data_hash` is a digest of the commands, items and monster moves in memory, nil before the game has read them. Two FFXU games with different ones play different battles |
+| `bs.supported()` | read-only `{ parity1, parity2, hash_no_cues, fiend_seats, overdrives, data_hash }`: what this game can do. `data_hash` is a digest of the commands, items and monster moves in memory, nil before the game has read them. It is worked out once for a running game, and again after a mod was loaded or stopped or changed its files. Two FFXU games with different ones play different battles |
 | `bs.acquire()`, `bs.release()` | take and give back the shared battle. Releasing it ends the sharing |
-| `bs.arm(role [, rules])` | `"host"`: this game's own battles are shared from now on and wait, loaded, for `go`. `"guest"`: `apply_start` may be used. `nil`: nothing is shared any more. `rules` is the host's byte: a sum of 1 (ParityV1) and 128 (HashNoCues). Needs an open link |
+| `bs.arm(role [, rules])` | `"host"`: this game's own battles are shared from now on and wait, loaded, for `go`. `"guest"`: `apply_start` may be used. `nil`: nothing is shared any more. `rules` is the host's byte: a sum of 1 (ParityV1) and 128 (HashNoCues). Needs an open link. A mod that is armed may arm again with another role or other rules, without `nil` in between; the seats stay. A battle of the player's own that waits then, before its `starting` was polled, is let go and played alone. Refused while a battle is shared |
 | `bs.set_seats(t)` | who commands each actor: `t[slot]` is `"local"` (this player), `"remote"` (another one), `"host"` (nobody is left for it, the host decides) or `"ai"` (the game itself, as for a slot left out). Slots: party and aeons 0 to 17, monsters 20 to 27. It may change at any time |
 | `bs.start_message{ battle =, flags =, seats = }` | host, after `starting`: the battle's Start as the protocol has it, or `nil, why`. `battle` is the number the players give it, `flags` the protocol's flag byte without the first strike, `seats[slot]` the player id of each actor. The random numbers and the save come from the game |
 | `bs.read_start(body)` | what a Start says, read-only: `{ battle, label, map, formation, flags, rules, first_strike, seats, playable, why }`, or `nil, why` when it is none. `playable` is false, with `why`, for rules this game does not know |
@@ -3787,6 +3796,9 @@ and puts it back whole after the battle, with the gil, the items and the AP of a
   or is reloaded; when its link closes or comes back as another session (a connection that resumes ends nothing); when
   **Allow network mods** is turned off; when the player picks Esc › Quit… › **Leave the shared battle**; when the mod has
   not said `go` 60 s after `loaded`; when it leaves 1,024 events unread.
+- **A win stays won.** When the sharing ends after the battle, with its results still open, or the host's next Start comes
+  then, the player's own save is back once they are closed, with what the battle brought. That Start is tried for 12 s, like
+  any other.
 - **A load or the way to the title** leaves the battle, and the player's own save is back before either.
 - **A start that finds no moment** (a menu is open, a room loads) is tried for 12 s and then given up with a `fault`.
 

@@ -17,7 +17,7 @@ namespace FFXU.Tests
         public string Changer;
         /// <summary>What the mods logged, without the host's own lines about loading them.</summary>
         public string[] Said => Logs.Where(l => !l.StartsWith("loaded ", StringComparison.Ordinal)).ToArray();
-        public readonly BattleSyncFakeGame Game = new BattleSyncFakeGame();
+        public BattleSyncFakeGame Game = new BattleSyncFakeGame();
         /// <summary>How often the sharing was ended.</summary>
         public int Ended => Game.Calls.Count(c => c == "arm off");
         public string BattleChanger() => Changer;
@@ -107,6 +107,33 @@ namespace FFXU.Tests
             Refused(off, off.Logs, Keys, ModHost.NetOff);
             var none = new ModNetServices();
             Refused(none, none.Logs, Keys, ModHost.BattleMissing);
+        }
+
+        /// <summary>Which calls ask the gate, and how each says no, as docs/modding.md has it.</summary>
+        [Test]
+        public void EveryCallAnswersARefusalAsItIsDocumented([Values("no key", "switch off", "another holds it")] string gate)
+        {
+            string calls = "local bs = ffxu.battle_sync\nlocal function say(n, a, w) ffxu.log(n .. ' ' .. (type(a) == 'table' and 'table' or tostring(a)) .. ' ' .. tostring(w)) end\n"
+                + "say('acquire', bs.acquire()) say('release', bs.release()) say('arm', bs.arm('host')) say('set_seats', bs.set_seats{}) say('apply_start', bs.apply_start('x'))\n"
+                + "say('go', bs.go(0)) say('command', bs.command(1, 1, 'x')) say('plain', bs.plain(1, 1)) say('abort', bs.abort())\n"
+                + "say('start_message', bs.start_message{}) say('fiend', bs.fiend(20)) say('fiend_command', bs.fiend_command(20, 1))\n"
+                + "say('supported', bs.supported()) say('status', bs.status()) say('poll', bs.poll()) say('read_start', bs.read_start('x'))";
+            if (gate == "another holds it") Write("a", Acquire);
+            Write("b", calls, gate == "no key" ? "net = true\n" : Keys);
+            _services.Allowed = gate != "switch off";
+            var host = Load();
+            Assert.That(host.Find("b").Running, Is.True, host.Find("b").Error);
+            string why = gate == "no key" ? ModHost.BattleNotAsked : gate == "switch off" ? ModHost.NetOff : ModHost.BattleNotHeld;
+            var said = _services.Said.Where(l => l != "acquire true nil").ToArray();
+            Assert.That(said.Take(12), Is.EqualTo(new[]
+            {
+                "acquire false " + (gate == "another holds it" ? "the shared battle is held by a" : why), "release false " + ModHost.BattleNotHeld,
+                "arm false " + why, "set_seats false " + why, "apply_start false " + why, "go false " + why, "command false " + why, "plain false " + why, "abort false " + why,
+                "start_message nil " + why, "fiend nil " + why, "fiend_command nil " + why,
+            }));
+            Assert.That(said.Skip(12).Take(3), Is.EqualTo(new[] { "supported table nil", "status table nil", "poll table nil" }), "these only read");
+            Assert.That(said[15], Does.StartWith("read_start nil ").And.Not.Contain(why), "it looked at the bytes");
+            Assert.That(_services.Game.Calls, Is.Empty);
         }
 
         [Test]

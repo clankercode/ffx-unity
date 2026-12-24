@@ -134,6 +134,7 @@ namespace FFXU.Modding
             string err = _services.RegisterFileOverride(m.Id, normArchive, fullPath);
             if (err != null) return Answer(err);
             m.FileOverrides.Add(normArchive);
+            ForgetBattleHash(); // lane B611
             return DynValue.True;
         }
 
@@ -145,6 +146,7 @@ namespace FFXU.Modding
             if (normArchive == null) return DynValue.False;
             bool removed = m.FileOverrides.Remove(normArchive);
             bool cleared = _services.ClearFileOverride(m.Id, normArchive);
+            ForgetBattleHash(); // lane B611
             return DynValue.NewBoolean(removed || cleared);
         }
 

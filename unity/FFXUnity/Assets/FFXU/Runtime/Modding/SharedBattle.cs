@@ -101,6 +101,9 @@ namespace FFXU.Modding
         /// <summary>A borrow was granted and its end not told yet, and the battle it was for.</summary>
         private bool _held;
         private uint _heldFor;
+        /// <summary>The battle on that borrow is over: the game gives the save back by itself once the results are closed, with
+        /// what was won.</summary>
+        private bool _over;
         private bool Watching => _borrows.Count > 0 || _held;
 
         public Roles Role { get; private set; }
@@ -131,6 +134,8 @@ namespace FFXU.Modding
             if (game is not { Running: true }) return NoGame;
             if (Shared) return "a shared battle runs";
             if ((rules & ~(uint)ArmRules) != 0) return $"this game does not play by the rules 0x{rules & ~(uint)ArmRules:x2}";
+            // armed already: only a disarm takes the hold off, and lets a battle go that is held and not read yet
+            if (Role != Roles.None) game.Arm(false, 0);
             // what the tap saw before is nobody's business here
             while (game.Events(_seen, _taps, out _) is int n && n > 0) _seen = _taps[n - 1].Seq;
             _mute = false;
@@ -145,7 +150,7 @@ namespace FFXU.Modding
         {
             if (!game.Arm(true, Rules)) return false;
             game.Enforce(true);
-            return (Role != Roles.Host || game.Hold(true)) && (!_seated || game.Seat(_seats));
+            return game.Hold(Role == Roles.Host) && (!_seated || game.Seat(_seats));
         }
 
         /// <summary>Whether a tapped actor slot has a seat, and whether it is a monster's.</summary>
@@ -352,7 +357,8 @@ namespace FFXU.Modding
 
         /// <summary>
         /// Everything ends here, whatever state it is in: every actor is this player's or its own mind's again, a battle that
-        /// waits begins, and a guest gets its own save back once the battle is over. Harmless at any time.
+        /// waits begins, and a guest gets its own save back once the battle is over (with its win, if it was over before).
+        /// Harmless at any time.
         /// </summary>
         public void End(IBattleSyncGame game, string why)
         {
@@ -362,8 +368,7 @@ namespace FFXU.Modding
             {
                 game.Arm(false, 0);
                 game.Enforce(false);
-                // a borrow that was asked for and not served yet too: the two are served in their order
-                if (Watching || game.Borrowed) game.ReturnSave();
+                ReturnSave(game);
             }
             Role = Roles.None;
             _seated = false;
@@ -376,11 +381,18 @@ namespace FFXU.Modding
         {
             uint battle = Battle;
             game.Arm(false, 0);
-            if (Watching || game.Borrowed) game.ReturnSave();
+            ReturnSave(game);
             Clear(Phases.Armed);
             Push(new SharedBattleEvent { Kind = "fault", Battle = battle, Text = why });
             // armed anew the battle that goes on is no shared one
             if (!ArmGame(game)) End(game, null);
+        }
+
+        /// <summary>Asks for the guest's own save. Not once the battle on it is over: that would cost what was won. A borrow
+        /// that has no answer yet is asked back too, the next battle's then: the two are served in their order.</summary>
+        private void ReturnSave(IBattleSyncGame game)
+        {
+            if (_borrows.Count > 0 || !_over && (_held || game.Borrowed)) game.ReturnSave();
         }
 
         private void Clear(Phases phase)
@@ -400,7 +412,7 @@ namespace FFXU.Modding
             if (game is not { Running: true })
             {
                 _borrows.Clear(); // the native side's memory is gone, and the borrow with it
-                _held = false;
+                _held = _over = false;
                 End(null, "the game stopped");
                 return;
             }
@@ -484,7 +496,7 @@ namespace FFXU.Modding
                 switch ((string)e["kind"])
                 {
                     case "borrowed":
-                        _held = true;
+                        (_held, _over) = (true, false);
                         if (_borrows.Count > 0) _heldFor = _borrows.Dequeue();
                         if (Mine) _lent = true;
                         break;
@@ -499,7 +511,7 @@ namespace FFXU.Modding
                         if (!string.IsNullOrEmpty(_save.Refusal)) Notice?.Invoke(_save.Refusal);
                         break;
                     case "restored":
-                        _held = false;
+                        _held = _over = false;
                         Push(new SharedBattleEvent { Kind = "restored", Battle = _heldFor, Text = _save.LastExit ?? "", Spoils = _save.LastSpoils });
                         if (Mine && _lent) Drop(game, "the player's own save went back first (" + _save.LastExit + ")");
                         break;
@@ -585,6 +597,8 @@ namespace FFXU.Modding
                     if (plain == Reject.Full || plain == Reject.Bad) Drop(game, Full);
                     break;
                 case TapEvent.End:
+                    // not one the game threw away (another battle started over it, say): the borrow is not done with
+                    _over = _held && (e.A == TapEvent.Victory || e.A == TapEvent.Escape || e.A == TapEvent.Defeat);
                     Over(ResultName(e.A));
                     break;
                 case TapEvent.Abandoned:
