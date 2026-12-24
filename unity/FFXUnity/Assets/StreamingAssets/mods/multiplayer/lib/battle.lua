@@ -22,6 +22,9 @@ local OTHERS, EVERYONE = 0, 0xFFFFFFFF
 -- takes longer).
 local BARRIER_MS, APPLY_MS, LOAD_MS, GO_MS, SEAT_MS, SEAT_HANDOVER_MS = 12000, 12000, 30000, 30000, 10000, 30000
 local FFXU_MS = 3000
+-- When our player's time is over the others hear of the instinct this much later, in real time: the player may have chosen
+-- in the same moment, and what the game went by is known only when it has told.
+local HEAR_MS = 100
 -- A player whose turn does not come for twice its limit, but this at least, has their seats taken by the host. Without a
 -- limit they may think as long as they like: only a game that says nothing at all for this long (not even where its player
 -- is) has stopped. After the host's own battle is over nobody has long to wait.
@@ -611,17 +614,30 @@ function event.menu(self, b, e)
   self:turn_of(b, e.turn, e.actor, who, e.point)
 end
 
+-- Our player's time was up and the game went by the instinct: the others are told, once.
+function battle:tell_instinct(b)
+  local forced = b.forced
+  if not forced or forced.told then return end
+  forced.told = true
+  self.say("Your time is up: your character acts on instinct.")
+  self:tell(OTHERS, { kind = "command", battle = b.id, turn = forced.turn, actor = forced.actor, plain = true })
+end
+
 -- Our player has chosen.
 event["local"] = function(self, b, e)
   if b.seats:whose(e.actor) ~= self.room.me then
     return self:quit(b, Proto.LEFT, "a turn was played here that was not yours")
   end
-  if b.forced == key(e.turn, e.actor) then
-    -- the instinct we sent out when the time was up; or the player was quicker after all, and the others have the instinct
+  local forced = b.forced
+  if forced and forced.turn == e.turn and forced.actor == e.actor and forced.point == e.point then
     b.forced = nil
-    if e.block == Proto.instinct(e.actor) then return end
-    return self:quit(b, Proto.LEFT, "you chose just as your time ran out")
+    -- the player was quicker than the instinct. The others are told so, unless they have the instinct already
+    if forced.told then
+      if e.block == Proto.instinct(e.actor) then return end
+      return self:quit(b, Proto.LEFT, "you chose just as your time ran out")
+    end
   end
+  self:tell_instinct(b) -- (the one of the menu point before this)
   b.timer:chosen(e.actor)
   b.wait, b.unsure = nil, e.turn
   self:tell(OTHERS, { kind = "command", battle = b.id, turn = e.turn, actor = e.actor, block = e.block, gil = e.gil or 0 })
@@ -631,6 +647,7 @@ event["local"] = function(self, b, e)
 end
 
 function event.turn(self, b, e)
+  self:tell_instinct(b)
   b.turn, b.wait, b.forced = e.turn, nil, nil
   b.timer:next(e.turn)
   if b.up then self:seat_game(b) end
@@ -642,6 +659,7 @@ function event.turn(self, b, e)
 end
 
 function event.ended(self, b, e)
+  self:tell_instinct(b)
   local result, hash = RESULTS[e.result] or e.result, e.hash or 0
   if type(result) ~= "number" or result < 1 or result > 4 then result = Proto.ABORTED end
   local l = b.ledger
@@ -1016,12 +1034,11 @@ function battle:tick(now, work, most)
   if b and b.seats and not self.inbox[1] and work + DEADLINES <= most then
     work = work + DEADLINES
     local turn, actor = b.timer:due(self.ms)
+    local point = b.wait and b.wait.point -- (which play() is done with)
     if turn and self:play(b, { turn = turn, actor = actor }, true) then
-      b.unsure, b.forced = turn, key(turn, actor)
-      self.say("Your time is up: your character acts on instinct.")
-      self:tell(OTHERS, { kind = "command", battle = b.id, turn = turn, actor = actor, plain = true })
+      b.unsure, b.forced = turn, { turn = turn, actor = actor, point = point, at = now }
       if b.seats.take_turns then self:seat_game(b) end
-    end
+    elseif b.forced and now - b.forced.at >= HEAR_MS and not self.events[self.event_at] then self:tell_instinct(b) end
     if not room.pending and self.up() then
       if b.host == room.me then self:host_deadlines(b) else self:guest_deadlines(b) end
     end

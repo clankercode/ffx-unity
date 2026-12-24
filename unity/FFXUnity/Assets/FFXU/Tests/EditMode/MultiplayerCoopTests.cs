@@ -706,21 +706,29 @@ ffxu = setmetatable({ battle_sync = calls }, { __index = ffxu })
             private void Play(int actor, string block, int gil)
             {
                 foreach (char c in Turn + ":" + actor + ":" + block + ":" + gil) Hash = unchecked((Hash ^ c) * 0x01000193);
-                Played.Add(Turn + ":" + actor + ":" + (block.Skip(1).All(c => c == '\0') ? "instinct" : ((int)block[9]).ToString("x")));
+                Played.Add(Turn + ":" + actor + ":" + (block.Skip(1).All(c => c == '\0') ? "instinct" : ((int)block[8]).ToString("x")));
                 Menu = Waits = -1;
             }
 
             /// <summary>The player picks something in the open menu.</summary>
-            public void Choose(byte what = 0x30)
+            /// <remarks><c>late</c>: after FFXU has looked at the game in this frame. It learns of the choice in the next one,
+            /// and takes a command for the same menu point until then, which the game does not use.</remarks>
+            public void Choose(byte what = 0x30, bool late = false)
             {
                 Assert.That(Menu, Is.GreaterThanOrEqualTo(0), "no menu is open");
                 int actor = Menu;
                 byte[] block = AttackBlock((byte)actor);
-                block[9] = what;
-                _count.TryGetValue(((uint)Turn, actor), out uint given);
-                _count[((uint)Turn, actor)] = given + 1;
+                block[8] = what;
+                if (late) _unseen = ((uint)Turn, actor); else Chosen((uint)Turn, actor);
                 Tell("local", ("turn", (double)Turn), ("actor", (double)actor), ("point", (double)_point), ("block", FakeRelay.Text(block)), ("gil", 0.0));
                 Play(actor, FakeRelay.Text(block), 0);
+            }
+
+            private (uint Turn, int Actor)? _unseen;
+            private void Chosen(uint turn, int actor)
+            {
+                _count.TryGetValue((turn, actor), out uint given);
+                _count[(turn, actor)] = given + 1;
             }
 
             /// <summary>The battle comes to an actor's menu point.</summary>
@@ -732,6 +740,8 @@ ffxu = setmetatable({ battle_sync = calls }, { __index = ffxu })
 
             public void Tick()
             {
+                if (_unseen is { } seen) Chosen(seen.Turn, seen.Actor);
+                _unseen = null;
                 if (_asked != null)
                 {
                     // it is tried for twelve seconds, at sixty updates each
@@ -867,7 +877,7 @@ ffxu = setmetatable({ battle_sync = calls }, { __index = ffxu })
                 if (Frozen) return;
                 Game.Tick();
                 if (Game.Menu >= 0 && !Idle) Game.Choose(Pick);
-                Game.Late = Late ? (() => { if (Game.Menu >= 0) Game.Choose(Pick); }) : (Action)null;
+                Game.Late = Late ? (() => { if (Game.Menu >= 0) Game.Choose(Pick, late: true); }) : (Action)null;
                 Host.BeginFrame();
                 Host.PollNet();
                 Host.Fire(ModEvent.Frame, 0.016);
@@ -1402,9 +1412,27 @@ ffxu = setmetatable({ battle_sync = calls }, { __index = ffxu })
             Assert.That(t.Players.All(p => !p.Log.Contains("DESYNC")), Is.True);
         }
 
+        /// <summary>The time ran out at an actor's first menu point; at the second one in that turn the player chooses in time.</summary>
+        [Test]
+        public void AfterAnInstinctTheSecondMenuPointIsStillThePlayers([Values(false, true)] bool takeTurns, [Values(0, 400)] int waits)
+        {
+            using var t = new Table_(_dir, 2, "{\"turn_timeout_s\":10,\"take_turns\":" + (takeTurns ? "true}" : "false}"), before: p => p.Game.TwiceAt = 2);
+            var yuna = t["Yuna"];
+            yuna.Idle = true;
+            t.Fight();
+            t.Until(() => yuna.Game.Played.Contains("2:1:instinct"), "her time runs out", 1000);
+            t.Until(() => yuna.Game.Menu >= 0 && yuna.Game.Turn == 2, "and her second menu opens", 20);
+            t.Frames(waits / 16);
+            yuna.Game.Choose(0x3A);
+            yuna.Idle = false;
+            t.Until(() => t.Players.All(p => p.Game.Over || !p.Game.Shared), "it ends for both");
+            t.Same();
+            Assert.That(t["Tidus"].Game.Played.Where(x => x.StartsWith("2:")), Is.EqualTo(new[] { "2:1:instinct", "2:1:3a" }));
+        }
+
         /// <summary>
-        /// The player picks in the very frame their time runs out, before the mod has heard of it. The first command for a
-        /// menu point counts, so it is their own choice in every game, and nobody drops out for it.
+        /// The player picks in the very frame their time runs out, before FFXU or the mod has heard of it. The game goes by
+        /// the choice and not by the instinct that came after it, so the others are told of the choice, and nobody drops out.
         /// </summary>
         [Test]
         public void AChoiceInTheLastMomentCounts([Values(false, true)] bool takeTurns)
@@ -1423,6 +1451,8 @@ ffxu = setmetatable({ battle_sync = calls }, { __index = ffxu })
             t.Until(() => t.Players.All(p => p.Game.Over), "it ends for both");
             t.Same();
             Assert.That(t["Tidus"].Game.Played[1], Is.EqualTo("2:1:30"), "her own choice");
+            Assert.That(t.Of(4).Count(m => m.From == 7 && U32(m.Payload, 5) == 2), Is.EqualTo(1), "and no other word of hers for that turn");
+            Assert.That(yuna.Said, Does.Not.Contain("Your time is up"));
         }
 
         [Test]
@@ -1712,7 +1742,7 @@ ffxu = setmetatable({ battle_sync = calls }, { __index = ffxu })
             t.Until(() => t["Tidus"].Game.Turn == at && t["Wakka"].Game.Turn == at && t["Tidus"].Game.Waits >= 0, "all stand at turn " + at);
             t["Tidus"].Deaf = t["Wakka"].Deaf = true;
             byte[] block = AttackBlock(1);
-            block[9] = 0x3A;
+            block[8] = 0x3A;
             t.Relay(7, 0, 3, Cmd(battle, (uint)turn, 1, block));
             t.Relay(9, 0xFFFFFFFF, 3, Small(10, battle, 7, 9));
             t["Tidus"].Deaf = t["Wakka"].Deaf = t["Tidus"].Idle = false;
