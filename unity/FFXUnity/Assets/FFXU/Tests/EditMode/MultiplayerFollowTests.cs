@@ -29,7 +29,7 @@ namespace FFXU.Tests
         private static string Bundled => Path.Combine(Application.streamingAssetsPath, "mods");
 
         /// <summary>A host with the mod's libraries in a mod's sandbox and <paramref name="main"/> in place of its main.lua.</summary>
-        private ModHost Load(string main, IModServices services = null)
+        private ModHost Load(string main, IModServices services = null, ModState state = null)
         {
             string folder = Path.Combine(_dir, "mods", Id);
             Directory.CreateDirectory(Path.Combine(folder, "lib"));
@@ -37,7 +37,7 @@ namespace FFXU.Tests
                 File.Copy(file, Path.Combine(folder, "lib", Path.GetFileName(file)), true);
             File.Copy(Path.Combine(Bundled, Id, ModManifest.FileName), Path.Combine(folder, ModManifest.FileName), true);
             File.WriteAllText(Path.Combine(folder, "main.lua"), main);
-            var host = new ModHost(services ?? new ModNetServices(), new ModState { Map = 7, Update = 1 }, id => id == Id, () => 0);
+            var host = new ModHost(services ?? new ModNetServices(), state ?? new ModState { Map = 7, Update = 1 }, id => id == Id, () => 0);
             host.LoadAll(Path.Combine(_dir, "mods"));
             Assert.That(host.Find(Id).Running, Is.True, host.Find(Id).Error);
             return host;
@@ -324,6 +324,534 @@ function take(list) local s = table.concat(list, ', ') for i = #list, 1, -1 do l
             Hear(lua, FakeRelay.RoomLeft(0));
             Run(lua, 3000);
             Assert.That(Status(lua), Is.EqualTo("false nil nil"));
+        }
+
+        // ---- the offer to go where the host is ------------------------------------------------------------------------
+
+        private const int Here = 7, There = 97;
+        private static void HostIn(Script lua, object map, uint id = 7) => lua.DoString($"follow:on_host_pose({id}, {map})");
+        private static string Offer(Script lua) => Get(lua, "follow.offer and follow.offer.room");
+        private static string Warps(Script lua) => Get(lua, "take(warps)");
+        private static string Accept(Script lua) => lua.DoString("local ok, why = follow:accept_jump() return tostring(ok) .. ' ' .. tostring(why)").String;
+
+        /// <summary>In a room, the host in <see cref="There"/> for long enough.</summary>
+        private Script Offered(string more = "", byte mode = Wander, string settings = "{}")
+        {
+            var lua = Lua(more);
+            Join(lua, mode, settings);
+            HostIn(lua, There);
+            Run(lua, 3000);
+            Assert.That(Offer(lua), Is.EqualTo("97"));
+            return lua;
+        }
+
+        [Test]
+        public void TheOfferComesWhenTheHostWasElsewhereForTwoSeconds([Values(Coop, FiendMaster, Wander)] byte mode)
+        {
+            var lua = Lua();
+            Join(lua, mode);
+            Run(lua, 5000);
+            Assert.That(Offer(lua), Is.EqualTo("nil"), "nobody knows where the host is");
+            HostIn(lua, Here);
+            Run(lua, 5000);
+            Assert.That(Offer(lua), Is.EqualTo("nil"), "here");
+            HostIn(lua, There);
+            lua.DoString("follow:tick() began = now changes = 0");
+            Run(lua, 1999, 7);
+            Assert.That(Offer(lua), Is.EqualTo("nil"));
+            Run(lua, 1);
+            Assert.That(Get(lua, "follow.offer.room .. ' ' .. follow.offer.host_name .. ' ' .. (follow.offer.since_ms - began) .. ' ' .. changes"), Is.EqualTo("97 Yuna 0 1"));
+            Run(lua, 60000);
+            Assert.That((Offer(lua), Get(lua, "changes"), Get(lua, "follow:status().offer == follow.offer")), Is.EqualTo(("97", "1", "true")), "it stands, and is drawn once");
+            HostIn(lua, Here);
+            Run(lua, 16);
+            Assert.That((Offer(lua), Get(lua, "changes")), Is.EqualTo(("nil", "2")), "the host came back");
+        }
+
+        [Test]
+        public void AHostWhoIsBackOrGoesOnStartsTheTimeAgain()
+        {
+            var lua = Lua();
+            Join(lua, Wander);
+            HostIn(lua, There);
+            Run(lua, 1900);
+            HostIn(lua, Here);
+            Run(lua, 100);
+            HostIn(lua, There);
+            Run(lua, 1900);
+            Assert.That(Offer(lua), Is.EqualTo("nil"), "back for a moment");
+            HostIn(lua, Here);
+            HostIn(lua, There);
+            Run(lua, 1900);
+            Assert.That(Offer(lua), Is.EqualTo("nil"), "between two frames");
+            // running through rooms: none of them is offered, so none that was left already is either
+            for (int map = 98; map < 120; map++)
+            {
+                HostIn(lua, map);
+                Run(lua, 1900);
+                Assert.That(Offer(lua), Is.EqualTo("nil"), "room " + map);
+            }
+            Run(lua, 200);
+            Assert.That(Offer(lua), Is.EqualTo("119"));
+            HostIn(lua, 120);
+            Run(lua, 16);
+            Assert.That(Offer(lua), Is.EqualTo("nil"), "never another room in the place of the one that was read");
+            Run(lua, 2100);
+            Assert.That(Offer(lua), Is.EqualTo("120"));
+        }
+
+        /// <summary>FFXU's own ffxu.state here, each of its reasons not to be free.</summary>
+        [Test]
+        public void OnlyWhoWalksAboutIsAskedAndTheTimeStartsAgain([Values(1, 2, 4, 8, 16, 32, 1 + 8)] int bits)
+        {
+            var state = new ModState { Map = Here, Update = 1, SceneBits = 0 };
+            var host = Load(World + "deps.state = nil follow = Follow.new(room, deps) ffxu.on('frame', function() now = now + 20 follow:tick() end)", null, state);
+            var lua = host.Find(Id).Script;
+            void Frames(int n) { for (int i = 0; i < n; i++) host.Fire(ModEvent.Frame, 0.016); }
+            Join(lua, Wander);
+            HostIn(lua, There);
+            Frames(101);
+            Assert.That(Offer(lua), Is.EqualTo("97"));
+            state.SceneBits = bits;
+            Frames(1);
+            Assert.That(Offer(lua), Is.EqualTo("nil"), "at once");
+            Frames(500);
+            Assert.That(Offer(lua), Is.EqualTo("nil"));
+            state.SceneBits = 0;
+            Frames(100);
+            Assert.That(Offer(lua), Is.EqualTo("nil"), "the time before does not count");
+            Frames(1);
+            Assert.That(Offer(lua), Is.EqualTo("97"));
+            state.Map = There;
+            Frames(1);
+            Assert.That(Offer(lua), Is.EqualTo("nil"), "we walked there");
+        }
+
+        [Test]
+        public void APlaceAloneIsNoReasonAndNamesOnlyItsOwnRoom()
+        {
+            var lua = Lua();
+            Join(lua, Wander);
+            lua.DoString("follow:on_place(7, 97, 'Besaid - Village')");
+            Run(lua, 10000);
+            Assert.That(Offer(lua), Is.EqualTo("nil"), "a place decides nothing");
+            HostIn(lua, 98);
+            Run(lua, 3000);
+            Assert.That((Offer(lua), Get(lua, "follow.offer.place_name")), Is.EqualTo(("98", "nil")), "another room's name");
+            lua.DoString("changes = 0 follow:on_place(8, 98, 'a stranger') follow:on_place(7, 98, '') follow:on_place(7, 99, 'x') follow:on_place(7, 98, nil)");
+            Assert.That((Offer(lua), Get(lua, "follow.offer.place_name"), Get(lua, "changes")), Is.EqualTo(("98", "nil", "0")));
+            lua.DoString("follow:on_place(7, 98, 'Besaid - Beach') follow:on_place(7, 98, 'Besaid - Beach')");
+            Assert.That((Get(lua, "follow.offer.place_name"), Get(lua, "changes")), Is.EqualTo(("Besaid - Beach", "1")), "it may come late");
+            Assert.That(Warps(lua), Is.Empty);
+        }
+
+        /// <summary>places.name goes by the game's place index, which is no room number: a room's is known once we were there.</summary>
+        [Test]
+        public void WithoutTheHostsWordARoomWeWereInHasTheGamesName()
+        {
+            var lua = Lua("state.map, state.place = 97, 12");
+            Join(lua, Wander);
+            Run(lua, 1500);
+            // the game sets the next place before the room changes, and passes through another one on the way
+            lua.DoString("state.place = 26");
+            Run(lua, 100);
+            lua.DoString("state.map, state.place = 7, 25");
+            HostIn(lua, There);
+            Run(lua, 2100);
+            Assert.That(Get(lua, "follow.offer.place_name"), Is.EqualTo("Place 12"));
+            HostIn(lua, 98);
+            Run(lua, 2100);
+            Assert.That(Get(lua, "follow.offer.place_name"), Is.EqualTo("nil"), "never seen: not 'Place 98'");
+            foreach (string none in new[] { "nil, 'no game is loaded'", "''" })
+            {
+                lua.DoString("deps.places.name = function() return " + none + " end");
+                HostIn(lua, Here);
+                Run(lua, 16);
+                HostIn(lua, There);
+                Run(lua, 2100);
+                Assert.That((Offer(lua), Get(lua, "follow.offer.place_name")), Is.EqualTo(("97", "nil")), none);
+            }
+        }
+
+        [Test]
+        public void RoomsNobodyMayGoToAreNeverOffered()
+        {
+            var lua = Lua();
+            Join(lua, Wander);
+            var refused = new[] { 0, 1, 2, 23, 230, 240, 292, 321, 348, 349, 352, 365 }.Concat(Enumerable.Range(393, 7)).Select(n => n.ToString());
+            foreach (string map in refused.Concat(new[] { "-1", "402", "65535", "97.5", "0/0", "1/0", "-1/0", "'97'", "{}", "nil" }))
+            {
+                HostIn(lua, map);
+                Run(lua, 2500, 50);
+                Assert.That((Offer(lua), Accept(lua)), Is.EqualTo(("nil", "false there is nowhere to follow to")), map);
+            }
+            Assert.That(Warps(lua), Is.Empty);
+            foreach (int map in new[] { 16, 22, 41, 239, 291, 347, 351, 364, 366, 392 })
+            {
+                HostIn(lua, map);
+                Run(lua, 2100, 50);
+                Assert.That(Offer(lua), Is.EqualTo(map.ToString()));
+            }
+        }
+
+        [Test]
+        public void NotNowCountsUntilSomebodyMoves()
+        {
+            var lua = Offered();
+            lua.DoString("changes = 0 follow:dismiss()");
+            Assert.That((Offer(lua), Get(lua, "changes"), Accept(lua)), Is.EqualTo(("nil", "1", "false there is nowhere to follow to")));
+            Run(lua, 60000);
+            Assert.That(Offer(lua), Is.EqualTo("nil"));
+            lua.DoString("state.scene.free = false");
+            Run(lua, 1000);
+            lua.DoString("state.scene.free = true");
+            Run(lua, 10000);
+            Assert.That(Offer(lua), Is.EqualTo("nil"), "a battle in between is no other place");
+            // the link was away for a moment: nobody knew where the host was
+            HostIn(lua, "nil");
+            Run(lua, 100);
+            HostIn(lua, There);
+            Run(lua, 10000);
+            Assert.That(Offer(lua), Is.EqualTo("nil"));
+            HostIn(lua, 98);
+            Run(lua, 2100);
+            Assert.That(Offer(lua), Is.EqualTo("98"), "the host went on");
+            HostIn(lua, There);
+            Run(lua, 2100);
+            Assert.That(Offer(lua), Is.EqualTo("97"), "and came back");
+            lua.DoString("follow:dismiss() state.map = 8");
+            Run(lua, 2100);
+            Assert.That(Offer(lua), Is.EqualTo("97"), "we went on");
+            lua.DoString("follow:dismiss() follow:dismiss()");
+            Hear(lua, FakeRelay.HostChanged(8), FakeRelay.HostChanged(7));
+            lua.DoString("follow:reset()");
+            HostIn(lua, There);
+            Run(lua, 2100);
+            Assert.That(Offer(lua), Is.EqualTo("97"), "another room of players");
+        }
+
+        [Test]
+        public void TheRoomSaysWhetherGuestsFollow()
+        {
+            var lua = Offered();
+            Hear(lua, FakeRelay.RoomUpdated(Wander, "{\"follow_host\":false}"));
+            Assert.That(Offer(lua), Is.EqualTo("nil"), "at once");
+            Run(lua, 10000);
+            Assert.That(Offer(lua), Is.EqualTo("nil"));
+            Hear(lua, FakeRelay.RoomUpdated(Wander, "{\"follow_host\":true}"));
+            Run(lua, 1900);
+            Assert.That(Offer(lua), Is.EqualTo("nil"));
+            Run(lua, 200);
+            Assert.That(Offer(lua), Is.EqualTo("97"));
+        }
+
+        [Test]
+        public void TheOfferGoesWithTheHostAndWithTheRoom()
+        {
+            var lua = Offered();
+            HostIn(lua, 120, id: 8);
+            Run(lua, 3000);
+            Assert.That(Offer(lua), Is.EqualTo("97"), "where another guest walks is nothing to follow");
+
+            // Rikku hosts now, in the same room of the game
+            Hear(lua, FakeRelay.MemberJoined(new FakeRelay.Member(8, "Rikku")), FakeRelay.HostChanged(8));
+            Assert.That(Offer(lua), Is.EqualTo("nil"), "at once");
+            Run(lua, 5000);
+            Assert.That(Offer(lua), Is.EqualTo("nil"), "where the last host was says nothing of her");
+            HostIn(lua, There, id: 8);
+            Run(lua, 2100);
+            Assert.That(Get(lua, "follow.offer.host_name"), Is.EqualTo("Rikku"));
+
+            Hear(lua, FakeRelay.HostChanged(9));
+            Assert.That(Offer(lua), Is.EqualTo("nil"), "we host");
+            HostIn(lua, There, id: 9);
+            Run(lua, 5000);
+            Assert.That(Offer(lua), Is.EqualTo("nil"));
+
+            Hear(lua, FakeRelay.HostChanged(7));
+            HostIn(lua, There);
+            Run(lua, 2100);
+            Assert.That(Offer(lua), Is.EqualTo("97"));
+            Hear(lua, FakeRelay.FromHex(PendingLeft));
+            Assert.That((Get(lua, "room.host"), Offer(lua)), Is.EqualTo(("0", "nil")), "the host left, and nobody hosts");
+            Run(lua, 5000);
+            Assert.That(Offer(lua), Is.EqualTo("nil"));
+
+            foreach (string way in new[] { "RoomLeft", "lost" })
+            {
+                Join(lua, Wander);
+                HostIn(lua, There);
+                Run(lua, 2100);
+                Assert.That(Offer(lua), Is.EqualTo("97"));
+                if (way == "lost") lua.DoString("room:lost('the link closed')"); else Hear(lua, FakeRelay.RoomLeft(0));
+                Assert.That(Offer(lua), Is.EqualTo("nil"), way);
+                Run(lua, 5000);
+                Assert.That((Offer(lua), Accept(lua)), Is.EqualTo(("nil", "false there is nowhere to follow to")), way);
+            }
+            Join(lua, Wander);
+            Run(lua, 5000);
+            Assert.That((Offer(lua), Warps(lua)), Is.EqualTo(("nil", "")), "the last room's host");
+        }
+
+        /// <summary>The relay says that the host left before it says who hosts now.</summary>
+        [Test]
+        public void AHostWhoIsNoMemberIsNotFollowed([Values(100, 3000)] int before)
+        {
+            var lua = Lua();
+            Join(lua, Wander);
+            Hear(lua, FakeRelay.MemberJoined(new FakeRelay.Member(8, "Rikku")));
+            HostIn(lua, There);
+            Run(lua, before);
+            Hear(lua, FakeRelay.MemberLeft(7, 0));
+            Assert.That((Get(lua, "room.host"), Offer(lua)), Is.EqualTo(("7", "nil")));
+            HostIn(lua, There);
+            lua.DoString("follow:on_place(7, 97, 'Besaid')");
+            Run(lua, 5000);
+            Assert.That((Offer(lua), Accept(lua)), Is.EqualTo(("nil", "false there is nowhere to follow to")));
+        }
+
+        /// <summary>Who hunts: a member with role 1, else the pinned one, else the first player who does not host.</summary>
+        [Test]
+        public void AHunterIsNotToldWhereThePreyIs()
+        {
+            FakeRelay.Member Player(uint id, byte role = 0, byte spectator = 0) => new FakeRelay.Member(id, "P" + id, spectator: spectator) { Role = role };
+            void In(Script l, string settings, params FakeRelay.Member[] members)
+            {
+                Hear(l, FakeRelay.RoomJoined("BCDF", "", Hunt, 8, 7, 9, settings, members), FakeRelay.ReplayDone(0));
+                HostIn(l, There);
+                Run(l, 3000);
+            }
+            var lua = Lua();
+            foreach (var (who, settings, members, hunts) in new[]
+                     {
+                         ("the first who does not host", "{}", new[] { Player(7), Player(9), Player(8) }, true),
+                         ("another one is first", "{}", new[] { Player(7), Player(8), Player(9) }, false),
+                         ("who only watches is no player", "{}", new[] { Player(7), Player(8, spectator: 1), Player(9) }, true),
+                         ("pinned", "{\"fiend_master\":9}", new[] { Player(7), Player(8), Player(9) }, true),
+                         ("another one is pinned", "{\"fiend_master\":8}", new[] { Player(7), Player(9), Player(8) }, false),
+                         ("the pinned one is gone", "{\"fiend_master\":44}", new[] { Player(7), Player(9), Player(8) }, true),
+                         ("the role", "{\"fiend_master\":8}", new[] { Player(7), Player(8), Player(9, role: 1) }, true),
+                         ("another one's role", "{\"fiend_master\":9}", new[] { Player(7), Player(9), Player(8, role: 1) }, false),
+                     })
+            {
+                In(lua, settings, members);
+                Assert.That(Offer(lua), Is.EqualTo(hunts ? "nil" : "97"), who);
+                if (!hunts) continue;
+                Assert.That((Accept(lua), Warps(lua), Get(lua, "follow:banner()")), Is.EqualTo(("false there is nowhere to follow to", "", "nil")), who);
+                In(lua, settings.Replace("}", (settings == "{}" ? "" : ",") + "\"minimap_prey\":true}"), members);
+                Assert.That(Offer(lua), Is.EqualTo("97"), who + ", and the room shows the prey");
+            }
+            // it stands, and then we are the hunter: gone with the message that says so
+            In(lua, "{\"fiend_master\":8}", Player(7), Player(8), Player(9));
+            Assert.That(Offer(lua), Is.EqualTo("97"));
+            Hear(lua, FakeRelay.RoomUpdated(Hunt, "{\"fiend_master\":9}"));
+            Assert.That((Offer(lua), Accept(lua)), Is.EqualTo(("nil", "false there is nowhere to follow to")));
+        }
+
+        // ---- the jump: only ever the player's own press --------------------------------------------------------------
+
+        [Test]
+        public void APressTakesUsThereOnce()
+        {
+            var lua = Lua();
+            Assert.That(Accept(lua), Is.EqualTo("false there is nowhere to follow to"));
+            Join(lua, Wander);
+            HostIn(lua, There);
+            Run(lua, 1000);
+            Assert.That((Accept(lua), Warps(lua)), Is.EqualTo(("false there is nowhere to follow to", "")), "not offered yet");
+            Run(lua, 2000);
+            Assert.That((Accept(lua), Warps(lua), Offer(lua)), Is.EqualTo(("true nil", "97 0", "nil")));
+            Assert.That((Accept(lua), Warps(lua)), Is.EqualTo(("false on the way already", "")), "a double tap");
+            Run(lua, 1900);
+            Assert.That((Accept(lua), Warps(lua)), Is.EqualTo(("false on the way already", "")));
+            // the game took the jump and did nothing of it: we are asked again, and may press again
+            Run(lua, 200);
+            Assert.That((Offer(lua), Accept(lua), Warps(lua)), Is.EqualTo(("97", "true nil", "97 0")));
+            // it loads and we are there
+            lua.DoString("state.scene.free, state.map = false, 97");
+            Run(lua, 1000);
+            lua.DoString("state.scene.free = true");
+            Run(lua, 10000);
+            Assert.That((Offer(lua), Warps(lua), Get(lua, "#toasts")), Is.EqualTo(("nil", "", "0")));
+        }
+
+        [Test]
+        public void TheKeyAndTheButtonsDoIt()
+        {
+            var lua = Offered();
+            lua.DoString("follow:press('ping')");
+            Assert.That(Warps(lua), Is.Empty, "another key of the mod's");
+            lua.DoString("follow:press('follow')");
+            Assert.That(Warps(lua), Is.EqualTo("97 0"));
+        }
+
+        [Test]
+        public void WhatChangedSinceTheLastFrameCounts()
+        {
+            var lua = Offered();
+            foreach (var (change, back, why) in new[]
+                     {
+                         ("state.scene.free = false", "state.scene.free = true", "not now"),
+                         ("follow:on_host_pose(7, 98)", "follow:on_host_pose(7, 97)", "there is nowhere to follow to"),
+                         ("follow:on_host_pose(7, 23)", "follow:on_host_pose(7, 97)", "there is nowhere to follow to"),
+                         ("state.map = 97", "state.map = 7", "there is nowhere to follow to"),
+                     })
+            {
+                Assert.That(Offer(lua), Is.EqualTo("97"), change);
+                lua.DoString(change);
+                Assert.That((Accept(lua), Warps(lua), Offer(lua)), Is.EqualTo(("false " + why, "", "nil")), change);
+                lua.DoString(back);
+                Run(lua, 2100);
+            }
+        }
+
+        [Test]
+        public void ARefusedJumpIsSaidOnceAndLeftToThePlayer()
+        {
+            var lua = Offered("warp_no = 'a screen fade is in progress'");
+            Assert.That(Accept(lua), Is.EqualTo("false a screen fade is in progress"));
+            Assert.That((Warps(lua), Get(lua, "take(toasts)")), Is.EqualTo(("97 0", "Cannot follow Yuna: a screen fade is in progress.")));
+            Assert.That(Get(lua, "follow:status().jump_refusal"), Is.EqualTo("a screen fade is in progress"));
+            Run(lua, 60000);
+            Assert.That((Warps(lua), Get(lua, "take(toasts)"), Offer(lua)), Is.EqualTo(("", "", "97")), "nothing is tried again by itself");
+            lua.DoString("warp_no = nil");
+            Assert.That((Accept(lua), Warps(lua), Get(lua, "follow:status().jump_refusal")), Is.EqualTo(("true nil", "97 0", "nil")), "a refusal is no jump to wait for");
+        }
+
+        [Test]
+        public void AnFfxuWithoutJumpsSaysSo()
+        {
+            var lua = Offered("deps.field = nil follow = Follow.new(room, deps)");
+            Assert.That(Get(lua, "ffxu.field.warp"), Is.EqualTo("nil"), "this test is of an FFXU without it");
+            Assert.That((Accept(lua), Get(lua, "take(toasts)")), Is.EqualTo(("false this FFXU cannot jump", "Cannot follow Yuna: this FFXU cannot jump.")));
+        }
+
+        // ---- the banner, and its key --------------------------------------------------------------------------------
+
+        /// <summary>The mod's keys through FFXU's own table, as the player's game binds them.</summary>
+        private sealed class KeyServices : ModNetServices, IModServices
+        {
+            public readonly FFXU.Runtime.UserSettings Prefs = new FFXU.Runtime.UserSettings();
+            string IModServices.BindKey(string modId, string modName, string name, string key, string label) =>
+                FFXU.Runtime.ModKeys.Bind(Prefs, modId, modName, name, key, label);
+            void IModServices.ReleaseKeys(string modId) => FFXU.Runtime.ModKeys.Release(modId);
+        }
+
+        private const string Banner = "function shown() local b = follow:banner() return b and b.text end ";
+
+        [Test]
+        public void TheBannerSaysWhoWhereAndHow()
+        {
+            var lua = Offered(Banner);
+            Assert.That(Get(lua, "shown()"), Is.EqualTo("Follow Yuna to another room?"), "no name yet: never the room's number; and no key was bound");
+            lua.DoString("follow:bind() follow:on_place(7, 97, 'Besaid - Beach')");
+            Assert.That(Get(lua, "shown()"), Is.EqualTo("Follow Yuna to Besaid - Beach? [F10]"), "these services give any key");
+            Assert.That((Warps(lua), Offer(lua)), Is.EqualTo(("", "97")), "to look at it does nothing");
+            lua.DoString("follow:dismiss()");
+            Assert.That(Get(lua, "follow:banner()"), Is.EqualTo("nil"));
+        }
+
+        /// <summary>F10 opens FFXU's Settings, so FFXU gives it to no mod: the banner must name the key we have.</summary>
+        [Test]
+        public void TheKeyIsOneThePlayerHasFree()
+        {
+            FFXU.Runtime.ModKeys.ClearForTest();
+            try
+            {
+                var host = Load(World + Banner, new KeyServices());
+                var lua = host.Find(Id).Script;
+                Join(lua, Wander);
+                HostIn(lua, There);
+                Run(lua, 2100);
+                Assert.That(Get(lua, "ffxu.keys.bind('x', 'F10')"), Is.EqualTo("false"));
+                Assert.That(Get(lua, "follow:bind()"), Is.EqualTo("8"));
+                Assert.That(Get(lua, "shown()"), Is.EqualTo("Follow Yuna to another room? [8]"));
+                Assert.That(FFXU.Runtime.ModKeys.Entries.Select(e => e.Name + " " + e.Key), Is.EqualTo(new[] { "follow Digit8" }));
+                // another mod has that one, and then every one
+                foreach (string shown in new[] { "7", "6", "nil" })
+                {
+                    string taken = FFXU.Runtime.ModKeys.Entries.Last(e => e.ModId == Id).Key.ToString();
+                    FFXU.Runtime.ModKeys.Release(Id);
+                    Assert.That(FFXU.Runtime.ModKeys.Bind(new FFXU.Runtime.UserSettings(), "other", "Other", "k" + taken.ToLowerInvariant(), taken, "x"), Is.Null);
+                    Assert.That(Get(lua, "follow:bind()"), Is.EqualTo(shown));
+                }
+                Assert.That(Get(lua, "shown()"), Is.EqualTo("Follow Yuna to another room?"), "the button is still there");
+            }
+            finally { FFXU.Runtime.ModKeys.ClearForTest(); }
+        }
+
+        [Test]
+        public void TheBannersButtonsAreThePlayers()
+        {
+            var host = Load(World + "function draw() local b = follow:banner() if b then ffxu.ui.window('follow', { anchor = 'top', show = 'field', items = b.items }) else ffxu.ui.close('follow') end end");
+            var lua = host.Find(Id).Script;
+            void Click(string button)
+            {
+                var w = host.Find(Id).OpenWindows.Single();
+                int at = Enumerable.Range(0, w.Count).Single(i => w.Items[i].Kind == ModItemKind.Button && w.Items[i].Text == button);
+                host.Click(w, at);
+                Assert.That(host.Find(Id).Running, Is.True, host.Find(Id).Error);
+            }
+            Join(lua, Wander);
+            HostIn(lua, There);
+            Run(lua, 2100);
+            lua.DoString("draw()");
+            Click("Not now");
+            Assert.That((Offer(lua), Warps(lua)), Is.EqualTo(("nil", "")));
+            HostIn(lua, 98);
+            Run(lua, 2100);
+            lua.DoString("draw()");
+            Click("Go there");
+            Assert.That((Offer(lua), Warps(lua)), Is.EqualTo(("nil", "98 0")));
+            Click("Go there");
+            Assert.That(Warps(lua), Is.Empty, "a window that is still up a moment later");
+        }
+
+        /// <summary>No message, no frame and no time takes the player anywhere, whatever a host sends: 500 frames of all of it.</summary>
+        [Test]
+        public void NothingAHostSendsMovesThePlayer([Values(16, 700, 2500)] int frameMs, [Values(1, 2, 3)] int seed)
+        {
+            var lua = Lua("offers = 0");
+            var random = new System.Random(seed);
+            Join(lua, Wander);
+            int map = There;
+            for (int i = 0; i < 500; i++)
+            {
+                for (int n = random.Next(5); n > 0; n--)
+                    switch (random.Next(8))
+                    {
+                        case 0: map = random.Next(-2, 410); break;
+                        case 1: lua.DoString($"follow:on_place(7, {random.Next(410)}, 'Go')"); break;
+                        case 2: Hear(lua, FakeRelay.RoomUpdated((byte)random.Next(1, 5), random.Next(2) == 0 ? "{\"follow_host\":true,\"minimap_prey\":true}" : "{\"overworld_fiends\":true}")); break;
+                        case 3: Hear(lua, FakeRelay.HostChanged((uint)new[] { 0, 7, 9 }[random.Next(3)]), FakeRelay.HostChanged(7)); break;
+                        case 4: Hear(lua, FakeRelay.RoomUpdated(Wander, "not JSON")); break;
+                        case 5: Hear(lua, FakeRelay.MemberUpdated(new FakeRelay.Member(7, "F10") { Role = 1 })); break;
+                        case 6: lua.DoString("state.scene.free = " + (random.Next(3) > 0 ? "true" : "false")); break;
+                        default: Hear(lua, FakeRelay.RoomUpdated(Wander, "{\"field\":\"warp\",\"follow_host\":true}")); break;
+                    }
+                HostIn(lua, map);
+                Run(lua, frameMs, frameMs);
+                lua.DoString("if follow.offer then offers = offers + 1 follow:banner() follow:status() end");
+                Assert.That(Get(lua, "#warps"), Is.EqualTo("0"), "frame " + i);
+            }
+            if (frameMs > 100) Assert.That(int.Parse(Get(lua, "offers")), Is.GreaterThan(5), "there was something to press");
+            Hear(lua, FakeRelay.RoomUpdated(Wander, "{}"));
+            lua.DoString("state.scene.free = true");
+            HostIn(lua, 98);
+            Run(lua, 2100);
+            Assert.That((Accept(lua), Warps(lua)), Is.EqualTo(("true nil", "98 0")), "and one press");
+        }
+
+        /// <summary>The same rule in the source: the jump is asked for in accept_jump and nowhere else, and nothing in the file
+        /// calls that but the player's key and button.</summary>
+        [Test]
+        public void TheJumpIsInOnePlaceOfTheSource()
+        {
+            var code = File.ReadAllLines(Path.Combine(Bundled, Id, "lib", "follow.lua")).Select(l => l.Split(new[] { "--" }, 2, StringSplitOptions.None)[0]).ToList();
+            string Within(int line) => code.Take(line + 1).Last(l => l.StartsWith("function ") || l.StartsWith("local function ")).Trim();
+            string[] Where(string what) => Enumerable.Range(0, code.Count).Where(i => code[i].Contains(what) && !code[i].StartsWith("function ")).Select(Within).Distinct().ToArray();
+            Assert.That(Where("warp"), Is.EqualTo(new[] { "function follow:accept_jump()" }));
+            Assert.That(Where("accept_jump"), Is.EqualTo(new[] { "function follow:press(name)", "function follow:banner()" }));
         }
     }
 }
