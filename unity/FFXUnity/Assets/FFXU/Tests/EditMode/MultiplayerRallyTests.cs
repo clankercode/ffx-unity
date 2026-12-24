@@ -514,5 +514,304 @@ namespace FFXU.Tests
             }).Distinct().ToArray();
             Assert.That(logs, Is.EqualTo(new[] { "1  true, 2 0:5 true, 3  true, 4 1:3 false, 5  false, 6  false" }));
         }
+
+        // ---- the rallying cry: its message, and the byte behind a command ---------------------------------------------------
+
+        private const uint Battle = 0x00090001;
+
+        private static byte[] Call(uint battle = Battle, uint chr = 5, uint rest = 0, byte kind = 14) =>
+            new[] { kind }.Concat(BitConverter.GetBytes(battle)).Concat(BitConverter.GetBytes(chr)).Concat(BitConverter.GetBytes(rest)).ToArray();
+
+        [Test]
+        public void ACallIsTheThirteenBytesADesktopGameSends()
+        {
+            var lua = Module();
+            // recorded between two desktop games: Lulu's player, in battle 0x00010001
+            const string sent = "0e010001000500000000000000";
+            Assert.That(FakeRelay.Hex(lua("return rally.encode_call(0x10001, 5)").String), Is.EqualTo(sent));
+            var got = lua($"return rally.decode_call({Text(FakeRelay.FromHex(sent))}, 0x10001)").Table;
+            Assert.That((got.Get("battle").Number, got.Get("chr").Number), Is.EqualTo((65537.0, 5.0)));
+            Assert.That(FakeRelay.Hex(lua("return rally.encode_call(0xFFFFFFFF, 0)").String), Is.EqualTo("0effffffff0000000000000000"));
+        }
+
+        [Test]
+        public void ACallOfAnotherLengthKindBattleOrCharacterIsRefused()
+        {
+            var lua = Module();
+            string Read(byte[] body) => Answer(lua($"local m, why = rally.decode_call({Text(body)}, {Battle}) if not m then return nil, why end return m.chr"));
+            for (uint chr = 0; chr < 300; chr++) Assert.That(Read(Call(chr: chr)), chr <= 6 ? Is.EqualTo("" + chr) : Does.StartWith("nil: "));
+            for (int n = 0; n < 30; n++) Assert.That(Read(Call().Concat(new byte[30]).Take(n).ToArray()).StartsWith("nil: "), Is.EqualTo(n != 13), n + " bytes");
+            foreach (byte[] bad in new[]
+                     {
+                         Call(kind: 10), Call(kind: 0), Call(battle: Battle + 1), Call(battle: 0), Call(battle: Battle | 0x80000000), Call(rest: 1), Call(rest: 0x80000000),
+                         Call(chr: 0x105), Call(chr: 0x05000000), Call(chr: uint.MaxValue),
+                     })
+                Assert.That(Read(bad), Does.StartWith("nil: "), FakeRelay.Hex(bad));
+            foreach (string body in new[] { "nil", "7", "{}", "('\\u{100}'):rep(13)" })
+                Assert.That(Answer(lua($"return rally.decode_call({body}, {Battle})")), Does.StartWith("nil: "), body);
+            foreach (string args in new[] { "nil, 5", "-1, 5", "0x100000000, 5", "1.5, 5", "1, 7", "1, -1", "1, nil", "1, 255", "1, 0/0", "'x', 5" })
+                Assert.That(Answer(lua($"return rally.encode_call({args})")), Does.StartWith("nil: "), args);
+        }
+
+        [Test]
+        public void ACommandHasTheCallerBehindItOnlyWhenThereIsOne()
+        {
+            var lua = Module();
+            lua("command = '\\4' .. ('x'):rep(85) function take(body, on) local c, who = rally.take_caller(body, on) return (c == command and 'command' or tostring(c)) .. ' ' .. tostring(who) end");
+            Assert.That(Say(lua, "rally.add_caller(command, 5) == command .. '\\5'"), Is.EqualTo("true"));
+            Assert.That(Say(lua, "rally.add_caller(command, nil) == command"), Is.EqualTo("true"), "as desktop games send it");
+            Assert.That(Say(lua, "take(command, true) .. '|' .. take(command, false) .. '|' .. take(command .. '\\5', true) .. '|' .. take(command .. '\\255', true)"),
+                Is.EqualTo("command nil|command nil|command 5|command nil"));
+            Assert.That(Say(lua, "take(command .. '\\99', true)"), Is.EqualTo("command 99"), "the command counts whatever the byte is");
+            foreach (string bad in new[] { "command .. '\\5', false", "command .. '\\5\\5', true", "command:sub(2), true", "'', true", "nil, true" })
+                Assert.That(Say(lua, $"take({bad})"), Does.StartWith("nil ").And.Not.EqualTo("nil nil"), bad);
+        }
+
+        // ---- who may cry, and what comes of it ------------------------------------------------------------------------------
+
+        private const string Fight = @"
+            sent, cheers, logs, link = {}, {}, {}, true
+            function member(slot, cheer, m) m = m or {} m.slot, m.cheer = slot, cheer
+              if m.exists == nil then m.exists = true end if m.in_battle == nil then m.in_battle = true end return m end
+            party = { member(4, 0) }
+            a = rally.arrivals.new{ bring_in = function() end }
+            c = rally.calls.new{ arrivals = a, send = function(m) sent[#sent + 1] = m return link end, log = function(text) logs[#logs + 1] = text end,
+              party = function() return party end, cheer = function(slot, stacks) cheers[#cheers + 1] = slot .. ':' .. stacks end }
+            plan = { front = { 5, 3, 4 }, late = { { slot = 0, chr = 5, arrive = 4 }, { slot = 1, chr = 3, arrive = 2 } } }
+            seats = { [0] = 9, 7, 9, 8, 9, 7, 9 }
+            function begin(on) a:begin(plan, seats) c:begin(0x90001, on, plan, seats) end
+            begin(true)";
+
+        /// <summary>A battle of the host (9) with Wakka; Lulu is 7's and comes at the 4th menu, Kimahri 8's at the 2nd; 6 watches.</summary>
+        private Func<string, DynValue> Cries()
+        {
+            var lua = Module();
+            lua(Fight);
+            return lua;
+        }
+
+        private static string Hear(Func<string, DynValue> lua, uint from, byte[] body) => Answer(lua($"return c:on_wire({from}, {Text(body)})"));
+
+        [Test]
+        public void OnlyAPlayerWhoseCharacterIsOnTheWayMayCryAndOnce()
+        {
+            var lua = Cries();
+            Assert.That(Say(lua, "c:callable(7)") + Say(lua, "c:callable(8)"), Is.EqualTo("53"));
+            foreach (uint id in new uint[] { 9, 6, 0 }) Assert.That(Answer(lua($"return c:callable({id})")), Does.StartWith("nil: "), "" + id);
+            lua("a:on_turn(2)");
+            Assert.That(Answer(lua("return c:callable(8)")), Does.StartWith("nil: "), "there already");
+            Assert.That(Answer(lua("return c:cry(7)")), Is.EqualTo("true"));
+            var m = lua("return sent[1]").Table;
+            Assert.That((m.Get("type").String, m.Get("channel").Number, m.Get("target").Number, m.Get("flags").Number, FakeRelay.Hex(m.Get("payload").String)),
+                Is.EqualTo(("Relay", 3.0, 4294967295.0, 0.0, FakeRelay.Hex(Call()))), "to everyone, ourselves included");
+            Assert.That(Answer(lua("return c:callable(7)")), Does.StartWith("nil: "));
+            Assert.That(Answer(lua("return c:cry(7)")), Does.StartWith("false: "));
+            Assert.That(Answer(lua("return c:cry(9)")), Does.StartWith("false: "));
+            Assert.That(Say(lua, "#sent"), Is.EqualTo("1"));
+        }
+
+        [Test]
+        public void ACryTheLinkRefusesMayBeTriedAgain()
+        {
+            var lua = Cries();
+            lua("link = false");
+            Assert.That(Answer(lua("return c:cry(7)")), Does.StartWith("false: "));
+            lua("link = true");
+            Assert.That(Answer(lua("return c:cry(7)")), Is.EqualTo("true"));
+        }
+
+        [Test]
+        public void WithoutTheRuleOrAPlanThereIsNoCry()
+        {
+            foreach (string without in new[] { "begin(false)", "begin(nil)", "plan = nil begin(true)", "c:reset()" })
+            {
+                var lua = Cries();
+                lua(without);
+                Assert.That(Answer(lua("return c:callable(7)")), Does.StartWith("nil: "), without);
+                Assert.That(Hear(lua, 7, Call()), Does.StartWith("false: "), without);
+                Assert.That(Say(lua, "c:carry(4)"), Is.EqualTo("nil"), without);
+                Assert.That(Answer(lua("return c:apply(5)")), Does.StartWith("nil: "), without);
+                Assert.That(Say(lua, "#cheers"), Is.EqualTo("0"), without);
+            }
+        }
+
+        [Test]
+        public void ACryIsHeardFromWhoseCharacterItNamesOnly()
+        {
+            var lua = Cries();
+            foreach (var (from, body, what) in new[]
+                     {
+                         (6u, Call(), "who only watches"), (9u, Call(), "the host for another"), (9u, Call(chr: 4), "one who is there"), (8u, Call(), "another's"),
+                         (99u, Call(), "nobody of the room"), (7u, Call(chr: 1), "their own, but not in this battle"), (7u, Call(battle: Battle + 1), "another battle"),
+                         (7u, Call(chr: 7), "no such character"), (7u, Call(chr: 0x105), "none that wraps round"), (7u, Call(rest: 1), "more than there is to say"),
+                         (7u, Call().Take(12).ToArray(), "cut short"), (7u, Call().Append((byte)0).ToArray(), "too long"), (7u, Call(kind: 10), "a Seat"), (7u, new byte[0], "nothing"),
+                     })
+                Assert.That(Hear(lua, from, body), Does.StartWith("false: "), what);
+            Assert.That(Say(lua, "c:carry(4)"), Is.EqualTo("nil"));
+            Assert.That(Hear(lua, 7, Call()), Is.EqualTo("true"), "none of it took the true one's place");
+            Assert.That(Hear(lua, 7, Call()), Does.StartWith("false: "), "once in a battle");
+        }
+
+        [Test]
+        public void TheNextCommandsOfThePartyCarryTheCriesOneEach()
+        {
+            var lua = Cries();
+            Hear(lua, 8, Call(chr: 3));
+            Hear(lua, 7, Call());
+            Assert.That(Say(lua, "c:carry(0x14)"), Is.EqualTo("nil"), "never a fiend's");
+            Assert.That(Say(lua, "c:carry(4)") + Say(lua, "c:carry(8)") + Say(lua, "c:carry(4)"), Is.EqualTo("35nil"), "in the order they came; an aeon's may");
+        }
+
+        [Test]
+        public void ACryNobodyWaitsForAnyMoreIsNotCarried()
+        {
+            var lua = Cries();
+            Hear(lua, 8, Call(chr: 3));
+            Hear(lua, 7, Call());
+            lua("a:on_turn(2)"); // Kimahri is there
+            Assert.That(Say(lua, "c:carry(4)") + Say(lua, "c:carry(4)"), Is.EqualTo("5nil"));
+            lua = Cries();
+            Hear(lua, 7, Call());
+            lua("c:carried(5)"); // another game's command had it
+            Assert.That(Say(lua, "c:carry(4)"), Is.EqualTo("nil"));
+            lua = Cries();
+            Hear(lua, 7, Call());
+            lua("c:on_left(7)");
+            Assert.That(Say(lua, "c:carry(4)"), Is.EqualTo("nil"), "who left the room");
+            Assert.That(Hear(lua, 7, Call()), Does.StartWith("false: "));
+            Assert.That(Say(lua, "c:apply(5)"), Is.EqualTo("7"), "but one that was under way counts, in every game");
+        }
+
+        [Test]
+        public void EverybodyPresentHasOneMoreCheerAndNeverOverFive()
+        {
+            var lua = Cries();
+            lua(@"party = { member(0, 0), member(1, 4), member(2, 5), member(3, 1, { ko = true }), member(4, 1, { escaped = true }), member(5, 1, { in_battle = false }),
+                member(6, 1, { exists = false }), member(8, 2), member(0x11, 0), member(0x14, 0) }");
+            Assert.That(Say(lua, "c:apply(5)"), Is.EqualTo("7"), "whose cry it was");
+            Assert.That(Say(lua, "table.concat(cheers, ' ')"), Is.EqualTo("0:1 1:5 8:3 17:1"));
+        }
+
+        [Test]
+        public void ACryCountsOnceForItsPlayerAndOnlyWhileTheirsIsOnTheWay()
+        {
+            var lua = Cries();
+            foreach (string none in new[] { "nil", "255", "4", "0", "7", "99", "-1" }) Assert.That(Answer(lua($"return c:apply({none})")), Does.StartWith("nil: "), none);
+            Assert.That(Say(lua, "#cheers"), Is.EqualTo("0"));
+            // no game heard a Call for it, and still: every game sees the same byte at the same command
+            Assert.That(Say(lua, "c:apply(5)") + Say(lua, "#cheers"), Is.EqualTo("71"));
+            Assert.That(Answer(lua("return c:apply(5)")), Does.StartWith("nil: "), "said twice");
+            Assert.That(Hear(lua, 7, Call()), Does.StartWith("false: "), "nor asked for again");
+            lua("a:on_turn(2)");
+            Assert.That(Answer(lua("return c:apply(3)")), Does.StartWith("nil: "), "there already");
+            Assert.That(Say(lua, "#cheers"), Is.EqualTo("1"));
+            lua("begin(true)");
+            Assert.That(Say(lua, "c:apply(5)"), Is.EqualTo("7"), "the next battle");
+        }
+
+        [Test]
+        public void APlayerWithTwoOnTheWayStillCriesOnce()
+        {
+            var lua = Cries();
+            lua("seats[3] = 7 begin(true)");
+            Assert.That(Hear(lua, 7, Call(chr: 3)), Is.EqualTo("true"));
+            Assert.That(Hear(lua, 7, Call()), Does.StartWith("false: "));
+            Assert.That(Say(lua, "c:apply(5)"), Is.EqualTo("7"));
+            Assert.That(Answer(lua("return c:apply(3)")), Does.StartWith("nil: "));
+            Assert.That(Say(lua, "c:carry(4)"), Is.EqualTo("nil"), "nothing is left of theirs");
+        }
+
+        [Test]
+        public void WhoTakesTheSeatsOverDoesNotTakeTheCry()
+        {
+            var lua = Cries();
+            lua("a:on_seat(7, 9)");
+            Assert.That(Answer(lua("return c:callable(9)")), Does.StartWith("nil: "));
+            Assert.That(Hear(lua, 9, Call()), Does.StartWith("false: "));
+            Assert.That(Say(lua, "c:apply(5)"), Is.EqualTo("7"), "the first owner's, in every game, whether it heard of the Seat or not");
+        }
+
+        [Test]
+        public void ACheerTheBattleRefusesStopsNothing()
+        {
+            var lua = Cries();
+            lua("party = nil");
+            Assert.That(Say(lua, "c:apply(5)") + Say(lua, "#logs"), Is.EqualTo("71"));
+        }
+
+        [Test]
+        public void TheCheerComesAtTheSameTurnInEveryGameHoweverFarBehind()
+        {
+            // the relay's order: 7 cries; the host's command for turn 1 went out before it was heard, the one for turn 3 carries it.
+            // Each game reads all of it at once, or as it comes; the turns are played one after another in any case.
+            string[] Play(int ahead)
+            {
+                var lua = Cries();
+                var stream = new Queue<Action>(new Action[]
+                {
+                    () => lua("held = { [1] = false }"), () => Hear(lua, 7, Call()), () => lua("held[2] = false"), () => lua("held[3] = 5 c:carried(5)"), () => lua("held[4] = 5"),
+                });
+                var log = new List<string>();
+                for (int turn = 1; turn <= 5; turn++)
+                {
+                    while (stream.Count > 0 && (ahead-- > 0 || Say(lua, $"held and held[{turn}] ~= nil") != "true")) stream.Dequeue()();
+                    log.Add(Say(lua, $"(function() a:on_turn({turn}) local who = c:apply(held[{turn}] or nil) return {turn} .. (who and ' cheer' or '') end)()"));
+                }
+                return log.ToArray();
+            }
+            var logs = Enumerable.Range(0, 6).Select(n => string.Join(", ", Play(n))).Distinct().ToArray();
+            Assert.That(logs, Is.EqualTo(new[] { "1, 2, 3 cheer, 4, 5" }));
+        }
+
+        [TestCase("a stranger's")]
+        [TestCase("a watcher's")]
+        [TestCase("the host's")]
+        [TestCase("another battle's")]
+        [TestCase("no character's")]
+        [TestCase("said again")]
+        [TestCase("said when they are there")]
+        [TestCase("garbage")]
+        [TestCase("long")]
+        [TestCase("of every sort")]
+        public void AFloodOfCallsCostsAFrameLittleAndTakesNobodysCry(string kind)
+        {
+            var host = Load(_dir, "rally = require('lib.rally') " + Fight + @"
+                local from, bodies = {}, {}
+                function hear(id, body) from[#from + 1], bodies[#bodies + 1] = id, body end
+                ffxu.on('frame', function()
+                  local c, on_wire, ids, all = c, c.on_wire, from, bodies
+                  if ids[1] then from, bodies = {}, {} end
+                  for i = 1, #ids do on_wire(c, ids[i], all[i]) end
+                end)");
+            var mod = host.Find(Id);
+            var hear = mod.Script.Globals.Get("hear");
+            if (kind == "said when they are there") mod.Script.DoString("a:on_turn(2)");
+            var random = new System.Random(14);
+            byte[] Garbage(int n) { var b = new byte[n]; random.NextBytes(b); return b; }
+            (uint, byte[]) One(string what, int i) => what switch
+            {
+                "a stranger's" => (99u, Call()), "a watcher's" => (6u, Call()), "the host's" => (9u, Call(chr: (uint)i % 7)), "another battle's" => (7u, Call(battle: Battle + 1 + (uint)i)),
+                "no character's" => (7u, Call(chr: 7 + (uint)i)), "said again" or "said when they are there" => (8u, Call(chr: 3)), "garbage" => (7u, Garbage(13)), _ => (7u, Garbage(4000)),
+            };
+            string[] sorts = { "a stranger's", "a watcher's", "the host's", "another battle's", "no character's", "said again", "garbage", "long" };
+            long most = 0;
+            for (int frame = 0; frame < 5; frame++)
+            {
+                for (int i = 0; i < 100; i++)
+                {
+                    var (id, body) = One(kind == "of every sort" ? sorts[i % sorts.Length] : kind, i);
+                    mod.Script.Call(hear, DynValue.NewNumber(id), DynValue.NewString(FakeRelay.Text(body)));
+                }
+                host.BeginFrame();
+                host.Fire(ModEvent.Frame, 0.016);
+                Assert.That(mod.Running, Is.True, mod.Error);
+                most = Math.Max(most, mod.Budget.Steps);
+            }
+            TestContext.WriteLine($"{kind}: {most} steps in a frame of 100");
+            Assert.That(most, Is.LessThan(5000));
+            string queued = mod.Script.DoString("local n = 0 for _ = 1, 9 do if c:carry(4) then n = n + 1 end end return tostring(n)").String;
+            Assert.That(queued, Is.EqualTo(kind is "said again" or "of every sort" ? "1" : "0"));
+            Assert.That(mod.Script.DoString("return c:on_wire(7, " + Text(Call()) + ")").CastToBool(), Is.True, "a true one is still heard");
+        }
     }
 }
