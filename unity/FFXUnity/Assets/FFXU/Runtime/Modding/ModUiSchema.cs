@@ -258,8 +258,8 @@ namespace FFXU.Modding
                 Number("max_height", 0, 900), Handler("on_select")) { Pressed = true },
             new ModUiKindSpec(ModUiKind.Flow, "flow", new ModUiField("graph", ModUiFieldType.Table) { Inner = Graph }.At(2).Must()) { Pressed = true },
             new ModUiKindSpec(ModUiKind.TextInput, "text_input", Label(), Text("value", ModTextInput.MaxLength),
-                Text("placeholder", ModTextInput.PlaceholderLength), Number("max", 1, ModTextInput.MaxLength), Flag("password"), Flag("focus"),
-                Handler("on_change"), Handler("on_submit")) { Pressed = true, NeedsId = true },
+                Text("placeholder", ModTextInput.PlaceholderLength), Number("max", 1, ModTextInput.MaxLength), Number("width", 0, 1024),
+                Flag("password"), Flag("focus"), Handler("on_change"), Handler("on_submit")) { Pressed = true, NeedsId = true },
             new ModUiKindSpec(ModUiKind.Checkbox, "checkbox", Label(), Flag("value"), Handler("on_change")) { Pressed = true, NeedsId = true },
             new ModUiKindSpec(ModUiKind.Choice, "choice", Label(), Array("options", Option).Must(), Text("value", IdLength), Handler("on_change"))
                 { Pressed = true, NeedsId = true },
