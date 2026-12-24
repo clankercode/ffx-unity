@@ -382,7 +382,7 @@ namespace FFXU.Runtime.UI.FieldMenu
             return 0;
         }
 
-        private void SelectTab(ExtraMenusState st, in ExtraSituation sit, int row, double now)
+        private void SelectTab(ExtraMenusState st, in ExtraSituation sit, int row, double now, bool click)
         {
             int tabCount = Math.Max(1, Math.Min((int)st.CommandCount, AeonsModel.Tabs));
             if ((uint)row >= (uint)tabCount) return;
@@ -406,7 +406,7 @@ namespace FFXU.Runtime.UI.FieldMenu
                 _pendingRefusedAeon = 0xff;
                 Invalidate();
             }
-            Driver.ClickTab(row, sit, now);
+            Driver.ClickTab(row, sit, now, jump: click);
         }
 
         private void StepTab(ExtraMenusState st, in ExtraSituation sit, int delta, double now)
@@ -415,7 +415,7 @@ namespace FFXU.Runtime.UI.FieldMenu
             if (tabCount <= 1) return;
             int cur = ActiveTabIndex(st);
             int next = ((cur + delta) % tabCount + tabCount) % tabCount;
-            SelectTab(st, sit, next, now);
+            SelectTab(st, sit, next, now, click: false);
         }
 
         private void StepAeon(ExtraMenusState st, in ExtraSituation sit, int delta, double now)
@@ -473,7 +473,7 @@ namespace FFXU.Runtime.UI.FieldMenu
         private void OnTab(int row)
         {
             if (!Open || !State.Open) return;
-            SelectTab(State, Situation, row, Now);
+            SelectTab(State, Situation, row, Now, click: true);
         }
 
         private void OnStepAeon(int delta)

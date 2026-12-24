@@ -46,7 +46,15 @@ namespace FFXU.Modding.Net
     internal sealed class NetDialer : INetDialer
     {
         private readonly NetAddress _address;
-        public NetDialer(NetAddress address) => _address = address;
+        public NetDialer(NetAddress address)
+        {
+#if UNITY_EDITOR
+            // A public relay is built in: a test that forgot to name its own must fail here, never reach it.
+            if (FFXU.Runtime.UserSettings.RealDataGuard && !address.Loopback)
+                throw new InvalidOperationException("ffx: a test tried to connect to a relay that is not on this machine");
+#endif
+            _address = address;
+        }
 
         public INetConnection Dial(int timeoutMs, INetEvents events)
         {
