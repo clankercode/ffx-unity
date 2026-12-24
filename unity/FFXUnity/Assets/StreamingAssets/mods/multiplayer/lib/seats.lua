@@ -10,26 +10,33 @@ seats.COUNT = 31
 local CHARACTERS_LAST, SEYMOUR, PARTY_LAST, YUNA = 6, 7, 0x11, 1
 local MONSTER_FIRST, MONSTER_LAST = 0x14, 0x1B
 
--- The seats of a Co-op battle, or nil and why. players: the ids of those who play, in join order. The characters are dealt
--- round, the host first; Seymour stays with the host, and the aeons go with Yuna.
-function seats.plan(players, host)
-  local order, plays = { host }, false
+-- The seats of a battle, or nil and why. players: the ids of those who play, in join order. masters: those of them who
+-- play the fiends (lib/fiend_master.lua), nil or none for the game's own mind; the others play the party. The characters are
+-- dealt round, the host first; Seymour stays with the first, and the aeons go with Yuna. The fiends are dealt round too.
+function seats.plan(players, host, masters)
+  local order, plays, fiends = {}, false, {}
+  for _, id in ipairs(masters or {}) do fiends[id] = true end
   for _, id in ipairs(players) do
-    if id == host then plays = true else order[#order + 1] = id end
+    if id == host then plays = true end
+    if not fiends[id] then table.insert(order, id == host and 1 or #order + 1, id) end
   end
   if not plays then return nil, "the host only watches" end
+  if #order == 0 then return nil, "nobody plays the party" end
   local owners = {}
   for slot = 0, seats.COUNT - 1 do
     owners[slot] = slot <= CHARACTERS_LAST and order[slot % #order + 1] or 0
   end
-  owners[SEYMOUR] = host
+  if masters and masters[1] then
+    for slot = MONSTER_FIRST, MONSTER_LAST do owners[slot] = masters[(slot - MONSTER_FIRST) % #masters + 1] end
+  end
+  owners[SEYMOUR] = order[1]
   for slot = SEYMOUR + 1, PARTY_LAST do owners[slot] = owners[YUNA] end
   return owners
 end
 
 -- The seats of a battle that starts, or nil and why this version cannot play them. owners: [0 to 30], as a Start has them.
--- take_turns: the party's turns go round the players, whoever's character is up.
-function seats.new(owners, take_turns)
+-- take_turns: the party's turns go round the players, whoever's character is up. fiends: players may command monsters.
+function seats.new(owners, take_turns, fiends)
   if type(owners) ~= "table" then return nil, "no seats" end
   local self = setmetatable({ owners = {}, rotation = {}, take_turns = take_turns == true, count = 0 }, seats)
   local seen = {}
@@ -37,7 +44,10 @@ function seats.new(owners, take_turns)
     local id = owners[slot]
     if type(id) ~= "number" or id < 0 or id > 0xFFFFFFFF or id % 1 ~= 0 then return nil, "seat " .. slot .. " is no player" end
     if slot <= PARTY_LAST and id == 0 then return nil, "seat " .. slot .. " is empty" end
-    if slot > PARTY_LAST and id ~= 0 then return nil, "a player commands monsters" end
+    if slot > PARTY_LAST and id ~= 0 then
+      if slot < MONSTER_FIRST or slot > MONSTER_LAST then return nil, "seat " .. slot .. " is nobody's" end
+      if not fiends then return nil, "a player commands monsters" end
+    end
     self.owners[slot] = id
     if slot <= CHARACTERS_LAST and not seen[id] then
       seen[id] = true
@@ -46,6 +56,9 @@ function seats.new(owners, take_turns)
   end
   return self
 end
+
+-- Do the party's turns go round, and is this actor of the party?
+function seats:round(actor) return self.take_turns and actor <= PARTY_LAST end
 
 -- Whose menu point this is: a player's id, or 0. To be asked once for each, in the order the battle comes to them: taking
 -- turns, the party's turns are counted here. A Switch brings a second one in the same turn, which is the same player's.
@@ -71,43 +84,74 @@ function seats:places(id)
   return out
 end
 
+-- Does a player command fiends?
+function seats:fiends(id)
+  for slot = MONSTER_FIRST, MONSTER_LAST do if self.owners[slot] == id then return true end end
+  return false
+end
+
 -- A player's seats go to another, and their place in the round with them, so that it keeps its length and every game goes
--- on counting the same turns. Answers how many seats moved.
+-- on counting the same turns. Fiends go to one who commands fiends already, and to nobody with anyone else: then they act on
+-- their own. Answers how many seats moved, and how many of them are nobody's now.
 function seats:move(from, to)
-  if from == 0 or from == to then return 0 end
-  local n = 0
-  for slot = 0, PARTY_LAST do
-    if self.owners[slot] == from then self.owners[slot], n = to, n + 1 end
+  if from == 0 or from == to then return 0, 0 end
+  local n, freed, master = 0, 0, self:fiends(to)
+  for slot = 0, MONSTER_LAST do
+    if self.owners[slot] == from then
+      n = n + 1
+      if slot <= PARTY_LAST or master then self.owners[slot] = to
+      else self.owners[slot], freed = 0, freed + 1 end
+    end
   end
   for i, id in ipairs(self.rotation) do if id == from then self.rotation[i] = to end end
-  return n
+  return n, freed
+end
+
+-- Who gets the seats of a player who is gone, as the host decides it: another who commands fiends for one who did, or else
+-- the host. out: who is not to get any, by id.
+function seats:heir(id, host, out)
+  if not self:fiends(id) then return host end
+  for slot = MONSTER_FIRST, MONSTER_LAST do
+    local to = self.owners[slot]
+    if to ~= 0 and to ~= id and not out[to] then return to end
+  end
+  return host
 end
 
 -- Does a player hold a seat, or a place in the round?
 function seats:holds(id)
   for slot = 0, PARTY_LAST do if self.owners[slot] == id then return true end end
-  return false
+  return self:fiends(id)
 end
 
 -- May this player command the actor? Judged when a command arrives, before anybody can know whose turn it will be: taking
--- turns, anyone of the round may, for any of the party. What nobody holds is the host's to decide.
+-- turns, anyone of the round may, for any of the party. A monster nobody holds is the host's to decide.
 function seats:may(who, actor, host)
   if actor <= PARTY_LAST then
     if not self.take_turns then return self.owners[actor] == who end
     for _, id in ipairs(self.rotation) do if id == who then return true end end
     return false
   end
-  return actor >= MONSTER_FIRST and actor <= MONSTER_LAST and who == host
+  if actor < MONSTER_FIRST or actor > MONSTER_LAST then return false end
+  local owner = self.owners[actor]
+  return owner == who or owner == 0 and who == host
 end
 
--- What the game is told for each seat: "local" (this player's menu opens), "remote" (the turn waits) or "ai". Taking turns
--- everything of the party waits, but for the menu point that is ours (`up`): then its menu opens.
-function seats:here(me, up)
+-- What the game is told for each seat: "local" (this player's menu opens; a monster's turn waits for their command),
+-- "remote" (the turn waits), "ai" or "host" (the turn waits, and is nobody's). Taking turns everything of the party waits,
+-- but for the menu point that is ours (`up`): then its menu opens. chosen: the monsters whose last player chose for them
+-- before they were nobody's, { [slot] = true }: with "ai" such a turn would never ask for that choice.
+function seats:here(me, up, chosen)
   local out = {}
-  for slot = 0, seats.COUNT - 1 do
+  for slot = 0, PARTY_LAST do
     local mine
     if self.take_turns then mine = up == true else mine = self.owners[slot] == me end
-    out[slot] = slot > PARTY_LAST and "ai" or mine and "local" or "remote"
+    out[slot] = mine and "local" or "remote"
+  end
+  for slot = PARTY_LAST + 1, seats.COUNT - 1 do
+    local owner = self.owners[slot]
+    if owner == 0 then out[slot] = chosen and chosen[slot] and "host" or "ai"
+    else out[slot] = owner == me and "local" or "remote" end
   end
   return out
 end
