@@ -91,6 +91,9 @@ function ui:heard(scope, line)
   if self.talk.granted then self:bind() else self:hush() end
   if not line then
     if scope == self.scope then self.back = 0 end
+    local new = self.unread[scope or 0]
+    if scope and new then self.unread[scope] = #self.talk.lines[scope] > 0 and math.min(new, #self.talk.lines[scope]) or nil end
+    for id, b in pairs(self.bubbles) do if self.talk.blocked[b.speaker] then self:unsay(id) end end
   elseif scope ~= self.scope then
     if line.handle and not line.history and not line.mine then self.unread[scope] = math.min(99, (self.unread[scope] or 0) + 1) end
   elseif self.back > 0 then self.back = math.min(self.back + 1, Chat.KEPT - 1) end -- the page that is read stays
@@ -98,8 +101,8 @@ end
 
 -- No chat now: the window goes, and what stands over the heads.
 function ui:hush()
-  for _, b in pairs(self.bubbles) do b.figure.handle:set({ name = b.figure.name }) end
-  self.bubbles, self.jobs, self.looking = {}, {}, false
+  for id in pairs(self.bubbles) do self:unsay(id) end
+  self.jobs, self.looking = {}, false
   if not self.drawn then return end
   self.writing, self.drawn = false, false
   ffxu.ui.close(WINDOW)
@@ -115,12 +118,19 @@ local function tag_of(text)
   return text:sub(1, cut) .. "\u{2026}"
 end
 
+-- The name is back over a head.
+function ui:unsay(id)
+  local f = self.bubbles[id].figure
+  self.bubbles[id] = nil
+  f.handle:set({ name = f.name })
+end
+
 -- A line somebody said now, in the party or the region. Only who is to be seen gets one; our own leader has no tag.
 function ui:bubble(scope, line)
   if scope ~= PARTY and scope ~= REGION or line.history or line.mine or not line.handle then return end
   local f = self.where.figures()[line.from]
   if not f or not f.visible then return end
-  self.bubbles[line.from] = { figure = f, text = tag_of(line.text), ends = ffxu.clock.ms() + BUBBLE_MS }
+  self.bubbles[line.from] = { figure = f, speaker = line.name, text = tag_of(line.text), ends = ffxu.clock.ms() + BUBBLE_MS }
 end
 
 -- Once a frame, after the figures were moved. The figure's own record keeps the name, which lib/avatars.lua sets again with
@@ -129,9 +139,7 @@ function ui:float(now)
   for id, b in pairs(self.bubbles) do
     local f = b.figure
     if self.where.figures()[id] ~= f then self.bubbles[id] = nil
-    elseif now >= b.ends or not f.visible then
-      f.handle:set({ name = f.name })
-      self.bubbles[id] = nil
+    elseif now >= b.ends or not f.visible then self:unsay(id)
     elseif b.model ~= f.model or b.name ~= f.name or b.color ~= f.color then
       b.model, b.name, b.color = f.model, f.name, f.color
       f.handle:set({ name = b.text })
@@ -440,6 +448,7 @@ function ui:partner_items(items)
 end
 
 function ui:draw(now)
+  self.talk:sweep(self.scope)
   self.dirty, self.drawn_ms = false, now
   if not self.shown or not self.talk.granted then return end
   self.drawn = true
