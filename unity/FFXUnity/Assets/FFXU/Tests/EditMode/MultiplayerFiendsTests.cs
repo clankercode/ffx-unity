@@ -1202,17 +1202,27 @@ end
             }
         }
 
-        [Test]
-        public void RandomBattlesAreGivenBackAgainWhenTheFirstCallRaised()
+        /// <summary>Also where nothing else asks any more: we are in no room, the mod's part has stopped or it has failed.</summary>
+        [TestCase("the rule")]
+        [TestCase("a fault")]
+        [TestCase("left")]
+        [TestCase("stop")]
+        public void RandomBattlesAreGivenBackAgainWhenTheFirstCallRaised(string end)
         {
             var lua = Hosting(100);
             lua.DoString("local set, n = api.encounters.set, 0 api.encounters.set = function(on) if on then n = n + 1 if n == 1 then error('raises') end end return set(on) end");
-            Feed(lua, FakeRelay.RoomUpdated(1, "{}"));
+            switch (end)
+            {
+                case "the rule": Feed(lua, FakeRelay.RoomUpdated(1, "{}")); break;
+                case "a fault": lua.DoString("fiends.field.round = function() error('broken') end run(150)"); break;
+                case "left": Feed(lua, FakeRelay.RoomLeft(0)); break;
+                case "stop": lua.DoString("fiends:stop()"); break;
+            }
             lua.DoString("run(50)");
             Assert.That(Lua(lua, "tostring(off) .. ' ' .. count(figures) .. ' ' .. tostring(fiends.on)"), Is.EqualTo("true 0 false"));
             lua.DoString("run(600)");
             Assert.That(Lua(lua, "off"), Is.EqualTo("false"));
-            NoFault(lua);
+            Assert.That(_mod.Running, Is.True);
         }
 
         [Test]
