@@ -124,6 +124,26 @@ public sealed class RemoteFigureFiendTests
         }
     }
 
+    /// <summary>A skeleton as FfxGame.ClassicCharacterSkeleton answers it, of these parents.</summary>
+    private static string Skeleton(params int[] parents) =>
+        "[" + string.Join(",", Array.ConvertAll(parents, p => "{\"parent\":" + p + ",\"r\":[0.0,90.0,0.0],\"s\":[1.0,1.0,1.0],\"t\":[0.0,-1.5,0.0]}")) + "]";
+
+    [Test]
+    public void AStanceIsOnlyPlayedOnBonesInItsOwnersOrder()
+    {
+        string own = Skeleton(-1, 0, 1, 2, 1, 4);
+        Assert.That(FiendStance.Fits(own, own), Is.True);
+        Assert.That(FiendStance.Fits(Skeleton(-1, 0, 1, 2, 1, 4, 5, 6), own), Is.True, "bones of its own at the end: they rest");
+        Assert.That(FiendStance.Fits(Skeleton(-1, 0, 1, 2), own), Is.True, "a clip's bones past the skeleton's are not looked at");
+        Assert.That(FiendStance.Fits(Skeleton(-1, 0, 1, 1, 3, 4), own), Is.False, "an arm where its owner has a leg (m248, m249, m250)");
+        Assert.That(FiendStance.Fits(Skeleton(-1, 0, 1, 2, 1, 14), own), Is.False, "the whole number counts");
+        foreach (string none in new[] { "", "[]", "null", "[{\"parent\":" })
+        {
+            Assert.That(FiendStance.Fits(none, own), Is.False, none);
+            Assert.That(FiendStance.Fits(own, none), Is.False, none);
+        }
+    }
+
     /// <summary>A small archive in the game's format: each file one block, packed or as it is.</summary>
     private static void Archive(string at, params (string Path, byte[] Data, bool Packed)[] files)
     {
