@@ -432,9 +432,10 @@ namespace FFXU.Tests
             Tick();
             Assert.That(Give(1, Attack(1), point: 1), Is.Null);
             Assert.That(Give(1, null, point: 1), Is.EqualTo("that menu point has its command"));
-            Assert.That(Give(1, null, point: 3), Is.EqualTo("the menu point before it has no command yet"));
-            Assert.That(Give(1, null), Is.Null, "without a number: the next one");
-            Assert.That(_game.Submitted.Select(c => c.Point), Is.EqualTo(new[] { 1u, 2u }));
+            Assert.That(Give(1, null, point: 3), Is.Null, "one for later");
+            Assert.That(Give(1, null), Is.Null, "without a number: the first that has none");
+            Assert.That(Give(1, null), Is.Null);
+            Assert.That(_game.Submitted.Select(c => c.Point), Is.EqualTo(new[] { 1u, 3u, 2u, 4u }));
 
             Assert.That(Give(1, null, 1 + SharedBattle.TurnsAhead), Is.Null);
             Assert.That(Give(1, null, 2 + SharedBattle.TurnsAhead), Is.EqualTo("the turn is too far ahead"));
@@ -462,6 +463,8 @@ namespace FFXU.Tests
         [TestCase(Reject.Late, "that turn is over")]
         [TestCase(Reject.Full, "too many commands wait")]
         [TestCase(Reject.Bad, "the game refused the command")]
+        [TestCase(Reject.Duplicate, "that menu point has its command")]
+        [TestCase(Reject.Far, "the turn is too far ahead")]
         [TestCase(Reject.NoBattle, "no shared battle runs")]
         public void WhatTheGameRefusesMayBeGivenAgain(Reject answer, string why)
         {
@@ -472,6 +475,34 @@ namespace FFXU.Tests
             Assert.That(Give(1, null, point: 1), Is.EqualTo(why));
             _game.SubmitAnswer = Reject.None;
             Assert.That(Give(1, null, point: 1), Is.Null);
+        }
+
+        /// <summary>Every game of the battle finds the same command unfit at the same menu point, so each gives the plain one
+        /// itself: a word from the host could come before another game is there, and would be lost.</summary>
+        [Test]
+        public void AnUnfitCommandBecomesThePlainOneInEveryGame()
+        {
+            HostRuns();
+            _game.Turn(1, 1);
+            _game.Point(1);
+            Tick();
+            Taken();
+            Assert.That(Give(1, Attack(1), point: 1), Is.Null);
+            _game.Unfit(1, FfxGame.BattleSyncUnfit.Target);
+            Assert.That(Give(1, Attack(1), point: 1), Is.EqualTo("that menu point has its command"), "nor before the frame that sees it");
+            Tick();
+            Assert.That(_game.Submitted.Select(c => (c.Turn, c.Actor, c.Point, c.Block == null)), Is.EqualTo(new[] { (1u, 1u, 1u, false), (1u, 1u, 1u, true) }));
+            var told = Taken().Single();
+            Assert.That((told.Kind, told.Turn, told.Actor, told.Point, told.Text), Is.EqualTo(("unfit", 1u, 1u, 1u, "it cannot have those targets now")));
+            Assert.That(Give(1, Attack(1), point: 1), Is.EqualTo("that menu point has its command"), "and nothing takes its place");
+            Assert.That(_battle.Phase, Is.EqualTo(SharedBattle.Phases.Running));
+        }
+
+        [Test]
+        public void EveryReasonForAnUnfitCommandHasItsWords()
+        {
+            var words = Enum.GetValues(typeof(FfxGame.BattleSyncUnfit)).Cast<FfxGame.BattleSyncUnfit>().Select(SharedBattle.Say).ToArray();
+            Assert.That(words, Is.Unique.And.None.EqualTo(SharedBattle.Say((FfxGame.BattleSyncUnfit)99)));
         }
 
         [Test]

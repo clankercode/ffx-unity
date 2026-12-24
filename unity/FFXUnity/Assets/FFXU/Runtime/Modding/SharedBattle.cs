@@ -246,38 +246,34 @@ namespace FFXU.Modding
             var seat = _seats[actor];
             if (seat == Owner.Game) return "the actor has no other player";
             if (seat == Owner.Local != own) return own ? "the actor is not this player's" : "the actor is this player's";
-            if (turn == 0 || turn > (ulong)Turn + TurnsAhead) return "the turn is too far ahead";
+            if (turn == 0 || turn > (ulong)Turn + TurnsAhead) return TooFar;
             if (turn < Turn) return Late;
-            _given.TryGetValue((turn, actor), out uint given);
-            if (point == 0) point = given + 1;
-            if (point <= given) return "that menu point has its command";
-            if (point > given + 1) return "the menu point before it has no command yet";
+            if (point == 0) do point++; while (_given.Contains((turn, actor, point)));
+            else if (_given.Contains((turn, actor, point))) return Taken;
             string why = game.Submit(_native, turn, (uint)actor, point, block, gil) switch
             {
                 Reject.None => null,
                 Reject.NoBattle => NoBattle,
                 Reject.Late => Late,
-                Reject.Full => "too many commands wait",
+                Reject.Duplicate => Taken,
+                Reject.Far => TooFar,
+                Reject.Full => Full,
                 _ => "the game refused the command",
             };
-            if (why == null) _given[(turn, actor)] = point;
+            if (why == null) _given.Add((turn, actor, point));
             return why;
         }
 
-        private const string Late = "that turn is over";
-        /// <summary>How many menu points of an actor in a turn have their command, from here or from the others.</summary>
-        private readonly Dictionary<(uint Turn, int Actor), uint> _given = new Dictionary<(uint, int), uint>();
-        /// <summary>How often each actor came to a menu point in the running turn.</summary>
-        private readonly uint[] _points = new uint[FfxGame.BattleSyncSeats];
+        private const string Late = "that turn is over", Taken = "that menu point has its command",
+            TooFar = "the turn is too far ahead", Full = "too many commands wait";
+        /// <summary>The menu points that have their command, from here or from the others.</summary>
+        private readonly HashSet<(uint Turn, int Actor, uint Point)> _given = new HashSet<(uint, int, uint)>();
 
         private void NewTurn(in TapEvent e)
         {
             (Turn, Actor, Hash) = (e.TurnNumber, e.A, e.B);
-            Array.Clear(_points, 0, _points.Length);
-            if (_given.Count == 0) return;
-            var over = new List<(uint, int)>();
-            foreach (var key in _given.Keys) if (key.Turn < Turn) over.Add(key);
-            foreach (var key in over) _given.Remove(key);
+            uint now = Turn;
+            _given.RemoveWhere(p => p.Turn < now);
         }
 
         /// <summary>
@@ -394,7 +390,6 @@ namespace FFXU.Modding
             _native = Battle = 0;
             _asked = _lent = _driven = _go = false;
             _given.Clear();
-            Array.Clear(_points, 0, _points.Length);
         }
 
         // ---- every frame ----
@@ -463,6 +458,17 @@ namespace FFXU.Modding
             Refusal.Replaced => "the game started something else instead",
             Refusal.NotBorrowed => "the player's own save is not kept",
             _ => "the game refused it",
+        };
+
+        internal static string Say(FfxGame.BattleSyncUnfit why) => why switch
+        {
+            FfxGame.BattleSyncUnfit.Shape => "no menu makes such a command",
+            FfxGame.BattleSyncUnfit.Command => "the actor does not have it now",
+            FfxGame.BattleSyncUnfit.Cost => "the actor cannot pay for it now",
+            FfxGame.BattleSyncUnfit.Argument => "what it uses is not to be had",
+            FfxGame.BattleSyncUnfit.Target => "it cannot have those targets now",
+            FfxGame.BattleSyncUnfit.Gil => "it cannot take that gil",
+            _ => "the actor cannot do it now",
         };
 
         private void ReadBorrow(IBattleSyncGame game, double now)
@@ -558,18 +564,25 @@ namespace FFXU.Modding
                     Push(new SharedBattleEvent { Kind = "turn", Battle = Battle, Turn = Turn, Actor = Actor, Hash = Hash });
                     break;
                 case TapEvent.Point:
-                    Push(new SharedBattleEvent { Kind = "menu", Battle = Battle, Turn = e.TurnNumber, Actor = e.A, Point = HasSeat((int)e.A) ? ++_points[e.A] : 1,
+                    Push(new SharedBattleEvent { Kind = "menu", Battle = Battle, Turn = e.TurnNumber, Actor = e.A, Point = e.MenuPoint,
                         Text = Word((Owner)e.B) });
                     break;
                 case TapEvent.Command:
                     // what the player chose in the menu here; what came from the others they know
                     if (e.B == 1 || e.C != 1 || !HasSeat((int)e.A)) break;
-                    var point = (e.TurnNumber, (int)e.A);
-                    _given.TryGetValue(point, out uint given);
-                    _given[point] = given + 1;
+                    _given.Add((e.TurnNumber, (int)e.A, e.MenuPoint));
                     if (e.B == 0 && game.TryCommand(e.Seq, out var c))
-                        Push(new SharedBattleEvent { Kind = "local", Battle = Battle, Turn = c.TurnNumber, Actor = c.Actor, Point = Math.Max(1, _points[e.A]),
+                        Push(new SharedBattleEvent { Kind = "local", Battle = Battle, Turn = c.TurnNumber, Actor = c.Actor, Point = c.MenuPoint,
                             Block = c.Block, Gil = c.Gil });
+                    break;
+                case TapEvent.Unfit:
+                    // every game finds the same here, and each gives the plain command itself: a word from the host could
+                    // come before another game is at this point, and be lost
+                    var plain = game.Submit(_native, e.TurnNumber, e.A, e.MenuPoint, null, 0);
+                    Push(new SharedBattleEvent { Kind = "unfit", Battle = Battle, Turn = e.TurnNumber, Actor = e.A, Point = e.MenuPoint,
+                        Text = Say((FfxGame.BattleSyncUnfit)e.B) });
+                    // without one the turn would wait for ever
+                    if (plain == Reject.Full || plain == Reject.Bad) Drop(game, Full);
                     break;
                 case TapEvent.End:
                     Over(ResultName(e.A));

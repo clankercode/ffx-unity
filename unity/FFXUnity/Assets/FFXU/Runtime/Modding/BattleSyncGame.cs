@@ -22,8 +22,7 @@ namespace FFXU.Modding
         public bool Seat(FfxGame.BattleSyncOwner[] owners) => Game.SeatBattleSync(owners);
         public FfxGame.BattleSyncRefusal Drive(in FfxGame.BattleSyncStart start, byte[] save) => Game.DriveBattle(in start, save, Keep);
         public FfxGame.BattleSyncReject Submit(uint battle, uint turn, uint actor, uint point, byte[] block, int gil) =>
-            // the queue has no number for the menu point yet: it gives two for one turn in their order, which is the same
-            Game.SubmitBattleSync(battle, turn, actor, block, gil);
+            Game.SubmitBattleSync(battle, turn, actor, point, block, gil);
         public bool TryStart(out FfxGame.BattleSyncStart start, byte[] save) => Game.TryBattleSyncStart(out start, save);
         public bool TryCommand(ulong seq, out FfxGame.BattleSyncCommand command) => Game.TryBattleSyncCommand(seq, out command);
         public int Events(ulong after, FfxGame.BattleSyncEvent[] buffer, out ulong lost) => Game.ReadBattleSyncEvents(after, buffer, out lost);

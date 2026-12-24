@@ -74,8 +74,8 @@ namespace FFXU.Tests
             _told.Add(JObject.Parse("{\"kind\":\"restored\",\"exit\":\"" + exit + "\",\"spoils\":" + (exit == "win" ? "{\"gil\":120,\"items\":[[8192,2]],\"ap\":[[0,12],[1,34]]}" : "{}") + "}"));
         }
 
-        private void Tell(uint kind, uint a = 0, uint b = 0, uint c = 0) =>
-            _taps.Add(new TapEvent { Seq = (ulong)_taps.Count + 1, Kind = kind, Battle = _battle, TurnNumber = _turn, A = a, B = b, C = c });
+        private void Tell(uint kind, uint a = 0, uint b = 0, uint c = 0, uint point = 0) =>
+            _taps.Add(new TapEvent { Seq = (ulong)_taps.Count + 1, Kind = kind, Battle = _battle, TurnNumber = _turn, A = a, B = b, C = c, MenuPoint = point });
 
         /// <summary>A battle of this game's own (a random one, say).</summary>
         public void OwnBattle(uint scene = 0x00460005, uint rules = 1)
@@ -110,14 +110,18 @@ namespace FFXU.Tests
         }
         public void BeginsEarly() => Began(1);
 
-        public void Turn(uint actor, uint hash) { _turn++; Tell(TapEvent.Turn, actor, hash); }
-        public void Point(uint actor) => Tell(TapEvent.Point, actor, (uint)Seats[actor]);
+        public void Turn(uint actor, uint hash) { _turn++; _points.Clear(); Tell(TapEvent.Turn, actor, hash); }
+        public void Point(uint actor) { _points[actor] = At(actor, 0) + 1; Tell(TapEvent.Point, actor, (uint)Seats[actor], 0, _points[actor]); }
+        private readonly Dictionary<uint, uint> _points = new Dictionary<uint, uint>();
+        private uint At(uint actor, uint none) => _points.TryGetValue(actor, out uint n) ? n : none;
+        /// <summary>The command that waits for this menu point is none the actor could have been given now.</summary>
+        public void Unfit(uint actor, FfxGame.BattleSyncUnfit why) => Tell(TapEvent.Unfit, actor, (uint)why, 0, At(actor, 1));
         /// <summary>The player here chooses for an actor.</summary>
         public void Choose(uint actor, byte[] block, int gil = 0)
         {
-            Tell(TapEvent.Command, actor, 0, 1);
+            Tell(TapEvent.Command, actor, 0, 1, At(actor, 1));
             ulong seq = (ulong)_taps.Count;
-            _commands[seq] = new FfxGame.BattleSyncCommand { Seq = seq, Battle = _battle, TurnNumber = _turn, Actor = actor, Gil = gil, Taken = 1, Block = block };
+            _commands[seq] = new FfxGame.BattleSyncCommand { Seq = seq, Battle = _battle, TurnNumber = _turn, MenuPoint = At(actor, 1), Actor = actor, Gil = gil, Taken = 1, Block = block };
         }
 
         public void Over(uint result = TapEvent.Victory, string exit = "win")
