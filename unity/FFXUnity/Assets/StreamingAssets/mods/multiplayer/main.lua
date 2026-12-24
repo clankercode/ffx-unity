@@ -456,10 +456,10 @@ end
 local DROPPING, KEEPING, REPLACING, QUEUEING, SKIPPING, READING_ANY, LISTING = 125, 170, 100, 245, 45, 1500, 7000
 -- A look costs by the length, so while settings of over LONG come one after another, a glance at their type is enough.
 local LONG = 1024
--- To draw the battle's window, in a frame that does not draw the other one: in a Co-op battle, and in a Fiend Master one (eight
--- players of whom seven play the fiends, each named with theirs); what the other one takes more in a room of shared battles,
--- and to read the room's settings for it when they are new.
-local DRAWING_BATTLE, DRAWING_FIENDS, DRAWING_SHARED, NEW_SETTINGS = 2600, 4100, 1300, 2250
+-- To draw the battle's window, in a frame that does not draw the other one: of eight players, and of eight of whom seven play
+-- the fiends, each named with theirs; what the other one takes more in a room of shared battles, and to read the room's
+-- settings for it when they are new.
+local DRAWING_BATTLE, DRAWING_FIENDS, DRAWING_SHARED, NEW_SETTINGS = 2750, 4100, 1300, 2250
 -- A room of shared battles brings more messages than TAKE a frame when the game runs slowly (a minimized window's 10 frames a
 -- second, everybody walking about and one who floods); what they cost is counted all the same. battle.opened sets TAKE.
 local TAKE_ELSE, TAKE_BATTLE = TAKE, 128
@@ -558,6 +558,9 @@ local function read_messages(work, most_work, all_work)
   return work
 end
 
+-- What the battle's window takes now. It goes by who has fiends in the battle, whatever the room's mode: a Start says that.
+local function battle_costs() return battle.now and battle.now.fiends and DRAWING_FIENDS or DRAWING_BATTLE end
+
 local busy = false
 
 -- Where the others are, and to them where we are: in a room we mean to stay in, over a link that works. (A resuming link
@@ -621,7 +624,7 @@ ffxu.on("frame", function()
       -- (a turn's time runs while its player waits for this window: the others have the next frame)
       if picks > 0 and draws then draws, spare = false, spare - window end
       shown = picks == 0 and not draws and battle_hud:due(now, busy)
-      if shown then drawing = battle.now and battle.now.mode == Battle.FIENDS and DRAWING_FIENDS or DRAWING_BATTLE end
+      if shown then drawing = battle_costs() end
       spare = spare + fight + picks + drawing
     end
     local less = behind >= PATIENCE and math.min(put_off + owed, TAKE_WORK) or 0
@@ -636,7 +639,8 @@ ffxu.on("frame", function()
     announce:tick()
     if battle.open then work = battle:tick(now, work, MOST_WORK - fixed - spare + fight) end
     if picks > 0 then work = work + fiend_ui:update(picks) end
-    if shown then
+    -- (a Start that was read just now may have brought fiends: then the next frame draws it, and sets that much aside)
+    if shown and battle_costs() <= drawing then
       battle_hud:draw(now)
       work = work + drawing
     end

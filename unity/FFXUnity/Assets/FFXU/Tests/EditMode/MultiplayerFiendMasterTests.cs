@@ -18,7 +18,7 @@ namespace FFXU.Tests
     public sealed class MultiplayerFiendMasterTests
     {
         private const string Id = "multiplayer";
-        private const byte FiendMode = 2;
+        private const byte CoopMode = 1, FiendMode = 2;
         private string _dir;
 
         [SetUp]
@@ -48,8 +48,8 @@ namespace FFXU.Tests
         private static string Lua(Script lua, string expression) => lua.DoString("return tostring(" + expression + ")").String;
 
         /// <summary>A Fiend Master room: Tidus (9) hosts; Yuna is 7, Wakka 12, Lulu 15. A master who is not idle bites the second target.</summary>
-        private Table_ Room(int count, string settings = "{}", bool join = true, Action<Player> before = null) =>
-            new Table_(_dir, count, settings, join, mode: FiendMode, before: p =>
+        private Table_ Room(int count, string settings = "{}", bool join = true, Action<Player> before = null, byte mode = FiendMode) =>
+            new Table_(_dir, count, settings, join, mode: mode, before: p =>
             {
                 foreach (var (slot, name) in new[] { (0, "Tidus"), (1, "Yuna"), (2, "Auron"), (0x14, "Sahagin A"), (0x15, "Sahagin B") })
                     p.State.Battlers.Add(new ModBattler { Index = slot, Name = name, Letter = "", Enemy = slot >= 0x14 });
@@ -1140,14 +1140,14 @@ function game(players, host, masters, take_turns) return assert(Seats.new(Seats.
         /// A room of sixteen: the three games; five more players for the fiends (60 to 64), whose games are not here, so that they do
         /// what a test sends for them; and eight who watch. `offset`: begun that much later, against the clocks of the mod.
         /// </summary>
-        private Table_ Crowd(string settings, bool lobby, int offset, Action<Player> before = null)
+        private Table_ Crowd(string settings, bool lobby, int offset, Action<Player> before = null, byte mode = FiendMode)
         {
             var t = Room(3, settings, before: p =>
             {
                 foreach (int slot in Enumerable.Range(3, 15).Concat(Enumerable.Range(0x16, 6)))
                     p.State.Battlers.Add(new ModBattler { Index = slot, Name = "Somebody with a name " + slot, Letter = "", Enemy = slot >= 0x14 });
                 before?.Invoke(p);
-            });
+            }, mode: mode);
             byte[] announce = t["Yuna"].Sent(0x06).Select(FakeRelay.FromHex).First(b => b[1] == 0xF0).Skip(11).ToArray();
             foreach (uint id in Others)
             {
@@ -1175,6 +1175,15 @@ function game(players, host, masters, take_turns) return assert(Seats.new(Seats.
             }
             foreach (var p in t.Players) p.State.LeaderX = frame % 1000;
             t.Frame(1000.0 / fps);
+        }
+
+        /// <summary>Each of the five answers for whoever is up, once a turn: only its player's word counts.</summary>
+        private static void Answer(Table_ t, ref int answered)
+        {
+            var game = t["Tidus"].Game;
+            if (game.Turn <= answered || game.Waits < 0 || game.Menu >= 0) return;
+            answered = game.Turn;
+            foreach (uint id in Others) t.Relay(id, 0, 3, Cmd(First, (uint)answered, (byte)game.Waits));
         }
 
         /// <summary>
@@ -1270,15 +1279,11 @@ function game(players, host, masters, take_turns) return assert(Seats.new(Seats.
             foreach (var p in t.Players) p.MostSteps = 0;
             host.Game.Encounter();
             double poses = 0;
-            for (int frame = 0, answered = 0; frame < 40 * fps; frame++)
+            int answered = 0;
+            for (int frame = 0; frame < 40 * fps; frame++)
             {
                 if (frame == 6) foreach (uint id in Others) t.Relay(id, 0, 3, Small(2, First));
-                // each of the five answers for whoever is up (only its player's word counts), and tells its hash once a second
-                if (host.Game.Turn > answered && host.Game.Waits >= 0 && host.Game.Menu < 0)
-                {
-                    answered = host.Game.Turn;
-                    foreach (uint id in Others) t.Relay(id, 0, 3, Cmd(First, (uint)answered, (byte)host.Game.Waits));
-                }
+                Answer(t, ref answered); // (and each tells its hash once a second)
                 if (host.Game.Turn > 0 && frame % fps < Others.Length) t.Relay(Others[frame % fps], 0, 3, Small(5, First, (uint)host.Game.Turn, host.Game.Hash));
                 Walk(t, fps, ref poses, frame);
             }
@@ -1288,6 +1293,103 @@ function game(players, host, masters, take_turns) return assert(Seats.new(Seats.
             foreach (var p in t.Players) Assert.That((p.Game.Shared, p.Mod.Running, p.MostSteps < MostInAFrame), Is.EqualTo((true, true, true)), p.Name + ": " + p.MostSteps);
             Assert.That(drawing, Is.All.InRange(2600, 4100), "main.lua's DRAWING_FIENDS");
             Assert.That(begins("begins"), Is.InRange(8800, 10200), "lib/battle.lua's TAKE.starting");
+        }
+
+        /// <summary>
+        /// Of every frame from now on that draws the battle's window: the least that main.lua set aside for it, and by how much the
+        /// drawing took more than that at worst. The lobby's window has to be shut, and a frame without either to come first.
+        /// </summary>
+        private static Func<(double Set, double Beyond)> Drawing(Player p)
+        {
+            var lua = p.Mod.Script;
+            lua.Globals["STEPS"] = DynValue.NewCallback((c, a) => DynValue.NewNumber(p.Mod.Budget.Steps));
+            lua.DoString(@"local B, H = require('lib.battle'), require('lib.battle_hud')
+                local tick, draw, all, left = B.tick, H.draw, 0, 0
+                SET, BEYOND = 1e9, -1e9
+                B.tick = function(self, now, work, most) all, left = math.max(all, most), most return tick(self, now, work, most) end
+                H.draw = function(self, now)
+                  local set, before = all - left, STEPS()
+                  draw(self, now)
+                  BEYOND = math.max(BEYOND, STEPS() - before - set)
+                  if self.battle.now and self.battle.now.seats then SET = math.min(SET, set) end
+                end");
+            return () => (lua.Globals.Get("SET").Number, lua.Globals.Get("BEYOND").Number);
+        }
+
+        /// <summary>
+        /// What is set aside for the battle's window goes by who has fiends in the battle, not by the room's mode: a guest in a Co-op
+        /// room takes a Start that gives players fiends too, though FFXU's own host sends none. Until the Start is read nobody knows, and
+        /// the frame that reads it may draw it. Eight players, the most there are, and so fast that the first drawing has a turn in it.
+        /// </summary>
+        [TestCase("Co-op", false, 2750)]
+        [TestCase("Co-op", true, 2750)]
+        [TestCase("Co-op, but the Start has fiends", false, 4100)]
+        [TestCase("Co-op, but the Start has fiends", true, 4100)]
+        [TestCase("Fiend Master", false, 4100)]
+        [TestCase("Fiend Master, but nobody wants the fiends", true, 2750)]
+        public void TheBattlesWindowIsPricedByWhoHasFiendsInTheBattle(string what, bool takeTurns, double price)
+        {
+            const int fps = 60;
+            using var t = Crowd("{\"turn_timeout_s\":10,\"take_turns\":" + (takeTurns ? "true}" : "false}"), false, 0,
+                p => (p.Game.Turns, p.Game.TurnFrames) = (100000, 6), what.StartsWith("Co-op") ? CoopMode : FiendMode);
+            if (what.EndsWith("nobody wants the fiends"))
+                foreach (uint id in Others) t.ToAll(FakeRelay.MemberUpdated(new FakeRelay.Member(id, "Player with a long name no " + id)));
+            if (what.EndsWith("the Start has fiends"))
+                t["Tidus"].Mod.Script.DoString(@"local S = require('lib.seats') local plan = S.plan
+                    S.plan = function(players, host)
+                      local masters = {}
+                      for _, id in ipairs(players) do if id ~= host then masters[#masters + 1] = id end end
+                      return plan(players, host, masters)
+                    end");
+            var windows = t.Players.Select(Drawing).ToList();
+            t.Frames(20);
+            t["Tidus"].Game.Encounter();
+            double poses = 0;
+            int answered = 0;
+            for (int frame = 0; frame < 15 * fps; frame++)
+            {
+                if (frame == 12) foreach (uint id in Others) t.Relay(id, 0, 3, Small(2, First));
+                if (frame == 60) foreach (var p in t.Players) p.Game.TurnFrames = 40; // (a host who goes on that fast is not heard any more)
+                Answer(t, ref answered);
+                Walk(t, fps, ref poses, frame);
+            }
+            var drawn = windows.Select(x => x()).ToArray();
+            TestContext.Out.WriteLine($"{what}, take turns {takeTurns}: turn {t["Tidus"].Game.Turn}, set aside {string.Join(" ", drawn.Select(x => x.Set))}, beyond it {string.Join(" ", drawn.Select(x => x.Beyond))}, most steps {string.Join(" ", t.Players.Select(p => p.MostSteps))}");
+            Assert.That(t["Tidus"].Game.Turn, Is.GreaterThan(5), "it goes on");
+            Assert.That(drawn.Select(x => x.Beyond), Is.All.LessThanOrEqualTo(0), "what is set aside is enough");
+            Assert.That(drawn.Select(x => x.Set), Is.All.EqualTo(price), "main.lua's DRAWING_BATTLE and DRAWING_FIENDS");
+            foreach (var p in t.Players) Assert.That((p.Game.Shared, p.MostSteps < MostInAFrame), Is.EqualTo((true, true)), p.Name + ": " + p.MostSteps);
+        }
+
+        /// <summary>
+        /// A full room at the 10 frames a second of a minimized window, and one member who changes their role 30 times a second from
+        /// before the battle on. Beside the look at the room a battle's beginning never fits into a frame, and such a flood leaves
+        /// just too little of the frames between: unless the look waits for it, the host's Start does not go out for a minute.
+        /// </summary>
+        [Test]
+        public void AFloodFromBeforeTheBattleDoesNotKeepTheHostsStartBack([Values(CoopMode, FiendMode)] byte mode, [Values(false, true)] bool lobby, [NUnit.Framework.Range(2, 8)] int moment)
+        {
+            const int fps = 10;
+            using var t = Crowd("{\"turn_timeout_s\":10}", lobby, 2, mode: mode);
+            double poses = 0;
+            int frame = 0, changes = 0;
+            void Frames(int count, Func<bool> so = null)
+            {
+                for (int last = frame + count; frame < last && so?.Invoke() != true; frame++)
+                {
+                    for (int i = 0; i < 30 / fps; i++) t.ToAll(FakeRelay.MemberUpdated(new FakeRelay.Member(60, "Player with a long name no 60") { Role = (byte)(changes++ % 2) }));
+                    Walk(t, fps, ref poses, frame);
+                    foreach (var p in t.Players) Assert.That(p.Link.Over, Is.False, p.Name + ": the link closed in frame " + frame);
+                }
+            }
+            Frames(3 * fps + moment);
+            t["Tidus"].Game.Encounter();
+            int from = frame;
+            Frames(2 * fps, () => t.Of(1).Count > 0);
+            TestContext.Out.WriteLine($"mode {mode}, lobby {(lobby ? "open" : "shut")}, {moment}: {(t.Of(1).Count > 0 ? "the Start" : "NO Start")} after {(frame - from) * 1000 / fps} ms, most steps {string.Join(" ", t.Players.Select(p => p.MostSteps))}");
+            Assert.That(t.Of(1).Count, Is.EqualTo(1), "the host's Start is out within 2 s");
+            Frames(3 * fps); // (and the others read it)
+            foreach (var p in t.Players) Assert.That((p.Game.Shared, p.Mod.Running, p.MostSteps < MostInAFrame), Is.EqualTo((true, true, true)), p.Name + ": " + p.MostSteps);
         }
 
         private static readonly string[] Floods = { "fiend commands", "fiend commands for far turns", "settings of 4 KiB", "roles", "hashes and roles", "Starts of 33 KiB", "seats", "all of them" };
