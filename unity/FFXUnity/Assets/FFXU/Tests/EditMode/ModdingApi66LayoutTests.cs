@@ -397,10 +397,11 @@ namespace FFXU.Tests
             return places.Count == 1 ? null : $"{places.Count} layouts in {watch} frames, heights {string.Join(" ", heights)}";
         }
 
-        /// <summary>One window drawn again and again, <c>n</c> counting from 0: what is wrong with any of them.</summary>
+        /// <summary>One window after another, each opened new (an open one drawn again keeps styles that hide a fault), <c>n</c> counting
+        /// from 0: what is wrong with any of them.</summary>
         private void Api66EachTime(string id, int times, string items, string window, Func<B610Stage, int, string> fault)
         {
-            using var s = Api66Items(id, "{ 'text', 'start' }", "n = -1\naction('next', function() n = n + 1; draw({ " + items + " }, { " + window + " }) end)");
+            using var s = Api66Items(id, "{ 'text', 'start' }", "n = -1\naction('next', function() n = n + 1; ffxu.ui.close('w'); draw({ " + items + " }, { " + window + " }) end)");
             var bad = new List<string>();
             for (int n = 0; n < times; n++)
             {
