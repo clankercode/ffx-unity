@@ -372,6 +372,75 @@ namespace FFXU.Tests
             }
         }
 
+        // ---- the field the player was typing in ----------------------------------------------------------------------------------
+
+        private AskStage Api66Chat(string answered = "")
+        {
+            Write("chat66", @"
+                ffxu.ui.window('w', { title = 'W', show = 'always', width = 300, items = {
+                  { 'text_input', 'Say', id = 't', on_submit = function()
+                    ffxu.ui.confirm({ title = 'Send?', on_ok = function() ffxu.log('sent') " + answered + @" end, on_cancel = function() ffxu.log('kept') end }) end },
+                  { 'text_input', 'To', id = 'u' } } })", Toml("chat66", 66));
+            var s = new AskStage(Api66Load());
+            s.On.Click(s.On.Box("chat66", "t"));
+            s.On.Type("hi");
+            s.On.Key(KeyCode.Return, '\n');
+            s.Settle();
+            Assert.That((s.Box.Open, s.On.FocusedId), Is.EqualTo((true, (string)null)), string.Join(" | ", Api66Log("chat66")));
+            return s;
+        }
+
+        private static void Api66Answer(AskStage s, bool ok)
+        {
+            s.Box.ReadKeys = () => new ModUiConfirm.Keys { Right = ok, Cancel = !ok };
+            s.Frame();
+            s.Box.ReadKeys = () => new ModUiConfirm.Keys { Confirm = ok };
+            if (ok) s.Frame();
+            s.Box.ReadKeys = () => default;
+            Assert.That(s.Box.Open, Is.False);
+            for (int i = 0; i < 3; i++) s.Frame();
+        }
+
+        // Review 1 of ui-api66-wire, m1: after the answer nothing had the keys, and the next letter walked.
+        [TestCase(true), TestCase(false)]
+        public void Api66AFieldHasTheKeysAgainAfterTheQuestionItsHandlerAsked(bool ok)
+        {
+            using var s = Api66Chat();
+            Api66Answer(s, ok);
+            Assert.That(Api66Log("chat66"), Is.EqualTo(new[] { ok ? "sent" : "kept" }));
+            Assert.That((s.On.FocusedId, s.On.Game.Captured), Is.EqualTo(("t", true)));
+            s.On.Type("!");
+            Assert.That(s.On.Input("chat66", "t").Text, Is.EqualTo("hi!"), "typed on at its end");
+            s.On.Key(KeyCode.Escape);
+            for (int i = 0; i < 3; i++) s.Frame();
+            Assert.That((s.On.FocusedId, s.On.Game.Captured), Is.EqualTo(((string)null, false)), "and the player leaves it as ever");
+        }
+
+        [TestCase("ffxu.ui.close('w')", null)]
+        [TestCase("ffxu.ui.set('w', 't', { disabled = true })", null)]
+        [TestCase("ffxu.ui.focus('w', 'u')", "u")]
+        [TestCase("ffxu.ui.focus('w', nil)", null)]
+        public void Api66TheAnswersHandlerSaysWhereTheKeysGo(string answered, string focused)
+        {
+            using var s = Api66Chat(answered);
+            Api66Answer(s, true);
+            Assert.That((s.On.Mods.Find("chat66").Running, s.On.FocusedId, s.On.Game.Captured), Is.EqualTo((true, focused, focused != null)), s.On.Mods.Find("chat66").Error);
+        }
+
+        [Test]
+        public void Api66AFieldThePlayerLeftBeforeTheQuestionStaysLeft()
+        {
+            using var s = Api66Stage("ffxu.ui.window('x', { title = 'X', show = 'always', anchor = 'bottom_left', width = 300, items = { { 'text_input', 'T', id = 't' } } })");
+            s.On.Click(s.On.Box("asks", "t", "x"));
+            Assert.That(s.On.FocusedId, Is.EqualTo("t"));
+            s.On.MouseAt(new Vector2(640, 700));
+            s.On.Mods.RunAction("asks", "ask");
+            s.Settle();
+            Assert.That(s.Box.Open, Is.True);
+            Api66Answer(s, false);
+            Assert.That((s.On.FocusedId, s.On.Game.Captured), Is.EqualTo(((string)null, false)));
+        }
+
         // Review 2 of ui-api66-foundations, N2: the box takes the keys from the password screen's field, and it has them back after.
         [Test]
         public void Api66ThePasswordScreenIsHeldUnderAQuestionAndTypesAgainAfterIt()

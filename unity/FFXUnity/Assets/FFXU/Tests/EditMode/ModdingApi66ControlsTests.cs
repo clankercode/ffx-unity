@@ -185,5 +185,90 @@ namespace FFXU.Tests
             s.Frame();
             Assert.That(Api66Log("named66"), Is.EqualTo(new[] { "J(J)" }), "once");
         }
+
+        // ---- a mouse left lying, and what of a control is under the pointer ----------------------------------------------------
+
+        [Test]
+        public void Api66AMouseLeftOnAControlWhileThePlayerTypedTakesNoKeyAfterIt()
+        {
+            using var s = Api66Keys("still66", "{ 'text_input', 'T', id = 't' }, { 'checkbox', 'C', id = 'c', on_change = said('c') }");
+            var mouse = InputSystem.AddDevice<Mouse>("Api66Mouse");
+            try
+            {
+                double now = 1000;
+                void Wait(double seconds) { for (int i = 0; i < 4; i++) { now += seconds / 4; s.On.Views.NowForTest = now; s.Frame(); } }
+                void MoveTo(Vector2 at) => InputSystem.QueueStateEvent(mouse, new MouseState { position = at });
+                mouse.MakeCurrent();
+                s.On.Views.PointerInUseForTest = null;
+                MoveTo(new Vector2(300, 300));
+                Wait(1);
+                s.On.Click(s.On.Box("still66", "t"));
+                Assert.That(s.On.FocusedId, Is.EqualTo("t"));
+                MoveTo(new Vector2(200, 200));
+                s.Over(s.Part("mod-check"));
+                Wait(4);
+                s.On.Views.TextsForTest.Leave();
+                Wait(0.1);
+                s.Frame(default, Key.Enter);
+                Assert.That((s.Item("c").Checked, s.On.GameHas(Key.Enter)), Is.EqualTo((false, true)), "it lay there for four seconds");
+                s.Frame();
+                MoveTo(new Vector2(203, 200));
+                Wait(0.1);
+                s.Frame(default, Key.Enter);
+                Assert.That((s.Item("c").Checked, s.On.GameHas(Key.Enter)), Is.EqualTo((true, false)), "the control: moved, it is in use");
+            }
+            finally { InputSystem.RemoveDevice(mouse); }
+        }
+
+        [Test]
+        public void Api66WhereTheMouseIsFirstSeenIsNoMove()
+        {
+            var mouse = InputSystem.AddDevice<Mouse>("Api66Mouse");
+            try
+            {
+                mouse.MakeCurrent();
+                using var s = Api66Keys("first66", "{ 'checkbox', 'C', id = 'c' }");
+                InputSystem.QueueStateEvent(mouse, new MouseState { position = new Vector2(300, 300) });
+                s.On.Views.PointerInUseForTest = null;
+                s.Over(s.Part("mod-check")); // the window opened under it
+                s.Frame(default, Key.Enter);
+                Assert.That((s.Item("c").Checked, s.On.GameHas(Key.Enter)), Is.EqualTo((false, true)));
+            }
+            finally { InputSystem.RemoveDevice(mouse); }
+        }
+
+        [Test]
+        public void Api66AMouseLeftOnAWindowTakesNoneOfTheKeysItNames()
+        {
+            using var s = Api66Keys("walk66", "{ 'text', 'words', id = 't' }", "keys = { W = said('W') }");
+            s.On.Views.PointerInUseForTest = false;
+            s.Over(s.On.Views.RootOfForTest(s.On.Window("walk66")).Q<Label>(className: "ui-title"));
+            s.Frame(default, Key.W);
+            Assert.That(s.On.GameHas(Key.W), Is.True, "the player walks");
+            Assert.That(s.On.Views.TakesKeysOf("walk66", Key.W), Is.False, "and a key the mod bound itself is raised");
+            Assert.That(Api66Log("walk66"), Is.Empty);
+            s.Frame();
+            s.On.Views.PointerInUseForTest = true;
+            s.Frame(default, Key.W);
+            Assert.That((s.On.GameHas(Key.W), s.On.Views.TakesKeysOf("walk66", Key.W)), Is.EqualTo((false, true)));
+            Assert.That(Api66Log("walk66"), Is.EqualTo(new[] { "W(W)" }));
+        }
+
+        // The element under the pointer is asked of the panel here, as the game's pointer finds it.
+        [Test]
+        public void Api66AnyPartOfAControlUnderThePointerIsTheControl([Values("mod-choice", "mod-number", "mod-check")] string control, [Values("mod-label", "mod-number-value")] string part)
+        {
+            if (control != "mod-number" && part == "mod-number-value") Assert.Ignore("a number's part");
+            using var s = Api66Keys("any66", Api66Controls);
+            var on = s.Part(control).Q(part);
+            var hit = s.On.Panel.Root.panel.Pick(on.worldBound.center);
+            Assert.That(hit, Is.Not.Null);
+            s.Over(hit);
+            var key = control == "mod-check" ? Key.Enter : Key.RightArrow;
+            s.Frame(default, key);
+            Assert.That(s.On.GameHas(key), Is.False, "the pointer is on " + hit.name);
+            s.Frame();
+            Assert.That(Api66Log("any66"), Is.EqualTo(new[] { control switch { "mod-check" => "c(true,c)", "mod-choice" => "o(y,o)", _ => "n(6,n)" } }));
+        }
     }
 }

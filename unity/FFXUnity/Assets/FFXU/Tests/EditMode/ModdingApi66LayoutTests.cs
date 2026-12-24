@@ -1,0 +1,322 @@
+// FFXU (lane ui-api66-wire): mod API 66: nothing in a window is drawn over something else, past the window or cut off, in windows
+// that are short, narrow, or as wide as what they hold; and what stands in one column starts at one x.
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using FFXU.Api;
+using FFXU.Modding;
+using FFXU.Runtime.UI;
+using NUnit.Framework;
+using UnityEngine;
+using UnityEngine.UIElements;
+
+namespace FFXU.Tests
+{
+    public sealed partial class ModdingTests
+    {
+        private static string Api66Place(VisualElement e) => $"{e.name} {e.worldBound.xMin:0.#}..{e.worldBound.xMax:0.#} x {e.worldBound.yMin:0.#}..{e.worldBound.yMax:0.#}";
+
+        private static void Api66IsInside(VisualElement e, VisualElement of, string what)
+        {
+            Rect a = e.worldBound, b = of.worldBound;
+            Assert.That(a.xMin >= b.xMin - 0.6f && a.xMax <= b.xMax + 0.6f && a.yMin >= b.yMin - 0.6f && a.yMax <= b.yMax + 0.6f, Is.True,
+                $"{what}: {Api66Place(e)} is not inside {Api66Place(of)}");
+        }
+
+        /// <summary>All its words show: none past its box, on one line or on more.</summary>
+        private static void Api66WordsFit(TextElement t, string what)
+        {
+            var has = t.contentRect.size;
+            var need = t.MeasureTextSize(t.text, has.x, VisualElement.MeasureMode.AtMost, 0, VisualElement.MeasureMode.Undefined);
+            bool cut = t.resolvedStyle.whiteSpace == WhiteSpace.NoWrap && t.MeasureTextSize(t.text, 0, VisualElement.MeasureMode.Undefined, 0, VisualElement.MeasureMode.Undefined).x > has.x + 0.6f;
+            Assert.That(!cut && need.x <= has.x + 0.6f && need.y <= has.y + 0.6f, Is.True, $"{what}: '{t.text}' needs {need.x:0.#}x{need.y:0.#} and has {has.x:0.#}x{has.y:0.#}{(cut ? ", on one line" : "")}");
+        }
+
+        /// <summary>A press of the player's at the middle of an element, on whatever is really there: it must be that element's.</summary>
+        private static void Api66PressAt(B610Stage s, VisualElement e, string what)
+        {
+            var hit = s.Panel.Root.panel.Pick(e.worldBound.center);
+            Assert.That(hit != null && (hit == e || e.Contains(hit)), Is.True, $"{what}: at the middle of {Api66Place(e)} is {(hit == null ? "nothing" : Api66Place(hit))}");
+            Api66Click(s, hit);
+        }
+
+        /// <summary>The window's body is scrolled until an element shows, as the player's wheel would.</summary>
+        private static void Api66BringIntoView(B610Stage s, VisualElement e)
+        {
+            if (s.Root().Q<ScrollView>("mod-body-scroll") is { } body) body.ScrollTo(e);
+            Api66Frames(s, 2);
+        }
+
+        // ---- a window with a height, shorter than what it holds ------------------------------------------------------------------
+
+        private const string Api66Five = "{ 'choice', 'Side', id = 'o', value = 'a', options = { 'a', 'b', 'c', 'd', 'e' }, on_change = said('o') }";
+
+        [TestCase("a section", "{ 'section', 'Head', id = 's', items = { " + Api66Five + " } }")]
+        [TestCase("the window itself", Api66Five)]
+        [TestCase("columns", "{ 'columns', id = 'k', items = { { 'section', 'Head', id = 's', items = { " + Api66Five + " } } } }")]
+        public void Api66AnOpenChoiceInAShortWindowIsNotUnderWhatComesNext(string where, string items)
+        {
+            using var s = Api66Items("short", items + ", { 'button', 'Delete', id = 'b', on_click = said('deleted') }", "", "width = 400, height = 190");
+            s.Tick(8);
+            Api66Click(s, Api66Part(s, "o", "mod-choice-box"));
+            s.Tick(4);
+            var options = Api66Drawn(s, "o").Query("mod-option").ToList();
+            var delete = Api66Drawn(s, "b");
+            Assert.That(options.Count, Is.EqualTo(5));
+            foreach (var option in options)
+                Assert.That(option.worldBound.Overlaps(delete.worldBound), Is.False, $"{where}: option '{Api66Text(option)}' {Api66Place(option)} and {Api66Place(delete)}");
+            Assert.That(s.Root().layout.height, Is.EqualTo(190f).Within(0.6f), "the window keeps its height");
+            if (where != "the window itself") Api66IsInside(Api66Part(s, "s", "mod-section-head").Q<Label>(), Api66Part(s, "s", "mod-section-head"), "the section's title on its bar");
+            Api66BringIntoView(s, delete);
+            Api66IsInside(delete, s.Root(), "what comes next can be brought into view");
+            Api66PressAt(s, delete, where);
+            Api66BringIntoView(s, options[2]);
+            Api66PressAt(s, options[2], where);
+            Assert.That(Api66Log("short"), Is.EqualTo(new[] { "deleted(b)", "o(c,o)" }));
+        }
+
+        [TestCase(260), TestCase(170)]
+        public void Api66ASectionInAShortWindowKeepsItsRowsApartAndTheRestIsScrolledTo(int height)
+        {
+            using var s = Api66Items("rows", "{ 'section', 'Head', id = 's', items = many(6, function(i) return { 'checkbox', 'Option ' .. i, id = 'k' .. i, on_change = said('k') } end) }, "
+                + "{ 'button', 'After', id = 'b', on_click = said('after') }", "", "height = " + height);
+            s.Tick(8);
+            var all = Enumerable.Range(1, 6).Select(i => Api66Drawn(s, "k" + i)).Append(Api66Drawn(s, "b")).ToList();
+            for (int i = 1; i < all.Count; i++)
+                Assert.That(all[i].worldBound.yMin, Is.GreaterThanOrEqualTo(all[i - 1].worldBound.yMax - 0.6f), $"{Api66Place(all[i - 1])} and {Api66Place(all[i])}");
+            Api66IsInside(Api66Part(s, "s", "mod-section-head").Q<Label>(), Api66Part(s, "s", "mod-section-head"), "the section's title on its bar");
+            Assert.That(s.Root().layout.height, Is.EqualTo((float)height).Within(0.6f));
+            foreach (var e in all)
+            {
+                Api66BringIntoView(s, e);
+                Api66IsInside(e, s.Root(), "it can be brought into view");
+                Api66PressAt(s, e, "in view");
+            }
+            Assert.That(Api66Log("rows"), Is.EqualTo(Enumerable.Range(1, 6).Select(i => $"k(true,k{i})").Append("after(b)")));
+        }
+
+        [Test]
+        public void Api66AHeightChangesNothingInAWindowThatHoldsAll([Values("width = 400", "width = 0")] string width)
+        {
+            const string items = "{ 'section', 'Head', id = 's', items = { { 'text', 'Some words of text', id = 't' }, { 'checkbox', 'Show HP', id = 'c' } } }, { 'button', 'After', id = 'b' }";
+            string[] ids = { "s", "t", "c", "b" };
+            using var free = Api66Items("free", items, "", width);
+            using var tall = Api66Items("tall", items, "", width + ", height = 400");
+            free.Tick(8);
+            tall.Tick(8);
+            Assert.That(tall.Root().layout.height, Is.EqualTo(400f).Within(0.6f));
+            Assert.That(tall.Root().layout.width, Is.EqualTo(free.Root().layout.width).Within(0.6f));
+            foreach (string id in ids) Assert.That((Api66Drawn(tall, id).worldBound.size - Api66Drawn(free, id).worldBound.size).magnitude, Is.LessThan(0.9f), id);
+        }
+
+        // The cap of the HUD's room is worked out from the height the window would have: its own, whatever it holds.
+        [Test]
+        public void Api66AHeightIsCappedToTheRoomTheHudLeavesAndStaysSo()
+        {
+            using var s = Api66Items("room", "{ 'text', 'words', id = 't' }", "", "height = 600, avoid_hud = true");
+            s.Views.KeepOutsForTest = new List<HudKeepOut> { new HudKeepOut(new Rect(0, 520, 1280, 200), HudAvoidDir.Up) };
+            s.Tick(30);
+            var heights = new List<float>();
+            for (int i = 0; i < 8; i++) { s.Tick(1); heights.Add(s.Root().layout.height); }
+            Assert.That(heights.Max() - heights.Min(), Is.LessThan(0.6f), "it does not go up and down: " + string.Join(", ", heights));
+            Assert.That(s.Root().worldBound.yMax, Is.LessThanOrEqualTo(520.6f), Api66Place(s.Root()));
+        }
+
+        // ---- a narrow window ---------------------------------------------------------------------------------------------------------
+
+        /// <summary>A number's parts: one beside the other, none over another, all in <paramref name="within"/>.</summary>
+        private static void Api66NumberIsWhole(B610Stage s, string id, VisualElement within, string what)
+        {
+            var parts = new[] { "minus", "track", "value", "plus" }.Select(p => Api66Part(s, id, "mod-number-" + p)).Where(Api66Seen).ToList();
+            string said = what + ": " + string.Join(", ", parts.Select(Api66Place)) + " in " + Api66Place(within);
+            foreach (var p in parts) Assert.That(p.worldBound.xMin >= within.worldBound.xMin - 0.6f && p.worldBound.xMax <= within.worldBound.xMax + 0.6f, Is.True, said);
+            for (int i = 1; i < parts.Count; i++) Assert.That(parts[i].worldBound.xMin, Is.GreaterThanOrEqualTo(parts[i - 1].worldBound.xMax - 0.6f), said);
+            var label = Api66Part(s, id, "mod-label");
+            if (Api66Seen(label)) foreach (var p in parts) Assert.That(p.worldBound.Overlaps(label.worldBound), Is.False, said + "; " + Api66Place(label));
+            Api66WordsFit((TextElement)Api66Part(s, id, "mod-number-value"), what);
+        }
+
+        [Test]
+        public void Api66ANumberStaysInsideANarrowWindow([Values(220, 240, 260, 280, 300, 340, 380)] int width,
+            [Values("Size", "Size of the labels over fiends")] string label, [Values(true, false)] bool slider)
+        {
+            using var s = Api66Items("narrow", $"{{ 'number', '{label}', id = 'n', value = 100, min = 50, max = 200, step = 5, slider = {(slider ? "true" : "false")}, format = '%d%%', on_change = said('n') }}, "
+                + "{ 'text', 'below', id = 'below' }", "", "width = " + width);
+            s.Tick(8);
+            string what = $"{width} wide, '{label}'";
+            var row = Api66Drawn(s, "n");
+            Api66NumberIsWhole(s, "n", s.Root(), what);
+            Assert.That(row.worldBound.xMax, Is.LessThan(s.Root().worldBound.xMax));
+            Assert.That(Api66Drawn(s, "below").worldBound.yMin, Is.GreaterThanOrEqualTo(Api66Part(s, "n", "mod-number-plus").worldBound.yMax - 0.6f), "what is under it makes room");
+            if (slider)
+            {
+                var track = Api66Part(s, "n", "mod-number-track");
+                Assert.That(Api66Seen(track) && track.layout.width >= 29f, Is.True, what + ": there is still a slider: " + Api66Place(track));
+            }
+            Api66PressAt(s, Api66Part(s, "n", "mod-number-plus"), what);
+            Assert.That(Api66Log("narrow"), Is.EqualTo(new[] { "n(105,n)" }));
+        }
+
+        [TestCase(480, true), TestCase(300, false)]
+        public void Api66ASliderInAColumnIsNotUnderItsNeighbour(int width, bool track)
+        {
+            using var s = Api66Items("beside", "{ 'columns', items = { { 'section', id = 'l', items = { { 'number', 'Size', id = 'n', value = 1, min = 0, max = 9, slider = true, on_change = said('n') } } }, "
+                + "{ 'section', id = 'r', items = { { 'button', 'Beside', id = 'b', on_click = said('beside') } } } } }", "", "width = " + width);
+            s.Tick(8);
+            string what = width + " wide";
+            Api66NumberIsWhole(s, "n", Api66Drawn(s, "l"), what);
+            Assert.That(Api66Part(s, "n", "mod-number-plus").worldBound.xMax, Is.LessThanOrEqualTo(Api66Drawn(s, "b").worldBound.xMin), what);
+            Assert.That(Api66Seen(Api66Part(s, "n", "mod-number-track")), Is.EqualTo(track), what + ": a track too short to use goes, the buttons stay");
+            Api66PressAt(s, Api66Part(s, "n", "mod-number-plus"), what);
+            Assert.That(Api66Log("beside"), Is.EqualTo(new[] { "n(2,n)" }));
+        }
+
+        [Test]
+        public void Api66ASliderHasItsPlaceBackWhenTheWindowIsWiderAgain()
+        {
+            const string number = "{ 'number', 'Size', id = 'n', value = 1, min = 0, max = 9, slider = true }";
+            using var s = Api66Items("wider", number, "action('narrow', function() draw({ " + number + " }, { width = 150 }) end)");
+            Rect Of(string part) => Api66Part(s, "n", "mod-number-" + part).worldBound;
+            Api66Frames(s, 4);
+            Rect track = Of("track"), value = Of("value");
+            s.Run("narrow");
+            Api66Frames(s, 4);
+            Assert.That(Api66Seen(Api66Part(s, "n", "mod-number-track")), Is.False);
+            Api66NumberIsWhole(s, "n", s.Root(), "150 wide");
+            s.Run("draw");
+            Api66Frames(s, 4);
+            Assert.That((Of("track"), Of("value")), Is.EqualTo((track, value)));
+        }
+
+        [Test]
+        public void Api66ALongTabIsReadWholeInANarrowWindow([Values("", ", style = 'chips'")] string style)
+        {
+            using var s = Api66Items("tabs", "{ 'tabs', { { id = 'a', label = 'A rather long label that does not' }, { id = 'b', label = 'Short' } }, id = 't', selected = 'b'" + style + " }, { 'text', 'below', id = 'below' }",
+                "", "width = 220");
+            s.Tick(8);
+            var tabs = Api66Drawn(s, "t").Query<Button>().ToList();
+            foreach (var tab in tabs)
+            {
+                Api66WordsFit(tab, "a tab");
+                Api66IsInside(tab, s.Root(), "a tab");
+            }
+            Assert.That(tabs[1].layout.height, Is.LessThan(30f), "a short one is on one line");
+            Assert.That(tabs[1].worldBound.Overlaps(tabs[0].worldBound), Is.False);
+            Assert.That(Api66Drawn(s, "below").worldBound.yMin, Is.GreaterThanOrEqualTo(tabs[1].worldBound.yMax - 0.6f));
+        }
+
+        // ---- a window as wide as what it holds -----------------------------------------------------------------------------------------
+
+        [TestCase("Hello there, world", "Second column of text", true)]
+        [TestCase("Words that go on for so long that no window has the room to show all of them on a single line of text, so they take more than one of them, however wide it is",
+            "And the same again on the other side: a text that is as long as the first, or a little longer, which has to be on several lines too for all of it to be read", false)]
+        public void Api66ColumnsInAWindowWithoutAWidthLoseNothing(string left, string right, bool oneLine)
+        {
+            using var s = Api66Items("wide", $"{{ 'columns', id = 'k', items = {{ {{ 'section', id = 'l', items = {{ {{ 'text', '{left}', id = 'lt' }}, {{ 'checkbox', 'Show HP', id = 'c', on_change = said('c') }} }} }}, "
+                + $"{{ 'section', id = 'r', items = {{ {{ 'text', '{right}', id = 'rt' }} }} }} }} }}", "", "width = 0");
+            s.Tick(8);
+            foreach (string id in new[] { "lt", "rt", "c" }) Api66IsInside(Api66Drawn(s, id), s.Root(), id);
+            foreach (string id in new[] { "lt", "rt" }) Api66WordsFit((Label)Api66Drawn(s, id), id);
+            if (oneLine) Assert.That(Api66Drawn(s, "lt").layout.height, Is.LessThan(30f), "there is room for one line");
+            Assert.That(Api66Drawn(s, "l").worldBound.xMax, Is.LessThanOrEqualTo(Api66Drawn(s, "r").worldBound.xMin + 0.6f));
+            Api66PressAt(s, Api66Part(s, "c", "mod-check-box"), "the checkbox");
+            Assert.That(Api66Log("wide"), Is.EqualTo(new[] { "c(true,c)" }));
+        }
+
+        [Test]
+        public void Api66ColumnsShareTheWidthThePlayerGaveTheWindow()
+        {
+            using var s = Api66Items("dragged", "{ 'columns', items = { { 'section', id = 'l', items = { { 'text', 'a' } } }, { 'section', id = 'r', items = { { 'text', 'a much longer text' } } } } }", "",
+                "width = 0, resizable = true");
+            s.Tick(8);
+            Assert.That(s.Views.ResizeWindowForTest(s.Window(), 500, 200), Is.True);
+            s.Tick(4);
+            Assert.That(Api66Drawn(s, "l").layout.width, Is.EqualTo(Api66Drawn(s, "r").layout.width).Within(1.1f), "as in a window whose mod gave it a width");
+        }
+
+        // ---- labels, a fixed number, a chart ---------------------------------------------------------------------------------------------
+
+        // The layout stands on whole screen pixels: a label's column may lose one of them, and with it the label's last letter's room.
+        [Test]
+        public void Api66TheWidestLabelOfAColumnIsOnOneLine([Values(1f, 0.4f, 0.75f, 1.62f)] float scale)
+        {
+            string[] words = { "Show HP", "Show MP", "Show names", "Overdrive", "Font size", "Attack first", "Item colour", "World map", "Hide menus", "Sort by HP", "Warn me", "Auto save", "Use items", "Show steps" };
+            // each in a section of its own: there it is the widest
+            string items = string.Join(", ", words.Select(w => $"{{ 'section', items = {{ {{ 'checkbox', '{w}', id = '{w}' }} }} }}"));
+            Write("line66", Api66Lua + "draw({ " + items + " })", Toml("line66", 66));
+            using var s = new TypeStage(Load());
+            for (int i = 0; i < 6; i++)
+            {
+                s.Views.TickAnchored(new Snapshot(), hidden: false, battle: false, gameMenu: false, now: 100 + i / 60.0, paused: false);
+                s.Panel.LayoutAt(1280, 720, scale);
+            }
+            var wrapped = new List<string>();
+            foreach (var label in s.Views.RootOfForTest(s.Window("line66")).Query<Label>("mod-label").ToList())
+            {
+                float line = label.MeasureTextSize(label.text, 0, VisualElement.MeasureMode.Undefined, 0, VisualElement.MeasureMode.Undefined).y;
+                float drawn = label.MeasureTextSize(label.text, label.contentRect.width, VisualElement.MeasureMode.Exactly, 0, VisualElement.MeasureMode.Undefined).y;
+                if (drawn > line * 1.5f || label.layout.height > line * 1.5f) wrapped.Add($"'{label.text}' in {label.contentRect.width:0.##}");
+            }
+            Assert.That(wrapped, Is.Empty);
+        }
+
+        [Test]
+        public void Api66ANumberWithOneValueStartsWhereTheOtherControlsDo()
+        {
+            using var s = Api66Items("flush", "{ 'checkbox', 'Show', id = 'c' }, { 'number', 'Owned', id = 'n', value = 1, min = 1, max = 1 }, { 'number', 'Size', id = 'm', value = 1 }");
+            Api66Frames(s, 4);
+            float x = Api66Part(s, "c", "mod-check-box").worldBound.xMin;
+            Assert.That(Api66Part(s, "n", "mod-number-value").worldBound.xMin, Is.EqualTo(x).Within(0.6f));
+            Assert.That(Api66Part(s, "m", "mod-number-minus").worldBound.xMin, Is.EqualTo(x).Within(0.6f));
+        }
+
+        [Test]
+        public void Api66AChartsWordsAreInsideTheirBoxInBothLooks() => Api66InBothLooks(look =>
+        {
+            string id = look.IsClassic ? "chartc" : "chart";
+            using var s = Api66Items(id, @"{ 'flow', { width = 360, path = { 's', 'a', 'long' }, nodes = {
+                { id = 's', label = 'Turn' }, { id = 'a', label = 'Attack the weakest' }, { id = 'b', label = 'Attack the weakest' }, { id = 'm', label = 'MMMMMMMM WWWW' },
+                { id = 'long', label = 'Cure whoever has the least HP left before the next fiend acts' }, { id = 'thin', label = 'Use a Potion', w = 60 } },
+                edges = { { from = 's', to = 'a' }, { from = 's', to = 'b' }, { from = 'a', to = 'long' }, { from = 'b', to = 'm' }, { from = 'long', to = 'thin' } } }, id = 'f' }");
+            s.Tick(6);
+            var boxes = new[] { "s", "a", "b", "m", "long", "thin" }.ToDictionary(n => n, n => (Button)s.Root().Q("flow-node-" + n));
+            foreach (var box in boxes.Values) Api66WordsFit(box, (look.IsClassic ? "Classic " : "Remastered ") + box.name);
+            Assert.That(boxes["s"].layout.height, Is.EqualTo(26f).Within(0.6f), "one line needs no more than it did");
+            foreach (var (over, under) in new[] { ("s", "a"), ("s", "b"), ("a", "long"), ("b", "m"), ("long", "thin") })
+                Assert.That(boxes[under].worldBound.yMin, Is.GreaterThan(boxes[over].worldBound.yMax + 10f), over + " over " + under + ": the rows make room");
+            var canvas = s.Root().Q("mod-flow");
+            foreach (var box in boxes.Values) Api66IsInside(box, canvas, "the chart is as tall as its boxes");
+        });
+
+        [Test]
+        public void Api66AChartsBoxIsAsTallAsItsModSaysAndAnOlderOneAsItWas()
+        {
+            const string flow = "{ 'flow', { width = 300, nodes = { { id = 'own', label = 'Attack the weakest', h = 30 }, { id = 'none', label = 'Attack the weakest' } } }, id = 'f' }";
+            using (var s = Api66Items("own66", flow)) Assert.That(Api66Item(s, "f").Flow.Node("own").H, Is.EqualTo(30));
+            using (var s = Api66Items("own65", flow, api: 65)) Assert.That((Api66Item(s, "f").Flow.Node("own").H, Api66Item(s, "f").Flow.Node("none").H), Is.EqualTo((30, 26)));
+        }
+
+        // ---- a table's cells ----------------------------------------------------------------------------------------------------------------
+
+        [Test]
+        public void Api66ACellPastTheTablesColumnsIsToldOnce()
+        {
+            using var s = Api66Items("cells", "{ 'table', { 'A', 'B' }, { { 1, 2, 3 }, { 1, 2, 3, 4 } }, id = 't' }, { 'table', { 'A' }, { { 1 } }, id = 'u' }", @"
+                action('rows', function() answer('rows', ffxu.ui.set('w', 'u', { { 1, 2 } })) end)");
+            s.Run("draw");
+            Assert.That(Api66Log("cells"), Is.EqualTo(new[] { "window 'w', item 't' (#1), row 1: has 3 cells, and only the first 2 are read" }));
+            s.Run("rows");
+            Assert.That(Api66Log("cells").Skip(1), Is.EqualTo(new[] { "window 'w', item 'u' (#2), row 1: has 2 cells, and only the first is read", "rows true nil" }));
+        }
+
+        [Test]
+        public void Api66CellsAreCountedAgainstTheColumnsGivenWithThem()
+        {
+            using var s = Api66Items("cells2", "{ 'table', { 'A', 'B' }, { { 1, 2 } }, id = 't' }", @"
+                action('both', function() answer('both', ffxu.ui.set('w', 't', { rows = { { 1, 2, 3 } }, columns = { 'A', 'B', 'C' } })) end)");
+            s.Run("both");
+            Assert.That(Api66Log("cells2"), Is.EqualTo(new[] { "both true nil" }));
+            Assert.That(Api66Item(s, "t").Table[0].Cells.Count, Is.EqualTo(3));
+        }
+    }
+}
