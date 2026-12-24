@@ -466,4 +466,90 @@ typedef struct ffxu_battle_event {
 int32_t ffxu_battle_sync_events(ffxu_game *g, uint64_t after, ffxu_battle_event *out, uint32_t max,
                                 uint64_t *lost);
 
+/* Lane mp-overdrive (mod API 64): an Overdrive's mini-game in a shared battle, off by default. The game of the
+ * player who commands the character (the owner) plays it and tells the result; every other game (a watcher) holds
+ * the Overdrive where it asks for the result, with nothing to press, until the owner's is injected.
+ *
+ * ffxu_overdrive_sync_arm: on != 0 syncs every battle that starts from now on (one already running is not);
+ * timeout_ms is how long a window waits for its result, 1000 to 600000, or 0 for 60000. Returns 1, or 0 without a
+ * game or for another timeout. on == 0 ends it (always 1): what is held is let go of at once.
+ * While armed, say ffxu_overdrive_sync_heartbeat every frame, the paused ones too: after 10 s without it the sync
+ * ends by itself. */
+int32_t ffxu_overdrive_sync_arm(ffxu_game *g, int32_t on, uint32_t timeout_ms);
+int32_t ffxu_overdrive_sync_heartbeat(ffxu_game *g);
+/* Who plays the windows that open: the seats of set_local_actors (the default), every one here, or none here.
+ * Returns 1, or 0 for another number. */
+#define FFXU_OVERDRIVE_ROLE_SEATS 0u
+#define FFXU_OVERDRIVE_ROLE_OWNER 1u
+#define FFXU_OVERDRIVE_ROLE_WATCHER 2u
+int32_t ffxu_overdrive_sync_set_role(ffxu_game *g, uint32_t role);
+/* The characters this game's player commands: bit 0 Tidus to bit 6 Rikku. Returns 1, or 0 for a bit past them. A
+ * window held for a character that comes to this game is decided here: a miss, FFXU_OVERDRIVE_FROM_HANDOVER; held
+ * reels are this player's to stop. */
+int32_t ffxu_overdrive_sync_set_local_actors(ffxu_game *g, uint32_t mask);
+/* The running battle is shared no longer: what is held is let go of and the rest is played as ever. Still armed for
+ * the next battle. ffxu_request_battle_leave and _force_end do the same. Always 1. */
+int32_t ffxu_overdrive_sync_release(ffxu_game *g);
+
+/* Another player's result for window seq of chr in the synced battle `battle` (ffxu_overdrive_state). It may come
+ * before the window does; it is applied where the Overdrive asks for it. Every field is checked here.
+ * limit: chr 0 Tidus, 2 Auron or 5 Lulu; count 0 (a miss) to 16; x the time left and y the limit, both finite.
+ * reel: chr 4 Wakka; 12 symbols of 0..10 or 0xff (a spin that did not run), the first three never 0xff; time and
+ * start finite; the 68 brnd words the owner's game had. */
+#define FFXU_OVERDRIVE_TAKEN 1
+#define FFXU_OVERDRIVE_NOT_NOW 0      /* no such battle is synced (or no game) */
+#define FFXU_OVERDRIVE_INVALID (-1)   /* no mini-game gives that */
+#define FFXU_OVERDRIVE_NOT_REMOTE (-2) /* this game plays that character */
+#define FFXU_OVERDRIVE_LATE (-3)      /* that window has its result: the first one counts */
+#define FFXU_OVERDRIVE_TOO_EARLY (-4) /* more than 4 windows ahead of this game */
+int32_t ffxu_overdrive_sync_inject_limit(ffxu_game *g, uint32_t battle, uint32_t chr, int32_t seq, int32_t count,
+                                         float x, float y);
+int32_t ffxu_overdrive_sync_inject_reel(ffxu_game *g, uint32_t battle, uint32_t chr, int32_t seq,
+                                        const uint8_t *symbols, float time, float start, const uint32_t *brnd);
+
+typedef struct ffxu_overdrive_state {
+    uint32_t armed;
+    uint32_t running;       /* 1 while a battle that started armed runs */
+    uint32_t battle;        /* its number in this process, from 1; the newest one's after it */
+    uint32_t role;
+    uint32_t local_actors;
+    uint32_t timeout_ms;
+    int32_t chr;            /* the open window's character, -1 for none */
+    int32_t seq;            /* its number: that character's windows in this battle, from 1 */
+    uint32_t remote;        /* 1 when another player plays it */
+    uint32_t open_ms;       /* how long it is up */
+    uint32_t queued;        /* results that wait for their window */
+    uint32_t events;        /* the newest event's id (its low 32 bits): nothing to read while it stands still */
+} ffxu_overdrive_state;
+/* Returns 1, or 0 without a game or for a null out. */
+int32_t ffxu_overdrive_sync_status(ffxu_game *g, ffxu_overdrive_state *out);
+
+#define FFXU_OVERDRIVE_EVENT_OPEN 1u
+#define FFXU_OVERDRIVE_EVENT_RESULT 2u
+#define FFXU_OVERDRIVE_FROM_PLAYER 1u   /* played here: this game's to send */
+#define FFXU_OVERDRIVE_FROM_OWNER 2u    /* injected */
+#define FFXU_OVERDRIVE_FROM_TIMEOUT 3u  /* nobody's in time */
+#define FFXU_OVERDRIVE_FROM_RELEASE 4u  /* the sharing ended */
+#define FFXU_OVERDRIVE_FROM_HANDOVER 5u /* the seat came to this game: this game's to send */
+typedef struct ffxu_overdrive_event {
+    uint64_t id;            /* from 1, never reused in this process */
+    uint32_t kind;
+    uint32_t battle;
+    uint32_t update;        /* the game update */
+    uint32_t chr;
+    int32_t seq;
+    uint32_t remote;        /* 1: another player's window */
+    uint32_t from;          /* RESULT: FFXU_OVERDRIVE_FROM_*. The rest is a result's too: */
+    int32_t count;
+    float x, y;             /* the time left and the limit (the reels' time and start) */
+    uint8_t symbols[12];    /* the reels' */
+    uint32_t brnd[68];      /* the reels': the words as they were when the reels stopped */
+    uint32_t reserved;      /* 0 */
+} ffxu_overdrive_event;
+/* Copies up to max events with id > after into out, oldest first, and into *lost (may be null) how many after
+ * `after` are gone already (the newest 32 are kept). Returns the events copied, 0 without a game, -1 for a null
+ * out. No allocation. */
+int32_t ffxu_overdrive_sync_events(ffxu_game *g, uint64_t after, ffxu_overdrive_event *out, uint32_t max,
+                                   uint64_t *lost);
+
 #endif
