@@ -12,7 +12,7 @@ namespace FFXU.Interop
         [StructLayout(LayoutKind.Sequential)]
         public struct EncountersState
         {
-            /// <summary>The game's own switch (<c>g_BattleEnable</c>).</summary>
+            /// <summary>The game's own switches: <c>g_BattleEnable</c>, and those of the field's scripts.</summary>
             public uint GameOn;
             /// <summary>The player's booster: 0 none, 1 normal, 2 frequent.</summary>
             public uint Mode;

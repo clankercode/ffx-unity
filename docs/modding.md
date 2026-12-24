@@ -3798,7 +3798,7 @@ beside it: without it the mod does not load. No relay is needed, so a mod whose 
 
 | Name | What it does |
 | --- | --- |
-| `ffxu.encounters.enabled()` | `true` when random battles can come, else `false` and who says no: `"game"` (its own switch), `"player"` (the encounter booster), `"gear"` (somebody wears No Encounters) or the id of a mod. `nil, why` while no game runs. It does not say whether this place has any: that is `zone`. |
+| `ffxu.encounters.enabled()` | `true` when random battles can come, else `false` and who says no: `"game"` (its own switch, or a script of the room that has them off now), `"player"` (the encounter booster), `"gear"` (somebody wears No Encounters) or the id of a mod. `nil, why` while no game runs. It does not say whether this place has any: that is `zone`. |
 | `ffxu.encounters.set(on)` | `false`: no random battles while this mod runs. `true`: the mod takes that back. |
 | `ffxu.encounters.hold(on)` | `true`: a random battle that comes waits, and `encounter_roll` tells this mod. `false`: the one that waits now starts, and later ones start as always. One mod at a time: `false, "<id> holds them"` for another. |
 | `ffxu.encounters.zone([room])` | The random battles of a room (`ffxu.state.map`'s number; the player's own room without one), from the game's own tables, or `nil, why`. Read-only: below. |

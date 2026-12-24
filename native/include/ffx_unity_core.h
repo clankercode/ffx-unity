@@ -442,7 +442,7 @@ int32_t ffxu_battle_sync_events(ffxu_game *g, uint64_t after, ffxu_battle_event 
  * wanted. Always 1; g may be null. */
 int32_t ffxu_encounters_want(ffxu_game *g, uint32_t flags);
 typedef struct ffxu_encounters_state {
-    uint32_t game_on;  /* the game's own switch */
+    uint32_t game_on;  /* the game's own switches: g_BattleEnable, and those of the field's scripts */
     uint32_t mode;     /* the player's booster: 0 none, 1 normal, 2 frequent */
     uint32_t gear_on;  /* 0 while somebody wears No Encounters (it counts in mode 1 only) */
     uint32_t off;      /* 1 while the wish for none holds */
