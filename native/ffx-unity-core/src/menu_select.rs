@@ -487,12 +487,13 @@ fn waiting(slot: &mut Option<Slot>, script: bool) -> Option<&mut Slot> {
     slot.as_mut().filter(|s| s.outcome == Outcome::Pending && (s.req.kind <= KIND_AIRSHIP_CONFIRM) == script)
 }
 
+/// A refusal goes into the run's notes. What worked does not: only the first 400 notes of a run are kept for a crash
+/// report, and a mod may move a cursor all the time.
 fn note(req: &Request, frame: u32, result: &Result<(), String>) {
-    let (row, trigger) = (req.row, req.trigger);
-    ffx_host::log::note(&match result {
-        Ok(()) => format!("ffx game menu: kind {} row {row} trigger {trigger} in update {frame}", req.kind),
-        Err(why) => format!("ffx game menu: refused row {row} trigger {trigger} in update {frame}: {why}"),
-    });
+    if let Err(why) = result {
+        let (row, trigger) = (req.row, req.trigger);
+        ffx_host::log::note(&format!("ffx game menu: refused row {row} trigger {trigger} in update {frame}: {why}"));
+    }
 }
 
 impl From<Result<(), String>> for Outcome {

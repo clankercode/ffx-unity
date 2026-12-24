@@ -265,31 +265,39 @@ namespace FFXU.Tests
             host.UnloadAll();
             Directory.Delete(Path.Combine(_dir, "ends"), true);
 
-            // one key through three menus, each step once its menu is up
+            // one key from the open Items tab bar to the key items, each step once its menu is up. The live game's order:
+            // the main menu's Items entry opens the Use list, never the bar, so the example starts on the bar
             svc.Asked.Clear();
             svc.Menu = default;
             Write("steps", examples[2], Toml("steps", 67));
             host = Load();
-            void Update(GameMenuKind kind, bool ready = true)
+            void Update(GameMenuKind kind, bool ready = true, int tabs = 4)
             {
-                svc.Menu = new GameMenuState { Kind = kind, Count = 9, Visible = 9, Picked = -1, Selectable = ready, Triggerable = ready && kind != GameMenuKind.KeyItems };
+                int count = kind == GameMenuKind.MenuTabs ? tabs : 9;
+                svc.Menu = new GameMenuState { Kind = kind, Count = count, Visible = count, Picked = -1, Selectable = ready, Triggerable = ready && kind != GameMenuKind.KeyItems };
                 host.Fire(ModEvent.Update);
             }
-            Update(GameMenuKind.MainMenu);
+            Update(GameMenuKind.MenuTabs);
             Assert.That(svc.Asked, Is.Empty, "not before the key");
             host.BoundKey("steps", "keys");
-            Update(GameMenuKind.MainMenu);
-            Update(GameMenuKind.MainMenu, ready: false);
-            Update(GameMenuKind.MenuTabs, ready: false);
             Update(GameMenuKind.MenuTabs);
+            Update(GameMenuKind.MenuTabs, ready: false);
+            Update(GameMenuKind.KeyItems, ready: false);
             Update(GameMenuKind.KeyItems);
             Update(GameMenuKind.KeyItems);
-            Assert.That(svc.Asked, Is.EqualTo(new[] { "MainMenu 0 True", "MenuTabs 3 True", "KeyItems 8 False" }));
+            Assert.That(svc.Asked, Is.EqualTo(new[] { "MenuTabs 3 True", "KeyItems 8 False" }));
+            // the main menu and the Use list are not its menus, and a shop's bar has no fourth entry
+            svc.Asked.Clear();
+            host.BoundKey("steps", "keys");
+            Update(GameMenuKind.MainMenu);
+            Update(GameMenuKind.Items);
+            Update(GameMenuKind.MenuTabs, tabs: 3);
+            Assert.That(svc.Asked, Is.Empty);
             // a menu that never comes: it gives up, and does nothing when it comes after all
             svc.Asked.Clear();
             host.BoundKey("steps", "keys");
             for (int i = 0; i < 300; i++) Update(GameMenuKind.Equipment);
-            Update(GameMenuKind.MainMenu);
+            Update(GameMenuKind.MenuTabs);
             Assert.That(svc.Asked, Is.Empty);
             Assert.That(host.Find("steps").Running, Is.True, host.Find("steps").Error);
             host.UnloadAll();

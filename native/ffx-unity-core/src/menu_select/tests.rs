@@ -14,6 +14,12 @@ use ffx_script::vm::{Classes, block, ctrl, level, worker, worker_offset};
 use super::*;
 
 pub(super) const PAGE: u32 = 0x1000;
+
+/// What this module put into the run's notes, of which only the first 400 are kept for a crash report.
+fn noted() -> Vec<String> {
+    ffx_host::log::notes().into_iter().filter(|line| line.starts_with("ffx game menu")).collect()
+}
+
 const EVENT_NAME: u32 = 0x023c_bc60;
 const BLOCK: u32 = 0x3000_0000;
 const WORKERS_AT: u32 = 0x3100_0000;
@@ -571,12 +577,15 @@ mod hook {
         let t = ask_list(4, false).unwrap();
         run(&mut e, CTRL_WORK_0, 1);
         assert_eq!((outcome(t, 0), row(&e), seen()), (Some(Outcome::Done), 4, (0, 0x40)));
+        assert_eq!(super::noted(), [""; 0], "what worked takes none of the crash report's notes");
 
         // the menu went away between the ask and the pass
         let t = ask_list(5, true).unwrap();
         e.mem().write(at(29), 3i32);
         run(&mut e, CTRL_WORK_0, 1);
         assert!(matches!(outcome(t, 0), Some(Outcome::Refused(_))));
+        let refused = format!("ffx game menu: refused row 5 trigger true in update 0: {NO_MENU}");
+        assert_eq!(super::noted(), [refused], "a refusal is noted, with its reason");
         assert_eq!((row(&e), seen()), (4, (0x4000, 0x40)), "nothing touched");
 
         // the script sat the pass out
@@ -703,6 +712,7 @@ mod controllers {
         run(&mut e, Form::Main, RECORD);
         assert_eq!((row(&e), outcome(t, 0), seen()), (4, Some(Outcome::Done), 0x20));
         assert_eq!(e.mem().read::<u16>(TRIGGERED), 0, "the pad is put back");
+        assert_eq!(super::noted(), [""; 0], "what worked takes none of the crash report's notes");
 
         // refused by the game: as it was
         e.mem().write(RECORD + 0x1c, 5u32);
@@ -710,6 +720,8 @@ mod controllers {
         let t = main(9, true);
         run(&mut e, Form::Main, RECORD);
         assert_eq!((row(&e), outcome(t, 0)), (4, Some(Outcome::Refused("the game refused the entry".into()))));
+        let refused = "ffx game menu: refused row 9 trigger true in update 0: the game refused the entry".to_owned();
+        assert_eq!(super::noted(), [refused], "a refusal is noted, with its reason");
 
         // another menu than the one asked for, a shared battle, no menu at all
         let t = ask(Request { kind: KIND_EQUIPMENT, row: 1, trigger: true }, 0).unwrap();
