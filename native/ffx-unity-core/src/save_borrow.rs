@@ -533,6 +533,14 @@ impl Held {
         !f.gains || self.results || self.roam >= ROAM_UPDATES || self.updates >= RESULTS_UPDATES
     }
 
+    /// What the frontend asks for. An abort after the battle's end changes nothing: the block goes back by itself once
+    /// the results are closed, and what was won before the sharing ended is the player's (or, asked for before, is not).
+    fn ask(&mut self, asked: Asked) {
+        if asked != Asked::Abort || self.ended.is_none() {
+            self.asked = Some(asked);
+        }
+    }
+
     /// Whether a battle was fought on the borrowed block.
     fn battled(&self) -> bool {
         self.fought || self.ended.is_some()
@@ -733,7 +741,7 @@ pub(crate) fn commanded(mask: u32) -> Result<String, String> {
 }
 
 fn ask(exec: &mut Exec, asked: Asked) -> bool {
-    let Some(()) = held().as_mut().map(|h| h.asked = Some(asked)) else {
+    let Some(()) = held().as_mut().map(|h| h.ask(asked)) else {
         return false;
     };
     serve(exec);
@@ -745,7 +753,8 @@ fn waits(exec: &Exec) -> &'static str {
     if battle(exec) { "waits for the battle to end" } else { "waits for the game to let go of the block" }
 }
 
-/// The boundary job: the player's own block back, without spoils, as soon as the game lets go of it.
+/// The boundary job: the player's own block back as soon as the game lets go of it, without spoils unless its battle
+/// was won already.
 pub(crate) fn abort(exec: &mut Exec) -> Result<String, String> {
     if !ask(exec, Asked::Abort) {
         return Ok("save abort: nothing is borrowed".into());
@@ -1231,6 +1240,43 @@ mod tests {
         assert!(h.due(AFTER), "no battle yet: at once, whatever an older battle left");
     }
 
+    /// The sharing ends while the player reads the results: the win was won before.
+    #[test]
+    fn an_abort_after_the_battles_end_keeps_what_was_won() {
+        let live = block(|b| b[GIL] = 50);
+        let won = |before: Option<Asked>| {
+            let mut h = held_block();
+            h.commanded = 1;
+            h.due(FIGHT);
+            before.into_iter().for_each(|asked| h.ask(asked));
+            h.ended = Some((2, [9; ACTORS]));
+            h.due(PAYING);
+            h
+        };
+        let mut h = won(None);
+        h.ask(Asked::Abort);
+        assert!(!h.due(PAYING), "the results still pay");
+        assert!(h.due(AFTER));
+        let s = h.spoils(&live);
+        assert_eq!((h.exit(), s.gil, s.ap[0]), ("win", 50, 9));
+        // who left the battle while it ran gets nothing for it, however often the block is asked for
+        let mut h = won(Some(Asked::Abort));
+        h.ask(Asked::Abort);
+        assert!(h.due(AFTER));
+        assert_eq!((h.exit(), h.spoils(&live)), ("abort", Spoils::default()));
+        // spoils from outside count whenever they come, and an abort after them takes nothing back
+        let other = Spoils { gil: 7, ..Spoils::default() };
+        let mut h = won(None);
+        h.ask(Asked::Restore(other.clone()));
+        h.ask(Asked::Abort);
+        assert_eq!((h.exit(), h.spoils(&live)), ("restore", other));
+        // nothing was fought: at once, as ever
+        let mut h = held_block();
+        h.ask(Asked::Abort);
+        assert!(h.due(AFTER));
+        assert_eq!(h.exit(), "abort");
+    }
+
     #[test]
     fn no_restore_under_an_open_screen() {
         let open = Facts { screen: true, gains: false, ..AFTER };
@@ -1337,6 +1383,92 @@ mod tests {
         let told = take_events(|e| (true, e.to_owned())).unwrap_or_default();
         assert!(told.contains("not_borrowed") && !told.contains("restored"), "{told}");
         assert_eq!(read_block(&exec), live);
+    }
+
+    /// In a process of its own, as the hold is the whole library's: a guest has won and reads its results, the next
+    /// battle's borrow is refused, and the sharing ends. The boundary jobs themselves, on a game of stand-ins.
+    #[test]
+    fn a_win_is_paid_whatever_is_asked_under_its_results() {
+        use crate::map_jump::{CURRENT_MAP, MENU_ACTIVE_MASK, MENU_RESERVE};
+        use ffx_host::table::{Entry, Port};
+        if !crate::test_support::alone("save_borrow::tests::a_win_is_paid_whatever_is_asked_under_its_results") {
+            return;
+        }
+        const TIDUS_AP: u32 = SAVE + 0x55cc + 0x14;
+        let mut table = Table::new();
+        for (addr, port) in [
+            (crate::devboot::EI_ABM_PARA_GET, (|_, _| Ret::eax(0)) as fn(&mut Exec, &Args) -> Ret),
+            (SET_ITEM_WINDOW, |_, _| Ret::eax(0)),
+            (crate::cheats::MS_SAVE_ADD_AP, |e, args| {
+                let at = SAVE + 0x55cc + 0x94 * args.arg(Conv::Cdecl, 0) + 0x14;
+                let had: u32 = e.mem().read(at);
+                e.mem().write(at, had + args.arg(Conv::Cdecl, 1));
+                Ret::eax(0)
+            }),
+            (crate::cheats::MS_SAVE_ITEM_USE, |e, args| {
+                e.mem().write(SAVE + 0x3ecc, args.arg(Conv::Cdecl, 0) as u16);
+                e.mem().write(SAVE + 0x40cc, args.arg(Conv::Cdecl, 1) as u8);
+                Ret::eax(0)
+            }),
+        ] {
+            table.register(addr, Entry { name: "test", conv: Conv::Cdecl, words: 2, port: Port::Exec(port) });
+        }
+        let end = Entry { name: "test", conv: Conv::Cdecl, words: 4, port: Port::Exec(|_, _| Ret::eax(0)) };
+        table.register(BATTLE_END, end);
+        assert!(table.chain(BATTLE_END, Link::Rust(battle_end)));
+        let mut exec = crate::test_support::test_exec(table);
+        // an empty table: no level has a price
+        ffx_battle::menu::bridge::PLY_ROM.set(&mut exec.mem(), 0x0250_0000);
+        exec.mem().write(MENU_RESERVE, u32::MAX);
+        exec.mem().write(CURRENT_MAP, 70u32);
+        let own = block(|b| {
+            b[GIL] = 100;
+            b[PLY + PLY_FLAGS] = PLY_JOINED;
+        });
+        let host = block(|b| b[GIL] = 7);
+        for (what, next, abort) in [
+            ("the results alone", false, false),
+            ("the sharing ends", false, true),
+            ("the next battle's start", true, true),
+        ] {
+            exec.mem().write_bytes(SAVE, &own);
+            assert_eq!(borrow(&mut exec, &host, 0).map(|_| ()), Ok(()), "{what}");
+            commanded(1).unwrap();
+            exec.mem().write(crate::map_jump::BATTLE, 1u8);
+            observe(&mut exec);
+            // its end, and its results: 9 AP, 50 gil and two of an item
+            exec.mem().write(COUNTS, 1u8);
+            exec.mem().write(AP, 9u32);
+            exec.call_cdecl(BATTLE_END, &[0, 0, 0, 2]).unwrap();
+            exec.mem().write(crate::map_jump::BATTLE, 0u8);
+            exec.mem().write(MENU_ACTIVE_MASK, RESULTS);
+            exec.mem().write(SAVE + 0x3d48, 57u32);
+            exec.mem().write(SAVE + 0x3ecc, 0x2001u16);
+            exec.mem().write(SAVE + 0x40cc, 2u8);
+            observe(&mut exec);
+            if next {
+                let said = borrow(&mut exec, &host, 0);
+                assert_eq!(said.unwrap_err(), "save borrow refused: the last shared battle is not over yet");
+            }
+            if abort {
+                let said = super::abort(&mut exec);
+                assert_eq!(said.as_deref(), Ok("save abort: waits for the game to let go of the block"), "{what}");
+            }
+            observe(&mut exec);
+            assert!(borrowed(), "{what}: the results still pay");
+            exec.mem().write(MENU_ACTIVE_MASK, 0u32);
+            observe(&mut exec);
+            assert!(!borrowed(), "{what}");
+            let told = take_events(|e| (true, e.to_owned())).unwrap_or_default();
+            let told: serde_json::Value = serde_json::from_str(&told).unwrap_or_default();
+            let back = told.as_array().and_then(|all| all.last()).unwrap();
+            assert_eq!((&back["kind"], &back["exit"]), (&"restored".into(), &"win".into()), "{what}: {told}");
+            assert_eq!(back["differs"], json!(0), "{what}");
+            assert_eq!(back["spoils"], json!({"gil": 50, "items": [[0x2001, 2]], "ap": [[0, 9]]}), "{what}");
+            assert_eq!(back["errors"], json!([]), "{what}");
+            let mem = exec.mem();
+            assert_eq!((mem.read::<u32>(SAVE + 0x3d48), mem.read::<u32>(TIDUS_AP)), (150, 9), "{what}");
+        }
     }
 
     /// In a process of its own, as the hold is the whole library's. A developer save has nothing of the game to call.

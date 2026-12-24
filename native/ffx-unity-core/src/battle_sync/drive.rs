@@ -1209,6 +1209,32 @@ pub(super) mod tests {
         assert_eq!(own(&mut e), 1);
     }
 
+    /// Lane B611: armed anew at the barrier (another role, other rules), as `SharedBattle.Arm` does it.
+    #[test]
+    fn a_held_battle_goes_on_when_the_tap_is_disarmed_and_armed_anew() {
+        let _one = fresh();
+        let mut e = in_field();
+        e.mem().write(CACHED, 1u8);
+        ffx_battle::actor::bridge::CHR_TOP.set(&mut e.mem(), FIELDS + 0x2_0000);
+        let own = |e: &mut Exec| {
+            STATUS.set(&mut e.mem(), 0);
+            e.call_cdecl(crate::hidden::ANIMATE, &[]).unwrap();
+            e.call_cdecl(BATTLE_EXE, &[0, 6, 0, 0]).unwrap();
+            steps(e, 3);
+            STATUS.get(&e.mem())
+        };
+        for (host, next) in [(false, 1), (true, 0x16)] {
+            assert!(arm(0x01) && hold(true));
+            assert_eq!(own(&mut e), 0x16);
+            disarm();
+            assert!(arm(0x81) && hold(host));
+            steps(&mut e, 2);
+            assert_eq!(STATUS.get(&e.mem()), 1, "the held one is the player's own");
+            assert_eq!(own(&mut e), next, "the one after it: held for a host only");
+            disarm();
+        }
+    }
+
     #[test]
     fn a_lost_battle_is_no_game_over_exactly_when_the_start_says_so() {
         let _one = fresh();
