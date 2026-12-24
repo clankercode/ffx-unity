@@ -1944,6 +1944,66 @@ namespace FFXU.Tests
             Assert.That(most, Is.LessThan(FloodSteps), how);
         }
 
+        /// <summary>What a frame reads, no less and no more: eight messages of the opponent, three of anybody else, eight of all of those.</summary>
+        [Test]
+        public void AFrameReadsEightMessagesOfTheOpponentAndEightOfTheCrowd()
+        {
+            foreach (int before in new[] { 7, 8 })
+            {
+                var d = new Duelists(Path.Combine(_dir, "b" + before));
+                d.Agree();
+                uint id = uint.Parse(d[7].Say(Duelists.Id));
+                for (int i = 0; i < before; i++) d[7].Give(9, Ready(id));
+                d[7].Give(9, Decline(id, 5));
+                d[7].Frame();
+                Assert.That(d[7].Phase, Is.EqualTo(before == 7 ? "nil" : "draft"), "their no behind " + before + " other messages");
+            }
+            var e = new Duelists(Path.Combine(_dir, "crowd"), more: 14);
+            e[7].Do("TICK = false");
+            for (uint i = 0; i < 14; i++) e[7].Give(20 + i, Challenge((20 + i) << 16 | 1, 7));
+            e[7].Frame();
+            Assert.That(e[7].Say("duels.line"), Is.EqualTo("20 21 22 23 24 25 26 27"));
+        }
+
+        /// <summary>An opponent who never stops holds up the work of their own duel, and nothing else: the others are still read and
+        /// answered, and no Start goes out before its block is made.</summary>
+        [Test]
+        public void AnOpponentWhoNeverStopsHoldsUpOnlyTheirOwnDuel()
+        {
+            var d = new Duelists(_dir, more: 14);
+            d.Agree();
+            uint id = uint.Parse(d[7].Say(Duelists.Id));
+            byte seq = 0;
+            foreach (uint who in new[] { 9u, 7u, 7u, 9u, 9u, 7u }) d[7].Give(who, Pick(id, seq, seq++));
+            var answered = new HashSet<uint>();
+            for (uint frame = 0; frame < 40; frame++)
+            {
+                for (int i = 0; i < 8; i++) d[7].Give(9, Pick(id, 0, 3));
+                for (uint i = 0; i < 14; i++) d[7].Give(20 + i, Challenge((20 + i) << 16 | (frame + 1), 7));
+                d.Now += 100;
+                d[7].Lua.Globals.Set("NOW", DynValue.NewNumber(d.Now));
+                d[7].Frame();
+                foreach (byte[] m in d[7].Sent().Where(m => m[0] == 3)) answered.Add(BitConverter.ToUInt32(m, 1) >> 16);
+            }
+            Assert.That(d[7].Phase, Is.EqualTo("records"));
+            Assert.That(answered.Count, Is.GreaterThanOrEqualTo(8), "the crowd hears that we are busy");
+
+            var e = new Duelists(Path.Combine(_dir, "start"));
+            e.Agree();
+            e.Draft();
+            id = uint.Parse(e[9].Say(Duelists.Id));
+            foreach (var c in e.All) Assert.That(c.Say("duels:ready(" + id + ")"), Is.EqualTo("true"));
+            e.Carry();
+            for (int i = 0; i < 40; i++)
+            {
+                for (int n = 0; n < 8; n++) e[9].Give(7, Pick(id, 0, 3));
+                e.Frame(100);
+            }
+            Assert.That((e[9].Phase, e[9].Say("#STARTS")), Is.EqualTo(("armed", "0")), "4 s, and no block yet");
+            e.Frames(2);
+            Assert.That(e[9].Say("#STARTS == 1 and STARTS[1].block ~= nil"), Is.EqualTo("true"));
+        }
+
         private static void LongestTeams(Duelists d)
         {
             foreach (var c in d.All)
