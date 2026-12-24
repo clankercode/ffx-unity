@@ -419,11 +419,50 @@ namespace FFXU.Tests
             Assert.That(Items("{ 'section', items = { " + Many(160) + " } }"), Is.EqualTo("window 'w': over 160 items, those in sections, lines and columns counted"));
         }
 
+        // rule 6: "Unknown fields and cut rows are reported". Not an error: a long list still shows its first rows.
         [Test]
-        public void RowsPastTheCapAreNotReadAndNotAnError()
+        public void RowsPastTheCapAreCutAndTheModIsToldOnce()
         {
-            Good("{ 'list', { " + Many(ModHost.MaxListRows, "'x'") + ", 'more', true } }");
-            Good("{ 'cards', { " + Many(ModHost.MaxCards, "{}") + ", 7 } }");
+            string list = "{ 'list', { " + Many(ModHost.MaxListRows, "'x'") + ", 'more', true }, id = 'l' }";
+            for (int i = 0; i < 3; i++) Assert.That(Items(list), Is.Null);
+            Assert.That(_log, Is.EqualTo(new[] { "window 'w', item 'l' (#1): value 2 (its rows) has 66, and only the first 64 are read" }));
+            Assert.That(Items("{ 'space' }, " + list.Replace("id = 'l'", "id = 'm'")), Is.Null);
+            Assert.That(_log.Last(), Is.EqualTo("window 'w', item 'm' (#2): value 2 (its rows) has 66, and only the first 64 are read"), "another list is told by itself");
+        }
+
+        [Test]
+        public void TheViewIsToldHowManyRowsAreCut()
+        {
+            int[] Cut(string items) { Assert.That(Items(items), Is.Null, items); return _check.Items.Select(i => i.Cut).ToArray(); }
+            Assert.That(Cut("{ 'list', { " + Many(80, "'x'") + " } }, { 'list', { 'x' } }, { 'text', 'a' }"), Is.EqualTo(new[] { 16, 0, 0 }), "for its \"16 more\" line");
+            Assert.That(Cut("{ 'cards', { " + Many(ModHost.MaxCards + 3, "{}") + " } }"), Is.EqualTo(new[] { 3 }));
+            Assert.That(Cut("{ 'tabs', { " + Many(ModHost.MaxTabs + 1, "{}") + " } }"), Is.EqualTo(new[] { 1 }));
+            Assert.That(Cut("{ 'table', { 'A' }, { " + Many(ModHost.MaxTableRows + 2, "{ 1 }") + " } }"), Is.EqualTo(new[] { 2 }));
+            Assert.That(Cut("{ 'choice', id = 'c', options = { " + string.Join(", ", Enumerable.Range(0, 70).Select(i => "'o" + i + "'")) + " } }"), Is.EqualTo(new[] { 6 }));
+            Assert.That(Cut("{ 'list', { " + Many(64, "'x'") + " } }"), Is.EqualTo(new[] { 0 }));
+        }
+
+        [Test]
+        public void WhatElseIsCutIsToldToo()
+        {
+            Assert.That(Items("{ 'cards', { { chips = { " + Many(9, "'c'") + " } }, { chips = { " + Many(9, "'c'") + " } } }, id = 'c' }"), Is.Null);
+            Assert.That(_log, Is.EqualTo(new[] { "window 'w', item 'c' (#1), card 1: 'chips' has 9, and only the first 6 are read" }), "once, not once a card");
+            Assert.That(_check.Items[0].Cut, Is.EqualTo(0), "no card is cut");
+            Fresh();
+            Assert.That(Items("{ 'table', { " + Many(10, "'A'") + " }, { { " + Many(10, "1") + " } }, id = 't' }"), Is.Null);
+            Assert.That(_log, Is.EqualTo(new[]
+            {
+                "window 'w', item 't' (#1): value 2 (its columns) has 10, and only the first 8 are read",
+                "window 'w', item 't' (#1), row 1: has 10 cells, and only the first 8 are read",
+            }));
+        }
+
+        [Test]
+        public void APickAmongTheCutRowsIsToldAsSuch()
+        {
+            string options = string.Join(", ", Enumerable.Range(1, 70).Select(i => "'o" + i + "'"));
+            Assert.That(Items("{ 'choice', id = 'c', options = { " + options + " }, value = 'o70' }"), Is.Null);
+            Assert.That(_log.Last(), Is.EqualTo("window 'w', item 'c' (#1): 'value': there is no option 'o70' among the 64 that are read"));
         }
 
         [Test]
@@ -608,7 +647,8 @@ namespace FFXU.Tests
             var spec = Lua(@"{ title = 'Rules', show = { 'field', 'battle' }, keys = { Space = fn }, typo = 1, items = { { 'text', 'a', 'extra' }, { 'columns', items = {
                 { 'section', items = { { 'list', { { id = 'r1', label = 'Heal' }, 'plain' }, id = 'list', selected = 'r1', on_select = fn } } },
                 { 'section', grow = 1, items = { { 'number', 'HP', id = 'n', value = 4, min = 1, max = 9, format = '%d%%' },
-                  { 'choice', 'Side', id = 'c', options = { 'left', 'right' } }, { 'table', { 'A' }, { { 1, color = 'gold' } } } } } } } } }");
+                  { 'choice', 'Side', id = 'c', options = { 'left', 'right' }, value = 'gone' }, { 'table', { 'A' }, { { 1, color = 'gold' } } },
+                  { 'list', { " + Many(70, "'x'") + @" }, id = 'long' } } } } } } }");
             bool good = true;
             for (int i = 0; i < 3; i++) good &= _check.Check("w", spec, _unknown);
             long bytes = Allocations.LeastBytes(() =>
@@ -618,7 +658,7 @@ namespace FFXU.Tests
                 return AllocCounter.Since(before);
             });
             Assert.That(good, Is.True, _check.Error);
-            Assert.That(_log.Count, Is.EqualTo(2), "typo and the text's third value, once each");
+            Assert.That(_log.Count, Is.EqualTo(4), "typo, the text's third value, the pick that is gone and the cut rows, once each");
             Assert.That(bytes, Is.EqualTo(0));
         }
 

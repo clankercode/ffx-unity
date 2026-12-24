@@ -106,7 +106,7 @@ namespace FFXU.Modding
         internal bool PlainIsId;
         /// <summary>Two may not have the same id.</summary>
         internal bool OwnIds;
-        /// <summary>The host reads this many; the rest are cut, not an error.</summary>
+        /// <summary>The host reads this many; the rest are cut, which is told and is no error.</summary>
         internal int Most;
         /// <summary>The element is itself an array of these (a table row's cells).</summary>
         internal ModUiElement Cells;
@@ -378,7 +378,8 @@ namespace FFXU.Modding
 
     /// <summary>
     /// What a mod gave that is no error and does nothing, each told once: a field nothing reads, for a window, a kind (or a row
-    /// of one) and a name; a pick that is not there, for an item. One a mod, made when it starts, so a reload says them again.
+    /// of one) and a name; a pick that is not there and rows past the cap, for an item (those without an id count as one). One a
+    /// mod, made when it starts, so a reload says them again.
     /// </summary>
     public sealed class ModUiUnknownFields
     {
@@ -434,7 +435,9 @@ namespace FFXU.Modding
         /// <summary>The place in <see cref="ModUiSpecCheck.Items"/> of the container that holds it, or -1.</summary>
         public readonly int Parent;
         public readonly Table Spec;
-        internal ModUiSpecItem(ModUiKind kind, string id, int parent, Table spec) { Kind = kind; Id = id; Parent = parent; Spec = spec; }
+        /// <summary>How many of its rows (cards, tabs, options) are past what the host reads, for a last line like "12 more".</summary>
+        public readonly int Cut;
+        internal ModUiSpecItem(ModUiKind kind, string id, int parent, Table spec, int cut) { Kind = kind; Id = id; Parent = parent; Spec = spec; Cut = cut; }
     }
 
     /// <summary>
@@ -456,9 +459,9 @@ namespace FFXU.Modding
         private string _window, _itemId, _word, _word2;
         private int _item, _index, _index2;
         private bool _graphCut;
-        // the rows of the item being checked: the field that holds them, and how many the host reads
+        // the rows of the item being checked: the field that holds them, how many the host reads, and how many it does not
         private ModUiField _rows;
-        private int _read;
+        private int _read, _cut;
 
         /// <summary>The mod's budget, which pays for the work: a spec can name one large table many times over. Null: free.</summary>
         public ModBudget Budget;
@@ -573,7 +576,7 @@ namespace FFXU.Modding
                     if (_ids.TryGetValue(_itemId, out int other)) return Fail($"the id '{Shown(_itemId)}' is used twice (item #{other} has it)");
                     _ids.Add(_itemId, at + 1);
                 }
-                _items.Add(new ModUiSpecItem(kind.Kind, _itemId, parent, t));
+                _items.Add(new ModUiSpecItem(kind.Kind, _itemId, parent, t, _cut));
                 if (kind.Holds == null) continue;
                 var children = t.Get("items");
                 if (!children.IsNil() && !CheckItems(children.Table, at, bare)) return false;
@@ -585,7 +588,7 @@ namespace FFXU.Modding
         {
             if (kind.NeedsId && t.Get("id").IsNil()) return Fail($"a {kind.Name} needs an id: what it holds is kept by it");
             _rows = kind.Rows;
-            _read = 0;
+            _read = _cut = 0;
             if (!CheckFields(t, kind.Fields, first: 1)) return false;
             // a section with no label is a plain group: it has no head to press
             if (bare && kind.Pressed && !(kind.Kind == ModUiKind.Section && !HasText(t.Get(2))))
@@ -630,7 +633,7 @@ namespace FFXU.Modding
             bool there = pick.Type == ModUiFieldType.Selected && v.Type == DataType.Number ? v.Number >= 0 && v.Number < _read + 1.0
                 : _elementIds.Contains(TextOf(v));
             if (!there && _unknown != null && _unknown.First(_window, pick, _itemId, 0))
-                _unknown.Tell($"{Where()}: {Called(pick)}: there is no {word} '{Shown(TextOf(v))}'");
+                _unknown.Tell($"{Where()}: {Called(pick)}: there is no {word} '{Shown(TextOf(v))}'{(_cut > 0 ? $" among the {_read} that are read" : "")}");
             return true;
         }
 
@@ -756,7 +759,8 @@ namespace FFXU.Modding
             var each = f.Each;
             if (each.OwnIds) _elementIds.Clear();
             int total = rows.Length, n = Math.Min(total, each.Most);
-            if (f == _rows) _read = n;
+            if (f == _rows) { _read = n; _cut = total - n; }
+            if (total > n && FirstCut(each)) _unknown.Tell($"{Where()}: {Called(f)} has {total}, and only the first {n} are read");
             // an edge of a graph that was cut to the host's cap may name a node that is gone
             if (each == ModUiSchema.Node) _graphCut = total > n;
             else if (each == ModUiSchema.Edge) _graphCut |= total > n;
@@ -769,6 +773,9 @@ namespace FFXU.Modding
             }
             return true;
         }
+
+        /// <summary>Whether elements of this sort were cut in this item for the first time.</summary>
+        private bool FirstCut(ModUiElement each) => _unknown != null && _unknown.First(_window ?? "", each, _itemId, 0);
 
         private bool CheckElement(ModUiElement each, DynValue v)
         {
@@ -787,6 +794,7 @@ namespace FFXU.Modding
             {
                 if (!CheckPlaces(t, each.Fields, null) || !CheckNamed(t, each.Fields)) return false;
                 int cells = Math.Min(t.Length, each.Cells.Most);
+                if (t.Length > cells && FirstCut(each.Cells)) _unknown.Tell($"{Where()}: has {t.Length} {each.Cells.Word}s, and only the first {cells} are read");
                 for (int i = 1; i <= cells; i++)
                 {
                     Enter(each.Cells.Word, i);
