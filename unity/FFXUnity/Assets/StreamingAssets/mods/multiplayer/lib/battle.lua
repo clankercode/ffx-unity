@@ -313,6 +313,7 @@ function battle:lets_in(id, body, a, b, c)
     if go then self:count_anew() end
     return true, go
   end
+  if self.deaf[id] then return false end -- (while another host is on the way everybody's is shown to us)
   local said, start = self.said[id], #body >= HEAD + SMALLEST_START
   if not a then a, b, c = body:unicode(CLOCK, CLOCK + 2) end
   local window = a - a % 32 + b * 0x100 + c * 0x10000
@@ -361,7 +362,10 @@ function battle:flooded(id)
   self.log((who and who.name or id) .. " sends too much on the battle channel: the rest is left out")
   if not b then return end
   if b.host == self.room.me then self:departed(b, id, "sends too much")
-  elseif b.host == id then self:quit(b, Proto.LEFT, "the host's game sends too much") end
+  elseif b.host == id then
+    self.say("The host's game sends too much.") -- (FFXU's own word on it is cut to a line: the reason is not on it)
+    self:quit(b, Proto.LEFT, "the host's game sends too much")
+  end
 end
 
 -- The battle a message is for.
@@ -868,6 +872,7 @@ function hear.hash(self, b, from, m)
     if b.unsure and m.turn > b.unsure then b.unsure = nil end
     b.heard = math.max(b.heard, m.turn)
     if m.turn > b.turn + Turns.COMMANDS_AHEAD and b.host ~= self.room.me then
+      self.say("Your game is too far behind the others.")
       return self:quit(b, Proto.LEFT, "your game is too far behind the others")
     end
   end
