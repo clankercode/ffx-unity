@@ -77,9 +77,10 @@ const REMOVE_FOR_BATTLE: u32 = 0x0086_5dc0;
 /// `Ch_Dispose(chr)` and `Ch_DisposeAll()`.
 const DISPOSE: u32 = 0x0082_66f0;
 const DISPOSE_ALL: u32 = 0x0082_68e0;
-/// `Ch_SetSequence(chr, motion)`, `Ch_ResetMotion(chr)`, `Ch_ClothReset(chr)`.
+/// `Ch_SetSequence(chr, motion)`, `Ch_ResetMotion(chr)`, `Ch_MotionSetNull(chr)` (none at all), `Ch_ClothReset(chr)`.
 const SET_SEQUENCE: u32 = 0x0083_7ac0;
 const RESET_MOTION: u32 = 0x0082_b080;
+const NO_MOTION: u32 = 0x0083_7540;
 const CLOTH_RESET: u32 = 0x0082_4650;
 /// `Ch_MoveMotion(chr)`: the stand, walk or run of a character by its speed, looping.
 const MOVE_MOTION: u32 = 0x0083_5bb0;
@@ -687,8 +688,12 @@ impl Held {
         set_hidden(h, chr, own.hide);
         if self.played {
             h.call(RESET_MOTION, &[chr]);
-            // without it the step after picks a stand or a walk by itself
-            if own.motion != 0 && has_motion(h, chr, own.motion) {
+            if own.motion == 0 {
+                // one that waits unseen never played anything
+                h.call(NO_MOTION, &[chr]);
+                h.write(chr + l::MOTION_SCRIPTED, self.playing.scripted);
+            } else if has_motion(h, chr, own.motion) {
+                // without it the step after picks a stand or a walk by itself
                 h.call(SET_SEQUENCE, &[chr, own.motion]);
                 if one_clip(h, chr) {
                     h.write(chr + l::MOTION_LOOP, self.playing.loops);

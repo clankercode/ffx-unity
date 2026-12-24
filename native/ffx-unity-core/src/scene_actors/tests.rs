@@ -24,6 +24,7 @@ const SEQUENCE_HEAD: u32 = 0x0130_11d8;
 const SET_SEQUENCE: u32 = 0x0083_7ac0;
 const RESET_MOTION: u32 = 0x0082_b080;
 const MOVE_MOTION: u32 = 0x0083_5bb0;
+const NO_MOTION: u32 = 0x0083_7540;
 const PUSH_APART: u32 = 0x0083_d3b0;
 const ID_CHR_MOVE: u32 = 0x0083_e5f0;
 
@@ -83,6 +84,10 @@ impl Host for World {
             SET_SEQUENCE => ffx_chara::motion::bridge::ch_set_sequence(self, args[0], args[1]),
             RESET_MOTION => {
                 ffx_chara::chr::bridge::ch_reset_motion(self, args[0]);
+                0
+            }
+            NO_MOTION => {
+                ffx_chara::motion::bridge::ch_motion_set_null(self, args[0]);
                 0
             }
             MOVE_MOTION => {
@@ -467,6 +472,23 @@ fn a_gait_plays_the_characters_own_stand_walk_and_run_on_the_spot() {
     d.release(NPC, now).unwrap();
     d.boundary(&mut w, now);
     assert_eq!((w.u(c + l::MOTION_ID), w.b(c + l::MOTION_SCRIPTED)), (STAND, 1), "its script's again");
+}
+
+#[test]
+fn who_had_no_motion_has_none_again() {
+    // Besaid's beach, slot 1: a party member who waits at the origin and never played anything (the live test found it)
+    let (mut w, now) = (World::new(), Instant::now());
+    let c = chr(NPC);
+    w.write(c + l::MOTION_ID, 0u32);
+    w.write(c + l::MOTION_SCRIPTED, 1u8);
+    w.write(c + 0x714, 0u32);
+    let d = lent(&mut w, now);
+    d.pose(&Pose { gait: 12.0, flags: POSE_GAIT, ..pose(NPC, [1.0; 3]) }, now).unwrap();
+    tick(&d, &mut w, now);
+    assert_eq!(w.u(c + l::MOTION_ID), WAVE);
+    d.release(NPC, now).unwrap();
+    d.boundary(&mut w, now);
+    assert_eq!((w.u(c + l::MOTION_ID), w.u(c + 0x714), w.b(c + l::MOTION_SCRIPTED)), (0, 0, 1));
 }
 
 #[test]
