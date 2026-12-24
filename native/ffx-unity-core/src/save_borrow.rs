@@ -158,6 +158,13 @@ pub(crate) fn borrowed() -> bool {
     guard().borrowed
 }
 
+/// Lane B611 (mp-battle-api): whether the live block is borrowed for a battle that is still to come. No other game's battle
+/// starts without this (`battle_sync::drive`): the player's own block is in native memory then, and goes back at every
+/// end. A borrow that a battle was fought on, or that is asked to end, is the last battle's and does not count.
+pub(crate) fn lent() -> bool {
+    borrowed() && held().as_ref().is_some_and(|h| !h.battled() && h.asked.is_none())
+}
+
 /// What the frontend has not been told yet, oldest first.
 static EVENTS: Mutex<Vec<serde_json::Value>> = Mutex::new(Vec::new());
 
@@ -684,6 +691,8 @@ pub(crate) fn borrow(exec: &mut Exec, host: &[u8], keep: u32) -> Result<String, 
         return Err(format!("save borrow refused: the block must be {SIZE} bytes"));
     }
     if let Some(why) = borrow_refusal(exec) {
+        // lane B611: who asked waits for the answer, and the request results have another reader
+        events().push(json!({"kind": "not_borrowed", "text": why}));
         return Err(format!("save borrow refused: {why}"));
     }
     let room = exec.mem().read::<u32>(crate::map_jump::CURRENT_MAP);

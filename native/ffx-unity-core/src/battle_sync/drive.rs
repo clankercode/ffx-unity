@@ -103,6 +103,8 @@ pub enum Refusal {
     Game = 9,
     /// Another battle, or a cancelled request, took its place.
     Replaced = 10,
+    /// Lane B611: the player's own save block is not kept: borrow it first (`crate::save_borrow`).
+    NotBorrowed = 11,
 }
 
 /// A battle by the three numbers `MsBattleExe` gets.
@@ -325,6 +327,18 @@ fn ready(e: &Exec) -> Result<(), Refusal> {
     Ok(())
 }
 
+/// Lane B611: whether the player's own save block is safe. Another game's battle is played on the host's block, and its
+/// end writes into the live one, so none starts without a borrow, whoever asks and whatever block came with it. Looked at
+/// here, on the game's thread, right before the first write: a borrow asked for just before the start has run by now, and
+/// one that was refused has not.
+fn kept() -> Result<(), Refusal> {
+    #[cfg(test)]
+    if let Some(lent) = tests::LENT.get() {
+        return if lent { Ok(()) } else { Err(Refusal::NotBorrowed) };
+    }
+    if crate::save_borrow::lent() { Ok(()) } else { Err(Refusal::NotBorrowed) }
+}
+
 /// `block` with what `keep` names taken from `own`.
 fn merge(own: &[u8], block: &[u8], keep: u32) -> Vec<u8> {
     let mut out = block.to_vec();
@@ -361,7 +375,7 @@ fn begin(e: &mut Exec, r: Request, number: u64) -> Result<Option<u32>, Refusal> 
         Some(true) if !ARMED.load(Ordering::Acquire) => return Err(Refusal::Disarmed),
         Some(true) => {}
     }
-    let done = ready(e).and_then(|()| ask(e, &r));
+    let done = ready(e).and_then(|()| kept()).and_then(|()| ask(e, &r));
     change(|d| match done {
         Ok((formation, was)) => {
             d.first_strike_was.get_or_insert(was);
@@ -738,8 +752,14 @@ pub(super) mod tests {
         (0..SAVE_BLOCK_LEN).map(|k| (k * 7 % 253) as u8).collect()
     }
 
-    /// A game standing in room 0x46.
+    thread_local! {
+        /// Stands in for the process's one borrow, which tests that run side by side would share. `None`: the real one.
+        pub(super) static LENT: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+    }
+
+    /// A game standing in room 0x46, its player's save block kept.
     pub(in super::super) fn in_field() -> Exec {
+        LENT.set(Some(true));
         let e = game();
         e.mem().write(crate::map_jump::CURRENT_MAP, 0x46u32);
         e.mem().write(crate::map_jump::MENU_RESERVE, u32::MAX);
@@ -890,6 +910,34 @@ pub(super) mod tests {
         e.mem().write(crate::map_jump::MENU_ACTIVE_MASK, 0u32);
         // MsBattleLabelExe answers -1 for this too: only g_BtlExe tells
         expect(&mut e, &unknown, Refusal::Game);
+    }
+
+    /// Lane B611: with a block or on the live one, a start whose player's own block is not kept writes nothing.
+    #[test]
+    fn no_battle_starts_without_a_borrow() {
+        let _one = fresh();
+        let mut e = in_field();
+        assert!(arm(0));
+        let (s, block, own) = (host_start(), host_block(), live(&e));
+        for (n, (lent, with)) in [(Some(false), true), (Some(false), false), (None, true), (None, false)].into_iter().enumerate() {
+            // `None` asks the real borrow: no test of this process holds one but alone
+            LENT.set(lent);
+            let mut job = None;
+            request(check(&s, with.then_some(&block), 0).unwrap(), |j| {
+                job = Some(j);
+                true
+            })
+            .unwrap();
+            assert!(job.unwrap()(&mut e).unwrap_err().contains("NotBorrowed"), "{n}");
+            assert_eq!(told(0).iter().map(|t| (t.0, t.3[0])).collect::<Vec<_>>(), vec![(EVENT_REFUSED, 11); n + 1]);
+            assert!(live(&e) == own, "{n}: the live block changed");
+            assert_eq!((EXE.get(&e.mem()), e.mem().read::<i8>(FIRST_ATTACK_SET)), (0, -1), "{n}");
+            assert!(!ACTIVE.load(Ordering::Acquire), "{n}");
+        }
+        // kept: the same start is taken
+        LENT.set(Some(true));
+        ask_for(&mut e, &s, &block, 0).unwrap();
+        assert_eq!(EXE.get(&e.mem()), 2);
     }
 
     #[test]

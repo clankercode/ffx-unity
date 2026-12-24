@@ -177,7 +177,8 @@ int32_t ffxu_take_save_guard(ffxu_game *g, char *text, uint32_t capacity);
 int32_t ffxu_save_borrow_state(ffxu_game *g);
 /* What the borrow did since the last call, as a UTF-8 JSON array of objects
  * with a "kind": "refused" ("writer", "text" for the player), once per writer
- * and shared battle; "borrowed"; "restored" ("exit": win, flee, lost, reset,
+ * and shared battle; "borrowed"; "not_borrowed" ("text": why the borrow asked
+ * for did not happen); "restored" ("exit": win, flee, lost, reset,
  * ended, game over, title, load, devsave, abort, restore, no battle;
  * "differs": bytes unlike the player's own before the spoils, "room_changed",
  * "spoils" paid {"gil", "items" [[id, n]], "ap" [[character, n]]}, "errors").
@@ -189,7 +190,9 @@ int32_t ffxu_take_save_borrow_events(ffxu_game *g, char *text, uint32_t capacity
  * by itself at every end of the battle. keep: 1 the player's config word (not
  * its sphere grid kind, bits 14-15), 2 the player's names. 1 queued, 0 refused
  * (ffxu_last_error); then "save borrow: ..." or "err save borrow ..." in
- * ffxu_request_results. */
+ * ffxu_request_results. Requests of other kinds do not queue behind it: one
+ * for a battle or a battle party, made right after, can be served first. Wait
+ * for ffxu_save_borrow_state == 1 before making it. */
 int32_t ffxu_request_save_borrow(ffxu_game *g, const uint8_t *block, uint32_t len, uint32_t keep);
 /* The characters this player commands (bit 0 Tidus .. 6 Rikku); calls add up.
  * None: no spoils. Runs after the requests made before it, so it may follow
@@ -472,7 +475,9 @@ int32_t ffxu_battle_sync_events(ffxu_game *g, uint64_t after, ffxu_battle_event 
  * ffxu_battle_sync_drive_start: starts the battle start describes (scene, first_strike, encounter_a and _b,
  * rules, brnd, rnd, rnd2, rand_fixed; its other fields are ignored) at the next frame boundary. block
  * (block_len exactly FFXU_BATTLE_SYNC_BLOCK) is written over the live save block first, but for what keep
- * names; null plays on the live one. The player's own block is not kept here: ffxu_save_borrow's business.
+ * names; null plays on the live one. The player's own block is not kept here, so none starts without a borrow
+ * (ffxu_request_save_borrow) that is held and has had no battle yet: else REFUSED says NOT_BORROWED, with nothing
+ * written. The borrow counts from its frame boundary on, so wait for ffxu_save_borrow_state == 1.
  * Returns 0 when accepted, else FFXU_BATTLE_REFUSED_*. An accepted start can still fail: then a REFUSED event
  * says why (a), and the live block is as it was unless the game had already been asked (GAME after a START
  * request, REPLACED). */
@@ -488,6 +493,7 @@ int32_t ffxu_battle_sync_events(ffxu_game *g, uint64_t after, ffxu_battle_event 
 #define FFXU_BATTLE_REFUSED_PENDING 8   /* another driven start waits */
 #define FFXU_BATTLE_REFUSED_GAME 9      /* the game did not take it */
 #define FFXU_BATTLE_REFUSED_REPLACED 10 /* the game cancelled it, or started another battle instead */
+#define FFXU_BATTLE_REFUSED_NOT_BORROWED 11 /* the player's own save block is not kept */
 #define FFXU_BATTLE_EVENT_REFUSED 5u    /* a driven start that became no battle: a is why */
 int32_t ffxu_battle_sync_drive_start(ffxu_game *g, const ffxu_battle_start *start, const uint8_t *block,
                                      uint32_t block_len, uint32_t keep);

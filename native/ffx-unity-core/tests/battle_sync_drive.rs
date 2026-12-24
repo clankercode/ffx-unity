@@ -122,6 +122,8 @@ unsafe extern "C" {
     fn ffxu_battle_sync_status(g: *mut Game, out: *mut Status) -> i32;
     fn ffxu_battle_sync_drive_start(g: *mut Game, s: *const Start, block: *const u8, len: u32, keep: u32) -> i32;
     fn ffxu_battle_sync_go(g: *mut Game) -> i32;
+    fn ffxu_request_save_borrow(g: *mut Game, block: *const u8, len: u32, keep: u32) -> i32;
+    fn ffxu_save_borrow_state(g: *mut Game) -> i32;
     fn ffxu_battle_sync_seats(g: *mut Game, owners: *const u8, count: u32) -> i32;
     fn ffxu_battle_sync_submit(g: *mut Game, battle: u32, turn: u32, actor: u32, block: *const u8, len: u32, gil: i32) -> i32;
     fn ffxu_battle_sync_command(g: *mut Game, seq: u64, out: *mut Told) -> i32;
@@ -419,7 +421,13 @@ impl Recorded {
 }
 
 impl Play {
+    /// Asks for `r`'s battle, the player's own save borrowed first as every guest must (lane B611).
     fn drive(&self, r: &Recorded) -> i32 {
+        assert_eq!(unsafe { ffxu_request_save_borrow(self.g, r.block.as_ptr(), BLOCK as u32, 0) }, 1);
+        self.drive_unborrowed(r)
+    }
+
+    fn drive_unborrowed(&self, r: &Recorded) -> i32 {
         unsafe { ffxu_battle_sync_drive_start(self.g, &r.start, r.block.as_ptr(), BLOCK as u32, 0) }
     }
 
@@ -504,8 +512,15 @@ fn play_started(folder: &Path) {
     let others = (0..BLOCK).filter(|&k| own[k] != r.block[k]).count();
     eprintln!("the guest's own save differs from the host's in {others} bytes, map {}", p.state()["map"]);
     assert!(others > 1000, "not another save");
-    assert_eq!(p.drive(&r), 2, "disarmed");
+    assert_eq!(p.drive_unborrowed(&r), 2, "disarmed");
     assert_eq!(unsafe { ffxu_battle_sync_arm(p.g, 1, 0) }, 1);
+    // lane B611: accepted, and refused at the boundary, as the player's own save is not kept
+    assert_eq!((p.drive_unborrowed(&r), unsafe { ffxu_save_borrow_state(p.g) }), (0, 0));
+    p.step();
+    assert!(p.events().iter().any(|e| (e.kind, e.a) == (5, 11)), "started without a borrow");
+    let now = p.memory(SAVE_BLOCK, BLOCK);
+    let moved: Vec<_> = (0..BLOCK).filter(|&k| now[k] != own[k]).collect();
+    assert!(moved.iter().all(|k| (0xbc..0xc0).contains(k)), "the live block changed at {moved:x?}");
     assert_eq!(p.drive(&r), 0);
     p.step_until(3000, "the driven battle's start", || p.status().running == 1);
     let (s, block) = p.start().unwrap();
@@ -514,7 +529,7 @@ fn play_started(folder: &Path) {
     let differ: Vec<_> = (0..BLOCK).filter(|&k| block[k] != r.block[k]).collect();
     eprintln!("driven start: block differs at {differ:x?}");
     assert!(differ.iter().all(|k| (0xbc..0xc0).contains(k)), "only the play clock may move");
-    assert_eq!(p.drive(&r), 0, "accepted, and refused at the boundary: a battle runs");
+    assert_eq!(p.drive_unborrowed(&r), 0, "accepted, and refused at the boundary: a battle runs");
     p.step();
     assert!(p.events().iter().any(|e| (e.kind, e.a) == (5, 5)), "in battle");
     // held 30 times as long as the host was, or let go at once

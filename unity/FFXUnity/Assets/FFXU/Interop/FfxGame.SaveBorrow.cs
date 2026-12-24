@@ -27,7 +27,9 @@ namespace FFXU.Interop
 
         /// <summary>Asks for <paramref name="block"/> (exactly <see cref="SaveBorrow.BlockSize"/> bytes) as the live
         /// save block from the next frame boundary. The outcome is in <see cref="RequestResults"/> ("save borrow: ..."
-        /// or "err save borrow ..."). False with the reason in <paramref name="error"/> when it was not queued.</summary>
+        /// or "err save borrow ...") and in <see cref="TakeSaveBorrowEvents"/>. Wait for <see cref="SaveBorrowed"/>
+        /// before asking for a battle or a battle party: such a request can overtake this one. False with the reason in
+        /// <paramref name="error"/> when it was not queued.</summary>
         public bool RequestSaveBorrow(byte[]? block, SaveBorrowKeep keep, out string? error)
         {
             error = SaveBorrow.CheckBlock(block);

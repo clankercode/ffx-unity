@@ -26,7 +26,13 @@ screen is open, a save or a load is pending, the player's own autosave still wai
 no game is loaded. It is also refused until the last shared battle's
 block has gone back. A second borrow before the battle starts is allowed. It keeps the first one's facts: the
 player's own block, the room it was taken in and the characters commanded so far. If the player has gone to
-another room since, the place in it is kept too, because the host's new block overwrites it.
+another room since, the place in it is kept too, because the host's new block overwrites it. A borrow that was refused
+at its boundary sends a `not_borrowed` event with the reason (`SaveBorrowState.NotBorrowed`).
+
+**Wait for the borrow before asking for the battle.** The game's thread serves requests of other kinds before the boundary
+jobs, so a battle or a battle party (`ffxu_set_battle_party`) asked for right after a borrow can be served first. Wait
+until `ffxu_save_borrow_state` is 1. A battle of another game (`ffxu_battle_sync_drive_start`) is refused natively
+without a borrow (`FFXU_BATTLE_REFUSED_NOT_BORROWED`), whoever asks.
 
 ## What is kept from whom
 
