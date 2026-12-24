@@ -3,13 +3,13 @@
 //
 // Header block: native/include/ffx_unity_core.h.
 
-//! Random battles as a mod may steer them, and a room's formations.
+//! Random battles as a mod may steer them, a room's formations, and a mod's room jump.
 use std::ffi::c_char;
 
 use serde_json::json;
 
 use super::classic::boundary;
-use super::{with_game, write_json};
+use super::{with_game, write_error, write_json, write_text};
 use crate::classic::classic;
 use crate::encounter_gate::{self, Status};
 use crate::game::Game;
@@ -64,4 +64,25 @@ pub unsafe extern "C" fn ffxu_encounter_zone(g: *mut Game, room: i32, buf: *mut 
         };
         unsafe { write_json(buf, cap, &value) }
     })
+}
+
+/// Takes the player to (`room`, `entrance`) at the next frame boundary, for a mod: 0 (empty text) when asked for, else
+/// the UTF-8 length of the reason why not, -1 on an error.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_field_warp(
+    g: *mut Game,
+    room: i32,
+    entrance: i32,
+    buf: *mut c_char,
+    cap: u32,
+) -> i32 {
+    if g.is_null() {
+        return unsafe { write_error(buf, cap, "no game handle") };
+    }
+    unsafe {
+        with_game(g, |g| {
+            let why = g.field_warp(room, entrance).err().unwrap_or_default();
+            write_text(buf, cap, &why)
+        })
+    }
 }

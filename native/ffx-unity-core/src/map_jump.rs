@@ -371,6 +371,23 @@ pub fn check_target(map: i32, entrance: i32) -> Result<(u16, u8), String> {
     Ok((m, e))
 }
 
+/// Lane B614: [`check_target`] for a target a mod names, which may be another player's word: no title, opening or
+/// attract room either, and only an entrance the room's own event script has (`entrances`: `Classic::room_entrances`;
+/// the game takes entrance 0 for one past the table). Without the archive nothing can be checked, so nothing is allowed.
+pub fn check_mod_target(map: i32, entrance: i32, entrances: Option<&[u16]>) -> Result<(u16, u8), String> {
+    let (room, at) = check_target(map, entrance)?;
+    if matches!(u32::from(room), TITLE_MAP | OPENING_MAP | ATTRACT_MAP) {
+        return Err(format!("room {room} is a title or opening screen"));
+    }
+    let Some(entrances) = entrances else {
+        return Err("the game's rooms cannot be checked now".into());
+    };
+    if usize::from(at) >= entrances.len() {
+        return Err(format!("room {room} has no entrance {at} (it has {})", entrances.len()));
+    }
+    Ok((room, at))
+}
+
 /// Validates the live field gate.
 pub fn check_gate(gate: &GateState) -> Result<(), &'static str> {
     if !gate.observed || gate.current_map == 0 {
@@ -806,5 +823,26 @@ mod tests {
         assert!(rooms >= 250, "expected >= 250 rooms, got {rooms}");
         assert!(total >= 200, "expected >= 200 exits, got {total}");
         assert!(always + story > 0, "expected analyzed open/story exits");
+    }
+
+    #[test]
+    fn a_mod_goes_to_a_playable_rooms_own_entrances_only() {
+        let three = [70u16, 70, 70];
+        assert_eq!(check_mod_target(70, 0, Some(&three)), Ok((70, 0)));
+        assert_eq!(check_mod_target(70, 2, Some(&three)), Ok((70, 2)));
+        assert_eq!(check_mod_target(70, 3, Some(&three)).unwrap_err(), "room 70 has no entrance 3 (it has 3)");
+        assert_eq!(check_mod_target(323, 0, Some(&[])).unwrap_err(), "room 323 has no entrance 0 (it has 0)");
+        for room in [TITLE_MAP, OPENING_MAP, ATTRACT_MAP] {
+            let why = check_mod_target(room.cast_signed(), 0, Some(&three)).unwrap_err();
+            assert_eq!(why, format!("room {room} is a title or opening screen"));
+        }
+        assert!(check_mod_target(i32::from(ROOM_SOFT_RESET), 0, Some(&three)).unwrap_err().contains("soft reset"));
+        for room in ROOM_CRASH_NO_NAME.iter().chain(ROOM_HANG_NO_FILE) {
+            assert!(check_mod_target(i32::from(*room), 0, Some(&three)).is_err(), "room {room}");
+        }
+        for (room, entrance) in [(-1, 0), (402, 0), (i32::MAX, 0), (70, -1), (70, 256), (70, i32::MIN)] {
+            assert!(check_mod_target(room, entrance, Some(&three)).is_err(), "room {room} entrance {entrance}");
+        }
+        assert_eq!(check_mod_target(70, 0, None).unwrap_err(), "the game's rooms cannot be checked now");
     }
 }

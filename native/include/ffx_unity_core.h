@@ -457,5 +457,9 @@ int32_t ffxu_encounters_status(ffxu_game *g, ffxu_encounters_state *out);
  * or without the archive, else "ready", "map" (the encounter map, 0 for a room without random battles) and "groups",
  * each "map" (its battle map word), "rate", "level" and "formations" ("id", "weight" of the roll's pick now). */
 int32_t ffxu_encounter_zone(ffxu_game *g, int32_t room, char *buf, uint32_t cap);
+/* Takes the player to (room, entrance) at the next frame boundary, for a mod: ffxu_request_map_jump's checks, no title
+ * or opening room, and only an entrance the room's own event script has. 0 (empty text) when asked for, else the UTF-8
+ * length of the reason why not, -1 on an error. */
+int32_t ffxu_field_warp(ffxu_game *g, int32_t room, int32_t entrance, char *buf, uint32_t cap);
 
 #endif

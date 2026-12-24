@@ -1,6 +1,7 @@
 // FFXU (lane B614, mp-encounters): mod API 63 — `ffxu.encounters`: whether random battles can come, a mod's wish for none,
-// and its wish to hold one for a moment before it starts (`encounter_roll` tells it). Two keys open what changes the game: the mod asks (`shared_battle = true` in mod.toml, which needs `net = true`)
-// and the player allows (Settings › Mods › "Allow network mods").
+// its wish to hold one for a moment before it starts (`encounter_roll` tells it), and a room's formations; and
+// `ffxu.field.warp`. Two keys open what changes the game: the mod asks (`shared_battle = true` in mod.toml, which needs
+// `net = true`) and the player allows (Settings › Mods › "Allow network mods").
 //
 // The game's own switch is never written: the runtime says each frame what the running mods want, and the native side
 // (native/ffx-unity-core/src/encounter_gate.rs) answers the game's roll with it. So nothing has to be put back when a mod
@@ -37,13 +38,15 @@ namespace FFXU.Modding
         void WantEncounters(bool off, bool hold);
         /// <summary>A room's random battles from the game's own tables, or null while they cannot be read.</summary>
         FfxGame.EncounterZone EncounterZone(int room);
+        /// <summary>Takes the player to a room, natively checked. Null when asked for, else why not.</summary>
+        string FieldWarp(int room, int entrance);
     }
 
     public sealed partial class ModHost
     {
         public const string SharedNotAsked = "the mod's mod.toml does not say shared_battle = true";
         public const string NoSuchRoom = "there is no such room";
-        public const string EncountersMissing = "random battles cannot be steered here";
+        public const string EncountersMissing = "the game cannot be steered here";
         private const string NoGame = "the game is not running";
 
         public sealed partial class Mod
@@ -86,6 +89,44 @@ namespace FFXU.Modding
         private static bool OnOff(CallbackArguments a, string what) =>
             a.Count > 0 && a[0].Type == DataType.Boolean ? a[0].Boolean
                 : throw new ScriptRuntimeException("ffxu.encounters." + what + ": takes true or false");
+
+        /// <summary>Adds API 63's call to the <c>ffxu.field</c> table before it is sealed.</summary>
+        private void Api63Field(Mod m, Table field) =>
+            field.Set("warp", DynValue.NewCallback((c, a) => { m.Budget.Charge(64); return FieldWarp(m, a); }, "warp"));
+
+        /// <summary>
+        /// <c>ffxu.field.warp(room, entrance)</c>: true when the game was asked for the room, or false and why not. What the
+        /// player is in the middle of (<c>ffxu.state.scene</c>) is refused here, since FFXU's own menus, movies and loading
+        /// screen are nothing the game knows; the room, the entrance and the game's state are checked natively
+        /// (<c>ffxu_field_warp</c>), as they may be another player's word.
+        /// </summary>
+        private DynValue FieldWarp(Mod m, CallbackArguments a)
+        {
+            double room = WarpNumber(a, 0, null), entrance = WarpNumber(a, 1, 0);
+            string refused = EncountersRefusal(m) ?? WarpBusy();
+            if (refused != null) return Answer(refused);
+            if (!(room >= 0 && room < RoomCount) || Math.Floor(room) != room) return Answer(NoSuchRoom);
+            if (!(entrance >= 0 && entrance <= byte.MaxValue) || Math.Floor(entrance) != entrance) return Answer("there is no such entrance");
+            return Answer(((IModEncounters)_services).FieldWarp((int)room, (int)entrance));
+        }
+
+        private static double WarpNumber(CallbackArguments a, int at, double? missing) =>
+            a.Count > at && a[at].Type == DataType.Number ? a[at].Number
+                : missing is { } value && (a.Count <= at || a[at].IsNil()) ? value
+                : throw new ScriptRuntimeException("ffxu.field.warp: takes a room number and an entrance number");
+
+        /// <summary>What the player is in the middle of, or null when free to act.</summary>
+        private string WarpBusy()
+        {
+            int bits = _state.SceneBits;
+            if (bits < 0 || (bits & ModScene.NoPlayer) != 0) return "there is no player character";
+            if ((bits & ModScene.Battle) != 0) return "in a battle";
+            if ((bits & ModScene.Loading) != 0) return "a room is loading";
+            if ((bits & ModScene.Menu) != 0) return "a menu is open";
+            if ((bits & ModScene.Dialog) != 0) return "somebody is talking";
+            if ((bits & ModScene.Cutscene) != 0) return "in a cutscene";
+            return _state.Paused ? "the game is paused" : null;
+        }
 
         /// <summary>true, or false and who says no, or nil and why nobody can tell.</summary>
         private DynValue EncountersEnabled(Mod m)

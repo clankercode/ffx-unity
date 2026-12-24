@@ -1054,6 +1054,26 @@ impl Game {
         })
     }
 
+    /// Lane B614: takes the player to (`room`, `entrance`) for a mod, at the next frame boundary, or why not. The target
+    /// is checked against the room's own entrance table, and the field's state as it stands now: a mod asks once, on its
+    /// player's choice, so there is no gate read ahead for it (`map_jump::cached_gate`). The job checks both again.
+    pub(crate) fn field_warp(&mut self, room: i32, entrance: i32) -> Result<(), String> {
+        let entrances = u16::try_from(room).ok().and_then(|r| crate::classic::classic().room_entrances(r));
+        let (map, entrance) = crate::map_jump::check_mod_target(room, entrance, entrances.as_deref().map(Vec::as_slice))?;
+        let Some(shared) = self.shared().filter(|_| self.running()) else {
+            return Err(self.not_running_reason().into());
+        };
+        if self.is_paused() {
+            return Err("cannot warp while the game is paused".into());
+        }
+        crate::map_jump::check_gate(&crate::map_jump::read_gate(shared.arena()))?;
+        if self.enqueue_boundary_job(move |exec| crate::map_jump::execute_on_game_thread(exec, map, entrance)) {
+            Ok(())
+        } else {
+            Err(self.error.clone())
+        }
+    }
+
     /// Live save-file fields for the room graph's visited, current, and airship-unlock indicators
     /// (lane B137). Read on demand from `g_SaveData`; zero per-frame cost when the graph is closed.
     pub(crate) fn room_graph_save_state(&self) -> Option<String> {

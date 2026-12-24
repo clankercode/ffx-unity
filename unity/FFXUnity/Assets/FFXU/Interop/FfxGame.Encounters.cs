@@ -43,6 +43,9 @@ namespace FFXU.Interop
         [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         private static extern int ffxu_encounter_zone(IntPtr g, int room, [Out] byte[] buf, uint cap);
 
+        [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        private static extern int ffxu_field_warp(IntPtr g, int room, int entrance, [Out] byte[] buf, uint cap);
+
         /// <summary>A room's random battles (<c>ffxu_encounter_zone</c>).</summary>
         [Serializable]
         public sealed class EncounterZone
@@ -86,6 +89,18 @@ namespace FFXU.Interop
             if (_game == IntPtr.Zero || _noEncounters) return null;
             try { return Parse<EncounterZone>(ReadText((b, n) => ffxu_encounter_zone(_game, room, b, n))) is { ready: true } z ? z : null; }
             catch (EntryPointNotFoundException) { _noEncounters = true; return null; }
+        }
+
+        /// <summary>
+        /// Takes the player to entrance <paramref name="entrance"/> of room <paramref name="room"/> for a mod. Null when asked
+        /// for, else why not: <see cref="MapJumpRefusal"/>'s reasons, a title or opening room, or an entrance the room's own
+        /// event script does not have.
+        /// </summary>
+        public string? FieldWarp(int room, int entrance)
+        {
+            if (_game == IntPtr.Zero) return "game is not running";
+            try { return ReadText((b, n) => ffxu_field_warp(_game, room, entrance, b, n)) is { Length: > 0 } why ? why : null; }
+            catch (EntryPointNotFoundException) { return "this FFXU's native library is older"; }
         }
 
         /// <summary>The game's switches as they stand, and the wish. False without a running game or with an older native

@@ -2539,6 +2539,10 @@ namespace FFXU.Modding
         public FfxGame.EncounterZone EncounterZone(int room) =>
             GameHost.Instance is { Started: true, Game: { } game } ? game.EncounterZoneOf(room) : null;
 
+        /// <summary>API 63 (lane B614): takes the player to a room, natively checked. Null when asked for, else why not.</summary>
+        public string FieldWarp(int room, int entrance) =>
+            GameHost.Instance is { Started: true, Game: { } game } ? game.FieldWarp(room, entrance) : "the game is not running";
+
         /// <summary>API 63 (lane B614): what the running mods want of random battles, for the next frames.</summary>
         public void WantEncounters(bool off, bool hold) =>
             GameHost.Instance?.Game?.WantEncounters((off ? FfxGame.EncountersOff : 0) | (hold ? FfxGame.EncountersHold : 0));
