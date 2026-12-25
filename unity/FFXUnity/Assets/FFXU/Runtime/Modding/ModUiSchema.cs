@@ -86,6 +86,13 @@ namespace FFXU.Modding
         /// <summary>The field given by this name, or null. One given by its place has a name only for the messages.</summary>
         public ModUiField Named(string name) => name != null && _named.TryGetValue(name, out var f) ? f : null;
 
+        /// <summary>The same with those given by their place: <c>ui.set</c> names every field.</summary>
+        internal ModUiField Any(string name)
+        {
+            foreach (var f in List) if (string.Equals(f.Name, name, StringComparison.Ordinal)) return f;
+            return null;
+        }
+
         internal bool HasPosition(int position)
         {
             foreach (var f in List) if (f.Position == position) return true;
@@ -126,6 +133,10 @@ namespace FFXU.Modding
         internal string Holds;
         /// <summary>The field that holds its rows (tabs, options), and the one that picks one of them; null for none.</summary>
         internal ModUiField Rows, Pick;
+        /// <summary>The field a plain value of <c>ui.set</c> is for; null when the kind has none (a section takes two: <see cref="ModUiSpecCheck.CheckSet"/>).</summary>
+        internal string Main;
+
+        internal ModUiKindSpec Sets(string main) { Main = main; return this; }
 
         internal ModUiKindSpec With(string rows, string pick = null)
         {
@@ -252,32 +263,32 @@ namespace FFXU.Modding
         private static readonly ModUiKindSpec[] KindList =
         {
             new ModUiKindSpec(ModUiKind.Text, "text", Text("text", LongText).At(2), Number("size", 0, 512), Color(), Flag("bold"), Align(),
-                OneOf("role", "heading", "note", "good", "warn", "muted"), Flag("wrap")),
-            new ModUiKindSpec(ModUiKind.Row, "row", Label(), Text("value").At(3), Number("size", 0, 512), Color(), Flag("bold"), Flag("highlight")),
-            new ModUiKindSpec(ModUiKind.Bar, "bar", Number("fill", 0, 1).At(2), Text("label"), Text("value"), Color(), Number("height", 0, 512)),
-            new ModUiKindSpec(ModUiKind.Image, "image", Text("file").At(2), Number("height", 0, 512), Number("width", 0, 1024)),
-            new ModUiKindSpec(ModUiKind.Button, "button", Label(), OneOf("role", "primary", "danger"), Color(), Handler("on_click")) { Pressed = true },
+                OneOf("role", "heading", "note", "good", "warn", "muted"), Flag("wrap")).Sets("text"),
+            new ModUiKindSpec(ModUiKind.Row, "row", Label(), Text("value").At(3), Number("size", 0, 512), Color(), Flag("bold"), Flag("highlight")).Sets("value"),
+            new ModUiKindSpec(ModUiKind.Bar, "bar", Number("fill", 0, 1).At(2), Text("label"), Text("value"), Color(), Number("height", 0, 512)).Sets("fill"),
+            new ModUiKindSpec(ModUiKind.Image, "image", Text("file").At(2), Number("height", 0, 512), Number("width", 0, 1024)).Sets("file"),
+            new ModUiKindSpec(ModUiKind.Button, "button", Label(), OneOf("role", "primary", "danger"), Color(), Handler("on_click")) { Pressed = true }.Sets("label"),
             new ModUiKindSpec(ModUiKind.List, "list", Array("rows", ListRow).At(2).Must(), Selected(), Handler("on_select")) { Pressed = true }
-                .With("rows", "selected"),
-            new ModUiKindSpec(ModUiKind.Space, "space", Number("height", 0, 400).At(2)),
+                .With("rows", "selected").Sets("selected"),
+            new ModUiKindSpec(ModUiKind.Space, "space", Number("height", 0, 400).At(2)).Sets("height"),
             new ModUiKindSpec(ModUiKind.Tabs, "tabs", Array("tabs", Tab).At(2).Must(), Text("selected", IdLength), OneOf("style", "chips"),
-                Handler("on_click")) { Pressed = true }.With("tabs", "selected"),
+                Handler("on_click")) { Pressed = true }.With("tabs", "selected").Sets("selected"),
             new ModUiKindSpec(ModUiKind.Section, "section", Label(), Flag("collapsed"), Text("hint"), Color(), Number("max_height", 0, 900),
                 Flag("stick_to_end"), Number("width", 0, 1024), Number("grow", 0, 100), Handler("on_toggle"), Items())
                 { Pressed = true, Holds = "a section holds items and lines" },
             new ModUiKindSpec(ModUiKind.Cards, "cards", Array("rows", Card).At(2).Must(), Selected(), Number("max_height", 0, 900), Handler("on_select"))
-                { Pressed = true }.With("rows", "selected"),
+                { Pressed = true }.With("rows", "selected").Sets("selected"),
             new ModUiKindSpec(ModUiKind.Table, "table", Array("columns", Column).At(2).Must(), Array("rows", TableRow).At(3).Must(), Number("size", 0, 512),
                 Number("max_height", 0, 900), Handler("on_select")) { Pressed = true }.With("rows"),
             new ModUiKindSpec(ModUiKind.Flow, "flow", new ModUiField("graph", ModUiFieldType.Table) { Inner = Graph }.At(2).Must()) { Pressed = true },
             new ModUiKindSpec(ModUiKind.TextInput, "text_input", Label(), Text("value", ModTextInput.MaxLength),
                 Text("placeholder", ModTextInput.PlaceholderLength), Number("max", 1, ModTextInput.MaxLength), Number("width", 0, 1024),
-                Flag("password"), Flag("focus"), Handler("on_change"), Handler("on_submit")) { Pressed = true, NeedsId = true },
-            new ModUiKindSpec(ModUiKind.Checkbox, "checkbox", Label(), Flag("value"), Handler("on_change")) { Pressed = true, NeedsId = true },
+                Flag("password"), Flag("focus"), Handler("on_change"), Handler("on_submit")) { Pressed = true, NeedsId = true }.Sets("value"),
+            new ModUiKindSpec(ModUiKind.Checkbox, "checkbox", Label(), Flag("value"), Handler("on_change")) { Pressed = true, NeedsId = true }.Sets("value"),
             new ModUiKindSpec(ModUiKind.Choice, "choice", Label(), Array("options", Option).Must(), Text("value", IdLength), Handler("on_change"))
-                { Pressed = true, NeedsId = true }.With("options", "value"),
+                { Pressed = true, NeedsId = true }.With("options", "value").Sets("value"),
             new ModUiKindSpec(ModUiKind.Number, "number", Label(), Number("value"), Number("min"), Number("max"), Number("step"), Flag("slider"),
-                Text("format", FormatLength), Handler("on_change")) { Pressed = true, NeedsId = true },
+                Text("format", FormatLength), Handler("on_change")) { Pressed = true, NeedsId = true }.Sets("value"),
             new ModUiKindSpec(ModUiKind.Line, "line", Align(), Items().Must()) { Holds = "a line holds single items" },
             new ModUiKindSpec(ModUiKind.Columns, "columns", Items().Must()) { Holds = "columns hold sections" },
         };
@@ -337,7 +348,7 @@ namespace FFXU.Modding
 
         // ---- a number's format ----------------------------------------------------------------------------------------------
 
-        private const int FormatLength = 32;
+        internal const int FormatLength = 32;
 
         /// <summary>Whether <paramref name="format"/> (as Lua's <c>string.format</c> takes it) shows one number and nothing
         /// else: <c>"%d%%"</c>, <c>"%.1f s"</c>. As Lua's: five flags at most, and two digits at most in a width and in a
@@ -441,6 +452,28 @@ namespace FFXU.Modding
     }
 
     /// <summary>
+    /// What a mod gave an item: its whole spec, or by <c>ui.set</c> a patch or the value of one field. The host reads all three
+    /// the same way; only in a whole spec does a field that is not there go back to what the kind has without it.
+    /// </summary>
+    internal readonly struct ModUiGiven
+    {
+        private readonly Table _table;
+        private readonly string _one;
+        private readonly DynValue _value;
+        internal readonly bool Whole;
+
+        internal ModUiGiven(Table table, bool whole) { _table = table; Whole = whole; _one = null; _value = null; }
+        internal ModUiGiven(string one, DynValue value) { _table = null; Whole = false; _one = one; _value = value; }
+
+        /// <param name="place">Where a whole spec has it (<see cref="ModUiField.Position"/>); 0 when it is by its name there too.</param>
+        internal DynValue Get(string name, int place = 0) =>
+            _table == null ? string.Equals(name, _one, StringComparison.Ordinal) ? _value : DynValue.Nil
+            : Whole && place > 0 ? _table.Get(place) : _table.Get(name);
+
+        internal DynValue Get(ModUiField f) => Get(f.Name, f.Position);
+    }
+
+    /// <summary>
     /// Checks a whole spec against <see cref="ModUiSchema"/> and changes nothing, so the host applies a good one and a bad one
     /// leaves the window as it was. It is meant to be kept and used again: the same good spec costs no allocation.
     /// </summary>
@@ -458,10 +491,14 @@ namespace FFXU.Modding
         // where the check is, for a message: the window, its item, an element of that, an element of the element
         private string _window, _itemId, _word, _word2;
         private int _item, _index, _index2;
+        /// <summary>It is <c>ui.set</c> that is checked: there every field has its name, those a spec gives by their place too.</summary>
+        private bool _set;
         private bool _graphCut;
         // the rows of the item being checked: the field that holds them, how many the host reads, and how many it does not
         private ModUiField _rows;
         private int _read, _cut;
+        /// <summary>How many columns the table being checked has: what of a row is past them is not drawn.</summary>
+        private int _columns;
 
         /// <summary>The mod's budget, which pays for the work: a spec can name one large table many times over. Null: free.</summary>
         public ModBudget Budget;
@@ -500,9 +537,105 @@ namespace FFXU.Modding
             return ModUiConfirm.TitleOf(TextOf(spec.Get("title"))).Length > 0 || Fail("'title' is blank");
         }
 
+        // ---- ui.set -----------------------------------------------------------------------------------------------------------
+
+        /// <summary>How many of the rows <see cref="CheckSet"/> was given are past what the host reads.</summary>
+        internal int Cut => _cut;
+
+        /// <summary>
+        /// Checks <c>ui.set(window, id, value)</c> for the item at <paramref name="index"/>: a table with a first element, or an
+        /// empty one, is its rows; any other table is a patch by the spec's own field names; anything else is its value. What a
+        /// spec only has told (a pick that is not there) is refused here: the mod asked for this one thing.
+        /// </summary>
+        internal bool CheckSet(string window, int index, ModItem item, DynValue v, ModUiUnknownFields unknown, out ModUiGiven given)
+        {
+            Begin(window, unknown);
+            _set = true;
+            _item = index + 1;
+            _itemId = item.Id;
+            Budget?.Charge(8);
+            var kind = ModUiSchema.Of((ModUiKind)item.Kind);
+            _rows = kind.Rows;
+            _read = _cut = 0;
+            _columns = item.Columns.Count;
+            // (a patch may name its rows before its columns)
+            if (kind.Kind == ModUiKind.Table && v.Type == DataType.Table && v.Table.Get("columns") is { Type: DataType.Table } columns)
+                _columns = Math.Min(columns.Table.Length, ModUiSchema.Column.Most);
+            bool good = Form(kind, v, out given) && CheckGiven(kind, item, given);
+            _elementIds.Clear();
+            return good;
+        }
+
+        private bool Form(ModUiKindSpec kind, DynValue v, out ModUiGiven given)
+        {
+            given = default;
+            if (v.IsNil()) return Fail("there is nothing to set");
+            if (v.Type != DataType.Table)
+            {
+                string one = kind.Kind == ModUiKind.Section ? v.Type == DataType.Boolean ? "collapsed" : "label" : kind.Main;
+                if (one == null) return Fail($"{A(kind)} takes no plain value{(kind.Rows != null ? ", but rows or a table like { disabled = true }" : "")}");
+                given = new ModUiGiven(one, v);
+                return CheckValue(kind.Fields.Any(one), v);
+            }
+            var t = v.Table;
+            if (t.Length > 0 || !(t.NextKey(DynValue.Nil) is { } first) || first.Key.IsNil())
+            {
+                if (kind.Holds != null) return Fail("its 'items' come with ui.window");
+                if (kind.Rows == null) return Fail($"{A(kind)} has no rows");
+                given = new ModUiGiven(kind.Rows.Name, v);
+                return CheckValue(kind.Rows, v);
+            }
+            if (kind.Kind == ModUiKind.Flow && !t.Get("nodes").IsNil())
+            {
+                given = new ModUiGiven("graph", v);
+                return CheckValue(kind.Fields.Any("graph"), v);
+            }
+            given = new ModUiGiven(t, whole: false);
+            long walked = 0;
+            for (var pair = t.NextKey(DynValue.Nil); pair is { } p && !p.Key.IsNil(); pair = t.NextKey(p.Key))
+            {
+                walked++;
+                var f = p.Key.Type == DataType.String ? kind.Fields.Any(p.Key.String) : null;
+                if (f == null) return Fail($"{A(kind)} has no field '{Shown(p.Key.ToPrintString())}'");
+                if (f.Type == ModUiFieldType.Items) return Fail("its 'items' come with ui.window");
+                if (f.Type == ModUiFieldType.Id) return Fail("its 'id' stays what the spec said");
+                if (!CheckValue(f, p.Value)) return false;
+            }
+            Budget?.Charge(walked);
+            return true;
+        }
+
+        private static string A(ModUiKindSpec kind) => (kind.Kind == ModUiKind.Image ? "an " : "a ") + kind.Name;
+
+        /// <summary>What the fields must be together, those that were not given being what the item has.</summary>
+        private bool CheckGiven(ModUiKindSpec kind, ModItem item, in ModUiGiven given)
+        {
+            bool rows = kind.Rows != null && !given.Get(kind.Rows).IsNil();
+            if (kind.Kind == ModUiKind.Choice && rows && _read == 0) return Fail("'options' needs an option");
+            if (kind.Kind == ModUiKind.Table && given.Get("columns", 2) is { Type: DataType.Table } columns && columns.Table.Length == 0)
+                return Fail("'columns' needs a column");
+            if (kind.Pick != null && !given.Get(kind.Pick).IsNil())
+            {
+                var v = given.Get(kind.Pick);
+                if (NoNumber(v)) return Fail($"{Called(kind.Pick)} must be the id of one of its {kind.Rows.Each.Word}s");
+                int count = rows ? _read : item.RowIds.Count;
+                bool there = kind.Pick.Type == ModUiFieldType.Selected && v.Type == DataType.Number ? v.Number >= 0 && v.Number < count + 1.0
+                    : !rows ? item.RowIds.Contains(TextOf(v))
+                    : _elementIds.Contains(TextOf(v)) || kind.Kind == ModUiKind.Tabs && TabByNumber(given.Get(kind.Rows).Table, TextOf(v));
+                if (!there) return Fail($"there is no {kind.Rows.Each.Word} '{Shown(TextOf(v))}'");
+            }
+            return kind.Kind switch
+            {
+                ModUiKind.Image => CheckImage(given.Get("file", 2)),
+                ModUiKind.Number => CheckNumber(given, item),
+                _ => true,
+            };
+        }
+
         private void Begin(string window, ModUiUnknownFields unknown)
         {
             Clear();
+            _set = false;
             Error = null;
             _unknown = unknown;
             _window = window;
@@ -518,16 +651,18 @@ namespace FFXU.Modding
             if (!CheckFields(spec, ModUiSchema.Window, first: 0)) return false;
             bool bare = On(spec, "bare"), title = HasText(spec.Get("title"));
             var setting = spec.Get("close_setting");
+            // a preset turns the [×] on, and the spec may still say no
+            bool closable = spec.Get("closable").IsNil() ? !spec.Get("preset").IsNil() : On(spec, "closable");
             if (!setting.IsNil())
             {
                 if (!SettingKey(TextOf(setting)))
                     return Fail("'close_setting' must be the key of one of the mod's bool settings (letters, digits, _ and -)");
-                if (bare || !title || !(On(spec, "closable") || !spec.Get("preset").IsNil()))
+                if (bare || !title || !closable)
                     return Fail("'close_setting' needs a [×]: a title and closable = true, on a window that is not bare");
             }
             if (On(spec, "resizable"))
             {
-                if (bare || !title || NumberOf(spec, ModUiSchema.Window, "follow", -1) >= 0)
+                if (bare || !title || (int)NumberOf(spec, ModUiSchema.Window, "follow", -1) >= 0)
                     return Fail("'resizable' needs a title, on a window that is not bare and does not follow a battler");
                 if (NumberOf(spec, ModUiSchema.Window, "min_width", 96) > NumberOf(spec, ModUiSchema.Window, "max_width", 1600))
                     return Fail("'min_width' must not be over 'max_width'");
@@ -602,11 +737,9 @@ namespace FFXU.Modding
                 case ModUiKind.Table:
                     return t.Get(2).Table.Length > 0 || Fail("value 2 (its columns) needs a column");
                 case ModUiKind.Image:
-                    string file = TextOf(t.Get(2));
-                    string refused = file.Length > 0 ? ImageRefused?.Invoke(file) : null;
-                    return refused == null || Fail(refused);
+                    return CheckImage(t.Get(2));
                 case ModUiKind.Number:
-                    return CheckNumber(t);
+                    return CheckNumber(new ModUiGiven(t, whole: true), null);
                 default:
                     return true;
             }
@@ -631,29 +764,53 @@ namespace FFXU.Modding
             if (NoNumber(v)) return Fail($"{Called(pick)} must be the id of one of its {word}s"); // as text it would be "nan"
             // a list's row may be named by its number; 0 is none
             bool there = pick.Type == ModUiFieldType.Selected && v.Type == DataType.Number ? v.Number >= 0 && v.Number < _read + 1.0
-                : _elementIds.Contains(TextOf(v));
+                : _elementIds.Contains(TextOf(v)) || kind.Kind == ModUiKind.Tabs && TabByNumber(t.Get(kind.Rows.Position).Table, TextOf(v));
             if (!there && _unknown != null && _unknown.First(_window, pick, _itemId, 0))
                 _unknown.Tell($"{Where()}: {Called(pick)}: there is no {word} '{Shown(TextOf(v))}'{(_cut > 0 ? $" among the {_read} that are read" : "")}");
             return true;
         }
 
-        private bool CheckNumber(Table t)
+        /// <summary>A tab without an id has its number as its id (<c>ModHost.ReadTabs</c>), and <c>on_click</c> hands that back.</summary>
+        private bool TabByNumber(Table tabs, string id)
         {
-            if (!Finite(t, "value") || !Finite(t, "min") || !Finite(t, "max") || !Finite(t, "step")) return false;
-            var step = t.Get("step");
+            int at = 0;
+            foreach (char c in id)
+            {
+                if (c < '0' || c > '9' || c == '0' && at == 0) return false;
+                at = at * 10 + (c - '0');
+                if (at > _read) return false;
+            }
+            return at > 0 && tabs.Get(at).Table.Get("id").IsNil();
+        }
+
+        private bool CheckImage(DynValue v)
+        {
+            string file = TextOf(v);
+            string refused = file.Length > 0 ? ImageRefused?.Invoke(file) : null;
+            return refused == null || Fail(refused);
+        }
+
+        /// <param name="was">The number as it is, for a <c>ui.set</c> that names only some of the fields; null for a whole spec.</param>
+        private bool CheckNumber(in ModUiGiven given, ModItem was)
+        {
+            if (!Finite(given, "value") || !Finite(given, "min") || !Finite(given, "max") || !Finite(given, "step")) return false;
+            var step = given.Get("step");
             if (!step.IsNil() && step.Number <= 0) return Fail("'step' must be over 0");
-            var min = t.Get("min");
-            var max = t.Get("max");
-            bool range = !min.IsNil() && !max.IsNil();
-            if (range && min.Number >= max.Number) return Fail("'min' must be under 'max'");
-            if (On(t, "slider") && !range) return Fail("a slider needs 'min' and 'max'");
-            var format = t.Get("format");
+            var min = given.Get("min");
+            var max = given.Get("max");
+            double least = min.IsNil() ? was?.Min ?? double.NegativeInfinity : min.Number, most = max.IsNil() ? was?.Max ?? double.PositiveInfinity : max.Number;
+            // the two may be the same: "1 to the number you own", when the player owns one
+            if (least > most) return Fail("'min' must not be over 'max'");
+            var slider = given.Get("slider");
+            if ((slider.IsNil() ? was != null && was.Slider : slider.Boolean) && (double.IsInfinity(least) || double.IsInfinity(most)))
+                return Fail("a slider needs 'min' and 'max'");
+            var format = given.Get("format");
             return format.IsNil() || ModUiSchema.NumberFormat(TextOf(format)) || Fail("'format' must hold one number, like \"%d%%\" or \"%.1f\"");
         }
 
-        private bool Finite(Table t, string name)
+        private bool Finite(in ModUiGiven given, string name)
         {
-            var v = t.Get(name);
+            var v = given.Get(name);
             return v.Type != DataType.Number || !double.IsInfinity(v.Number) || Fail($"'{name}' must be a finite number");
         }
 
@@ -759,6 +916,7 @@ namespace FFXU.Modding
             var each = f.Each;
             if (each.OwnIds) _elementIds.Clear();
             int total = rows.Length, n = Math.Min(total, each.Most);
+            if (each == ModUiSchema.Column) _columns = n; // they come before the rows
             if (f == _rows) { _read = n; _cut = total - n; }
             if (total > n && FirstCut(each)) _unknown.Tell($"{Where()}: {Called(f)} has {total}, and only the first {n} are read");
             // an edge of a graph that was cut to the host's cap may name a node that is gone
@@ -793,8 +951,9 @@ namespace FFXU.Modding
             if (each.Cells != null)
             {
                 if (!CheckPlaces(t, each.Fields, null) || !CheckNamed(t, each.Fields)) return false;
-                int cells = Math.Min(t.Length, each.Cells.Most);
-                if (t.Length > cells && FirstCut(each.Cells)) _unknown.Tell($"{Where()}: has {t.Length} {each.Cells.Word}s, and only the first {cells} are read");
+                int cells = Math.Min(t.Length, each.Cells.Most), drawn = Math.Min(cells, _columns);
+                if (t.Length > drawn && drawn > 0 && FirstCut(each.Cells))
+                    _unknown.Tell($"{Where()}: has {t.Length} {each.Cells.Word}s, and only the first {(drawn == 1 ? "is" : drawn + " are")} read");
                 for (int i = 1; i <= cells; i++)
                 {
                     Enter(each.Cells.Word, i);
@@ -909,7 +1068,7 @@ namespace FFXU.Modding
             return b.ToString();
         }
 
-        private static string Called(ModUiField f) => f.Position > 0 ? $"value {f.Position} (its {f.Name})" : $"'{f.Name}'";
+        private string Called(ModUiField f) => f.Position > 0 && !_set ? $"value {f.Position} (its {f.Name})" : $"'{f.Name}'";
 
         /// <summary>A mod's own words in a message: one line of it, and not much.</summary>
         private static string Shown(string s, int most = 40)

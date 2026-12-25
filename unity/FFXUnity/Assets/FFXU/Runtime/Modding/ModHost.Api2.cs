@@ -150,6 +150,7 @@ namespace FFXU.Modding
 
         private DynValue Window(Mod m, CallbackArguments a)
         {
+            if (m.Manifest.Api >= UiApi) return Window66(m, a);
             UiCall(m, "window");
             string id = a.AsType(0, "window", DataType.String).String;
             if (id.Length == 0 || id.Length > 64) throw new ScriptRuntimeException("ffxu.ui.window: the id must be 1 to 64 characters");
@@ -182,8 +183,11 @@ namespace FFXU.Modding
             return true;
         }
 
-        private void ReadWindow(Mod m, ModWindow w, Table spec, bool added)
+        /// <summary>A window's own fields: its place, its size, its title and what its title bar does. At every API: at 66 the
+        /// whole spec was checked first (ModHost.Api66.Window.cs), so nothing here refuses it.</summary>
+        private void ReadFrame(Mod m, ModWindow w, Table spec, bool added)
         {
+            bool tool = m.Manifest.Api >= UiApi && !spec.Get("preset").IsNil(); // the one preset there is
             var anchor = (ModAnchor)Choice(spec, "anchor", AnchorNames, (int)ModAnchor.TopRight, new Where("ffxu.ui.window"));
             string area = Text(spec, "area", "safe");
             if (area != "safe" && area != "full") throw new ScriptRuntimeException("ffxu.ui.window: area must be \"safe\" or \"full\"");
@@ -200,10 +204,10 @@ namespace FFXU.Modding
             string title = Clip(Text(spec, "title", ""), TitleLength);
             // Lane B395: collapsible is mod API 24 (23 is lane B396's), additive like `bare` (API 10) and `style`
             // (API 21). A mod on an older API that passes it gets the window it always had.
-            bool collapsible = m.Manifest.Api >= 24 && !bare && title.Length > 0 && spec.Get("collapsible").CastToBool();
+            bool collapsible = m.Manifest.Api >= 24 && !bare && title.Length > 0 && Asked(spec, "collapsible", tool);
             bool collapsed = collapsible && spec.Get("collapsed").CastToBool();
             // Lane B421 (API 28): draggable title bar, remembered drag_x/drag_y, max_height, and on_move callback.
-            bool draggable = m.Manifest.Api >= 28 && !bare && follow < 0 && title.Length > 0 && spec.Get("draggable").CastToBool();
+            bool draggable = m.Manifest.Api >= 28 && !bare && follow < 0 && title.Length > 0 && Asked(spec, "draggable", tool);
             float maxHeight = m.Manifest.Api >= 28 ? (float)Clamp(Number(spec, "max_height", 0), 0, 1200) : 0f;
             var onMove = m.Manifest.Api >= 28 ? spec.Get("on_move") : DynValue.Nil;
             if (!onMove.IsNil() && onMove.Type != DataType.Function && onMove.Type != DataType.ClrFunction)
@@ -229,8 +233,9 @@ namespace FFXU.Modding
             if (!onFold.IsNil() && onFold.Type != DataType.Function && onFold.Type != DataType.ClrFunction)
                 throw new ScriptRuntimeException("ffxu.ui.window: on_fold must be a function");
             // Lane B422 (API 35): the window's [×] with on_close, and its place remembered across closes (remember).
-            bool closable = m.Manifest.Api >= 35 && !bare && title.Length > 0 && spec.Get("closable").CastToBool();
-            bool remember = m.Manifest.Api >= 35 && draggable && spec.Get("remember").CastToBool();
+            bool closable = m.Manifest.Api >= 35 && !bare && title.Length > 0 && Asked(spec, "closable", tool);
+            // (API 66: a window that only folds or is resized may remember that)
+            bool remember = m.Manifest.Api >= 35 && (draggable || m.Manifest.Api >= UiApi) && Asked(spec, "remember", tool);
             var onClose = m.Manifest.Api >= 35 ? spec.Get("on_close") : DynValue.Nil;
             if (!onClose.IsNil() && onClose.Type != DataType.Function && onClose.Type != DataType.ClrFunction)
                 throw new ScriptRuntimeException("ffxu.ui.window: on_close must be a function");
@@ -380,7 +385,14 @@ namespace FFXU.Modding
                 if (w.Collapsed != collapsed) { w.Collapsed = collapsed; w.LayoutDirty = true; }
                 if (remember) RememberFold(m.Id, w.Id, collapsed, collapsed); // the mod's own ask is what a reopen compares with
             }
+        }
 
+        private static bool Asked(Table spec, string name, bool none) { var v = spec.Get(name); return v.IsNil() ? none : v.CastToBool(); }
+
+        private void ReadWindow(Mod m, ModWindow w, Table spec, bool added)
+        {
+            ReadFrame(m, w, spec, added);
+            bool bare = w.Bare;
             var items = spec.Get("items");
             if (!items.IsNil() && items.Type != DataType.Table) throw new ScriptRuntimeException("ffxu.ui.window: items must be a table");
             int n = items.IsNil() ? 0 : items.Table.Length;
@@ -538,22 +550,30 @@ namespace FFXU.Modding
         /// <summary>The image's full path, inside the mod's folder and a valid .png of at most 1 MiB and 1024×1024 px; else an error.</summary>
         private static string ImagePath(Mod m, string file, Where where)
         {
-            if (file.Length == 0) return "";
+            string refused = ImageRefused(m, file, out string path);
+            return refused == null ? path : throw new ScriptRuntimeException($"{where.Format()}: {refused}");
+        }
+
+        /// <summary>Why the host cannot draw this picture; null when it can (then <paramref name="path"/> is the file; "" for no picture).</summary>
+        private static string ImageRefused(Mod m, string file, out string path)
+        {
+            path = "";
+            if (file.Length == 0) return null;
             m.Budget.Charge(1024);
             if (!file.EndsWith(".png", StringComparison.OrdinalIgnoreCase) || file.Length > 200 || file.IndexOf('\0') >= 0
                 || Path.IsPathRooted(file) || file.Contains(":") || file.StartsWith("/", StringComparison.Ordinal) || file.StartsWith("\\", StringComparison.Ordinal))
-                throw new ScriptRuntimeException($"{where.Format()}: '{file}' is not a .png file inside the mod's folder");
+                return $"'{file}' is not a .png file inside the mod's folder";
             foreach (var part in file.Split('/', '\\'))
-                if (part.Length == 0 || part == "." || part == "..") throw new ScriptRuntimeException($"{where.Format()}: '{file}' is not a .png file inside the mod's folder");
-            string path = Path.Combine(m.Folder, file.Replace('/', Path.DirectorySeparatorChar));
-            if (!File.Exists(path)) throw new ScriptRuntimeException($"{where.Format()}: {file} is missing");
-            if (!IsInsideFolder(m.Folder, path)) throw new ScriptRuntimeException($"{where.Format()}: {file} points outside the mod's folder");
+                if (part.Length == 0 || part == "." || part == "..") return $"'{file}' is not a .png file inside the mod's folder";
+            string full = Path.Combine(m.Folder, file.Replace('/', Path.DirectorySeparatorChar));
+            if (!File.Exists(full)) return $"{file} is missing";
+            if (!IsInsideFolder(m.Folder, full)) return $"{file} points outside the mod's folder";
             try
             {
-                if (new FileInfo(path).Length > ImageBytes) throw new ScriptRuntimeException($"{where.Format()}: {file} is over 1 MiB");
+                if (new FileInfo(full).Length > ImageBytes) return $"{file} is over 1 MiB";
                 var header = new byte[24];
                 int read = 0;
-                using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                using (var fs = new FileStream(full, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
                     while (read < header.Length)
                     {
                         int got = fs.Read(header, read, header.Length - read);
@@ -561,13 +581,14 @@ namespace FFXU.Modding
                         read += got;
                     }
                 if (!CheckPngHeader(header, read, out string pngError))
-                    throw new ScriptRuntimeException($"{where.Format()}: {file} {pngError}");
+                    return $"{file} {pngError}";
             }
             catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
             {
-                throw new ScriptRuntimeException($"{where.Format()}: {file}: {e.Message}");
+                return $"{file}: {e.Message}";
             }
-            return path;
+            path = full;
+            return null;
         }
 
         /// <summary>Validates a PNG's 8-byte signature and IHDR dimensions (1..1024 px) before decoding, stopping
@@ -591,6 +612,7 @@ namespace FFXU.Modding
 
         private DynValue SetItem(Mod m, CallbackArguments a)
         {
+            if (m.Manifest.Api >= UiApi) return Set66(m, a);
             UiCall(m, "set");
             string windowId = a.AsType(0, "set", DataType.String).String;
             string itemId = a.AsType(1, "set", DataType.String).String;
@@ -602,6 +624,11 @@ namespace FFXU.Modding
         /// answered true to anything and changed nothing; a word for a list, a table or a chart stopped the mod).</summary>
         public bool SetItemValue(Mod m, string windowId, string itemId, DynValue value)
         {
+            if (m.Manifest.Api >= UiApi)
+            {
+                _set66.Clear();
+                return Apply66(m, windowId, Plan66(m, windowId, itemId, value)) == null;
+            }
             var w = Find(m, windowId);
             if (w == null) return false;
             for (int i = 0; i < w.Count; i++)
@@ -691,6 +718,7 @@ namespace FFXU.Modding
         /// <paramref name="row"/> is 1-based. Runs its on_click or on_select under the event budget.</summary>
         public void Click(ModWindow w, int index, int row = 0)
         {
+            if (w.Modern) { Press66(w, index, row); return; }
             var m = Find(w.ModId);
             if (m == null || !m.Running || !m.Windows.Contains(w) || index < 0 || index >= w.Count) return;
             var item = w.Items[index];
@@ -702,19 +730,22 @@ namespace FFXU.Modding
             if (item.Handler == null) return;
             PlayerActs(m);
             PushState(m);
-            if (item.Kind == ModItemKind.List) { m.Args1[0] = DynValue.NewNumber(row); Invoke(m, item.Handler, m.Args1, EventBudgetMs, "on_select"); }
-            else Invoke(m, item.Handler, m.Args0, EventBudgetMs, "on_click");
+            if (item.Kind == ModItemKind.List) { m.Args1[0] = DynValue.NewNumber(row); InvokeByPlayer(m, item.Handler, m.Args1, "on_select"); }
+            else InvokeByPlayer(m, item.Handler, m.Args0, "on_click");
         }
 
         /// <summary>A key went down while the pointer was over window <paramref name="w"/> (which has on_key).</summary>
         public void WindowKey(ModWindow w, string key)
         {
             var m = Find(w.ModId);
-            if (m == null || !m.Running || !m.Windows.Contains(w) || w.OnKey == null) return;
+            if (m == null || !m.Running || !m.Windows.Contains(w) || !w.WantsKeys) return;
+            // API 66: a key the window names has its own handler; the others are on_key's
+            var fn = w.NamedKeys.Count > 0 && w.NamedKeys.TryGetValue(FFXU.Runtime.ModKeys.Parse(key), out var own) ? own : w.OnKey;
+            if (fn == null) return;
             PlayerActs(m);
             PushState(m);
             m.Args1[0] = DynValue.NewString(key ?? "");
-            Invoke(m, w.OnKey, m.Args1, EventBudgetMs, "on_key");
+            InvokeByPlayer(m, fn, m.Args1, "on_key");
         }
 
         /// <summary>A bound key (<c>ffxu.keys.bind</c>) went down: the <c>key</c> event, to its mod only.</summary>
@@ -738,7 +769,7 @@ namespace FFXU.Modding
             int n = list.Count;
             bool emptied = false; // a slot ffxu.off emptied before this dispatch (from any event's handler)
             for (int h = 0; h < n && m.Running; h++)
-                if (list[h] is { } fn) Invoke(m, fn, args, EventBudgetMs, EventNames[index]);
+                if (list[h] is { } fn) InvokeByPlayer(m, fn, args, EventNames[index]); // (only a bound key comes here)
                 else emptied = true;
             DropEmptied(m, list, emptied);
         }
