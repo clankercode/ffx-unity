@@ -191,7 +191,7 @@ alone, in a room of shared battles the host's is everybody's. Nobody has random 
   (`lib/ffxu_announce.lua`).
 - What others send is bounded a frame. The mod may be stopped after 20,000 steps in one call, and each of its five frame
   handlers has that budget for itself. The most that the tests saw: the core 17,900, visible fiends and Hunt 11,200, blitzball
-  duels 16,800, duels 9,800, scenes and Possess 15,000. The tests hold each to 18,000: floods in rooms of 8 and of 16,
+  duels 16,800, duels 10,300, scenes and Possess 15,000. The tests hold each to 18,000: floods in rooms of 8 and of 16,
   with chat and without, in and out of battles, a whole room walking through a door together, and a full room left and joined
   again. Of what waits to be read, only a member's newest update, link state and announce count, and only the room's newest
   settings and table of pings: a game that stood still for two minutes comes back to its room.
