@@ -223,7 +223,8 @@ function lobby:list_items(items)
   heading(items, "Rooms")
   if #self.cards == 0 then items[#items + 1] = { "text", "No open rooms.", color = "muted" }
   else
-    items[#items + 1] = { "cards", self.cards, id = "rooms", max_height = 220, selected = self.selected or 0,
+    -- (shorter where the kinds of rooms need a line: at 1280x720 the window is to fit whole, with a notice and all)
+    items[#items + 1] = { "cards", self.cards, id = "rooms", max_height = lobby.coop and 156 or 220, selected = self.selected or 0,
       on_select = function(i) self:select(i) end }
   end
   for _, r in ipairs(app.rooms) do

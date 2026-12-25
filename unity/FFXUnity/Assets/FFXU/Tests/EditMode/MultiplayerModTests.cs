@@ -1064,7 +1064,7 @@ function hear(id, payload) return announce:heard(room.members[id], payload) end
             l.Open();
             Check("Your name and colour", "Avatar");
             l.Connect();
-            Check("Rooms", "Join by code", "Create a Wander room");
+            Check("Rooms", "Join by code", "Create a room");
             l.Relay(Joined(), FakeRelay.ReplayDone(0));
             Check("Besaid", "Avatar");
         }
