@@ -114,6 +114,20 @@ pub unsafe extern "C" fn ffxu_battle_sync_drive_start(
     }
 }
 
+/// Lane B611 (mp-battle-api): begins a battle of this game's own by its label, on the player's own save, at the next frame
+/// boundary. 0 when accepted, else why not (`FFXU_BATTLE_REFUSED_*`).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_battle_sync_begin(g: *mut Game, label: u32, first_strike: i32) -> i32 {
+    let begun = unsafe {
+        with_game(g, |g| {
+            let shared = g.shared().filter(|_| g.running())?;
+            Some(battle_sync::begin_own(shared.arena(), label, first_strike, |job| g.enqueue_boundary_job(job)))
+        })
+    };
+    // a null handle and a panic are `None` too, never the 0 of a battle that was asked for
+    begun.unwrap_or(Err(Refusal::NoGame)).map_or_else(|why| why as i32, |()| 0)
+}
+
 /// Lane B606: holds the battles this game starts itself at the load barrier too (`on` not 0), or no longer. 1 when
 /// done, 0 while disarmed or without a game.
 #[unsafe(no_mangle)]
@@ -178,6 +192,50 @@ pub unsafe extern "C" fn ffxu_battle_sync_command(g: *mut Game, seq: u64, out: *
             let Some(c) = battle_sync::command(seq) else { return 0 };
             out.write(c);
             1
+        })
+    }
+}
+
+/// Lane B611 (mp-battle-api): whether this game keeps the rules of a shared battle (×1, no pause, no Supercharge) from now
+/// on, in every shared battle. 1 when done, 0 without a game.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_battle_sync_enforce(g: *mut Game, on: i32) -> i32 {
+    unsafe {
+        with_game(g, |_| {
+            battle_sync::enforce(on != 0);
+            1
+        })
+    }
+}
+
+/// Lane B611 (mp-battle-api): the digest of the commands, items, monster moves and auto-abilities in the game's memory
+/// ([`battle_sync::data_hash`]); 0 before the game has read them or without a game.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_battle_sync_data_hash(g: *mut Game) -> u32 {
+    unsafe {
+        with_game(g, |g| {
+            let Some(shared) = g.shared().filter(|_| g.running()) else { return 0 };
+            battle_sync::data_hash(&crate::battle::Overlay::new(shared.arena()))
+        })
+    }
+}
+
+/// Lane B611 (mp-battle-api): the moves of the monster in slot `actor` with their targets, up to `cap` of them into
+/// `out`. How many it has, -1 when no such monster fights, for a null `out` or without a game.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_battle_sync_fiend_moves(g: *mut Game, actor: u32, out: *mut battle_sync::FiendMove, cap: u32) -> i32 {
+    if g.is_null() || out.is_null() {
+        return -1;
+    }
+    unsafe {
+        with_game(g, |g| {
+            let Some(shared) = g.shared().filter(|_| g.running()) else { return -1 };
+            let Some(all) = battle_sync::fiend_moves(&mut crate::battle::Overlay::new(shared.arena()), actor) else { return -1 };
+            for (k, m) in all.iter().take(cap as usize).enumerate() {
+                // SAFETY: the caller passes `cap` writable moves, and `k < cap`.
+                out.add(k).write(*m);
+            }
+            all.len() as i32
         })
     }
 }

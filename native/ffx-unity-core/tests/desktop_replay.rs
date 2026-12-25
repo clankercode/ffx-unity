@@ -786,6 +786,7 @@ unsafe extern "C" {
     fn ffxu_battle_sync_arm(g: *mut Game, on: i32, rules: u32) -> i32;
     fn ffxu_battle_sync_start(g: *mut Game, out: *mut Start, block: *mut u8, cap: u32) -> i32;
     fn ffxu_battle_sync_status(g: *mut Game, out: *mut Status) -> i32;
+    fn ffxu_request_save_borrow(g: *mut Game, block: *const u8, len: u32, keep: u32) -> i32;
     fn ffxu_battle_sync_drive_start(g: *mut Game, s: *const Start, block: *const u8, len: u32, keep: u32) -> i32;
     fn ffxu_battle_sync_go(g: *mut Game) -> i32;
     fn ffxu_battle_sync_seats(g: *mut Game, owners: *const u8, count: u32) -> i32;
@@ -1101,6 +1102,8 @@ impl Play {
         seats[..0x12].fill(REMOTE);
         assert_eq!(unsafe { ffxu_battle_sync_seats(self.0, seats.as_ptr(), 0x1c) }, 1);
         let start = Start { rules: rules.into(), ..driven(s) };
+        // the player's own save first, as every guest must (lane B611)
+        assert_eq!(unsafe { ffxu_request_save_borrow(self.0, s.block.as_ptr(), BLOCK as u32, 0) }, 1);
         let said = unsafe { ffxu_battle_sync_drive_start(self.0, &start, s.block.as_ptr(), BLOCK as u32, 0) };
         assert_eq!(said, 0, "the drive refused the Start (rules {rules:#04x})");
         self.step_until(3000, "the driven battle's start", || {

@@ -177,7 +177,8 @@ int32_t ffxu_take_save_guard(ffxu_game *g, char *text, uint32_t capacity);
 int32_t ffxu_save_borrow_state(ffxu_game *g);
 /* What the borrow did since the last call, as a UTF-8 JSON array of objects
  * with a "kind": "refused" ("writer", "text" for the player), once per writer
- * and shared battle; "borrowed"; "restored" ("exit": win, flee, lost, reset,
+ * and shared battle; "borrowed"; "not_borrowed" ("text": why the borrow asked
+ * for did not happen); "restored" ("exit": win, flee, lost, reset,
  * ended, game over, title, load, devsave, abort, restore, no battle;
  * "differs": bytes unlike the player's own before the spoils, "room_changed",
  * "spoils" paid {"gil", "items" [[id, n]], "ap" [[character, n]]}, "errors").
@@ -189,7 +190,9 @@ int32_t ffxu_take_save_borrow_events(ffxu_game *g, char *text, uint32_t capacity
  * by itself at every end of the battle. keep: 1 the player's config word (not
  * its sphere grid kind, bits 14-15), 2 the player's names. 1 queued, 0 refused
  * (ffxu_last_error); then "save borrow: ..." or "err save borrow ..." in
- * ffxu_request_results. */
+ * ffxu_request_results. Requests of other kinds do not queue behind it: one
+ * for a battle or a battle party, made right after, can be served first. Wait
+ * for ffxu_save_borrow_state == 1 before making it. */
 int32_t ffxu_request_save_borrow(ffxu_game *g, const uint8_t *block, uint32_t len, uint32_t keep);
 /* The characters this player commands (bit 0 Tidus .. 6 Rikku); calls add up.
  * None: no spoils. Runs after the requests made before it, so it may follow
@@ -198,7 +201,8 @@ int32_t ffxu_request_save_borrow(ffxu_game *g, const uint8_t *block, uint32_t le
 int32_t ffxu_save_borrow_commanded(ffxu_game *g, uint32_t characters);
 /* The player's own block back without spoils: at the next boundary, or once a
  * running battle is over and every game menu is closed (the guard stays on
- * until then). 1 queued, 0 no game. */
+ * until then). After the battle's end it changes nothing: the block goes back
+ * by itself, with what was won. 1 queued, 0 no game. */
 int32_t ffxu_request_save_abort(ffxu_game *g);
 /* The same, paying these spoils instead of the measured ones: count items of
  * two words (id, amount 1..99), ap seven words (NULL: none). 1 queued, 0 refused. */
@@ -475,9 +479,9 @@ int32_t ffxu_battle_sync_events(ffxu_game *g, uint64_t after, ffxu_battle_event 
  * ffxu_battle_sync_drive_start: starts the battle start describes (scene, first_strike, encounter_a and _b,
  * rules, brnd, rnd, rnd2, rand_fixed; its other fields are ignored) at the next frame boundary. block
  * (block_len exactly FFXU_BATTLE_SYNC_BLOCK) is written over the live save block first, but for what keep
- * names; null plays on the live one. The player's own block is not kept here: ffxu_save_borrow's business. Nor is a
- * block refused while nothing is borrowed: lane B611 (mp-battle-api), which has both, does that. Until then the caller
- * borrows first.
+ * names; null plays on the live one. The player's own block is not kept here, so none starts without a borrow
+ * (ffxu_request_save_borrow) that is held and has had no battle yet: else REFUSED says NOT_BORROWED, with nothing
+ * written. The borrow counts from its frame boundary on, so wait for ffxu_save_borrow_state == 1.
  * Returns 0 when accepted, else FFXU_BATTLE_REFUSED_*. An accepted start can still fail: then a REFUSED event
  * says why (a), and the live block is as it was unless the game had already been asked (GAME after a START
  * request, REPLACED). */
@@ -493,6 +497,8 @@ int32_t ffxu_battle_sync_events(ffxu_game *g, uint64_t after, ffxu_battle_event 
 #define FFXU_BATTLE_REFUSED_PENDING 8   /* another driven start waits */
 #define FFXU_BATTLE_REFUSED_GAME 9      /* the game did not take it */
 #define FFXU_BATTLE_REFUSED_REPLACED 10 /* the game cancelled it, or started another battle instead */
+#define FFXU_BATTLE_REFUSED_NOT_BORROWED 11 /* the player's own save block is not kept */
+#define FFXU_BATTLE_REFUSED_NO_CONTROL 12 /* _begin only: a talk, a cutscene or an event's effect */
 #define FFXU_BATTLE_EVENT_REFUSED 5u    /* a driven start that became no battle: a is why */
 int32_t ffxu_battle_sync_drive_start(ffxu_game *g, const ffxu_battle_start *start, const uint8_t *block,
                                      uint32_t block_len, uint32_t keep);
@@ -590,6 +596,51 @@ int32_t ffxu_battle_sync_submit(ffxu_game *g, uint32_t battle, uint32_t turn, ui
                                 const uint8_t *block, uint32_t block_len, int32_t gil);
 int32_t ffxu_battle_sync_command(ffxu_game *g, uint64_t seq, ffxu_battle_command *out);
 
+/* Lane B611 (mp-battle-api): begins a battle of this game's own by its label (map << 16 | formation) at the next frame
+ * boundary, on the player's own save, as a random battle: a fiend's that a mod draws, say. first_strike: 0 nobody, 1 the
+ * party, 2 the monsters, -1 as the game rolls it (nothing is written then). From its START on it is any battle of this
+ * game's own: it waits at the load barrier under _hold(1), else it is played at once.
+ * Another player's doing may call for it at any moment, so the player must be free to act: not in a battle, a menu, a
+ * movie, a pause, a room change or a screen fade, nor in a talk, a cutscene or an event's effect. Refused too without the
+ * tap armed, for a label the game's own tables do not have (GAME), and while a driven start waits or another player's save
+ * is borrowed (PENDING).
+ * Returns 0 when accepted, else FFXU_BATTLE_REFUSED_*. All of it is looked at again at the boundary: then a REFUSED event
+ * says why not, as it does when the game drops the battle before it starts (REPLACED) or has no file for it (GAME). */
+int32_t ffxu_battle_sync_begin(ffxu_game *g, uint32_t label, int32_t first_strike);
+
+/* Lane B611: on != 0 makes this game keep the rules of a shared battle, from its asking (or, for a held one
+ * of this game's own, its start) to its end: the clock runs at x1 whatever ffxu_set_speed asked for (ffxu_speed still says
+ * that, ffxu_speed_running says 1), the PC port's speed booster and Supercharge are off, the game's own pause does not
+ * open, and ffxu_set_paused(1) is refused; a pause held already lets the game run until the battle is over. What the player
+ * had comes back with the battle's end or a disarm. Off by default and after a stop, for tests that step a battle by the
+ * pause. Returns 1, or 0 without a game. */
+int32_t ffxu_battle_sync_enforce(ffxu_game *g, int32_t on);
+
+/* Lane B611: a digest (FNV-1a 32) of the commands, monster moves, items and auto-abilities the game has in memory, without
+ * their references to text, so it is the same in every language. Two games with the same one have the same tables. 0
+ * before the game has read them, or without a game. */
+uint32_t ffxu_battle_sync_data_hash(ffxu_game *g);
+
+/* Lane B611: what the monster in slot actor (0x14..=0x1b) can do now, for a player who commands it: the moves in its
+ * record, at most FFXU_FIEND_MOVES, each with its choices of targets (a bit for each slot hit), as the game's cursor would
+ * offer them. Copies up to cap and returns how many there are; -1 when no such monster fights, for a null out or without
+ * a game. */
+#define FFXU_FIEND_MOVES 16u
+#define FFXU_FIEND_SCOPE_ONE 0u
+#define FFXU_FIEND_SCOPE_GROUP 1u
+#define FFXU_FIEND_SCOPE_SIDE 2u
+#define FFXU_FIEND_SCOPE_SELF 3u
+#define FFXU_FIEND_SCOPE_NONE 4u /* no target */
+typedef struct ffxu_fiend_move { /* 132 bytes */
+    uint32_t id;
+    uint32_t mp;      /* as the record says; a monster pays none */
+    uint32_t usable;  /* 1: it can be used now */
+    uint32_t scope;
+    uint32_t choices; /* how many of targets are filled */
+    uint32_t targets[FFXU_BATTLE_SEATS];
+} ffxu_fiend_move;
+int32_t ffxu_battle_sync_fiend_moves(ffxu_game *g, uint32_t actor, ffxu_fiend_move *out, uint32_t cap);
+
 /* Lane B614 (mp-encounters): random battles as a mod may steer them. The game's own switch (g_BattleEnable) is
  * never written: a wish for none is a veto on the roll, so the game's word holds again the moment it goes,
  * whatever a script did to it meanwhile. Story battles are never touched.
@@ -620,8 +671,8 @@ int32_t ffxu_encounters_status(ffxu_game *g, ffxu_encounters_state *out);
 int32_t ffxu_encounter_zone(ffxu_game *g, int32_t room, char *buf, uint32_t cap);
 /* Whether the game's own tables have the battle `label` (map << 16 | formation): 1 yes, 0 no, -1 when nobody can tell
  * (no running game, or its tables are not read yet). Ask it for every label another player sent, before a
- * battle is started by it: the game's own MsBattleLabelExe takes an unknown one without a word. (Nothing here starts
- * one yet: this is for the battle drive to come, lane B611.) */
+ * battle is started by it: the game's own MsBattleLabelExe takes an unknown one without a word.
+ * (ffxu_battle_sync_begin asks it itself.) */
 int32_t ffxu_battle_label_exists(ffxu_game *g, uint32_t label);
 /* Takes the player to (room, entrance) at the next frame boundary, for a mod: ffxu_request_map_jump's checks, no title,
  * opening or game over screen, none of the leftover rooms (0 to 2, 230, 240, 321, 352), not the dead end 365, and only an

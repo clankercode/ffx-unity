@@ -178,6 +178,7 @@ namespace FFXU.Modding
                 return DynValue.NewTuple(DynValue.False, DynValue.NewString("auto-battle API is not available"));
             if (on)
             {
+                if (BattleArmed) return Answer(BattleSharing); // lane B611: the other games would not have it
                 if (_autoBattleOwner != null && !string.Equals(_autoBattleOwner, m.Id, StringComparison.Ordinal))
                     return DynValue.NewTuple(DynValue.False, DynValue.NewString("auto-battle is already controlled by " + _autoBattleOwner));
                 if (!svc.SetAutoBattleOverride(true))

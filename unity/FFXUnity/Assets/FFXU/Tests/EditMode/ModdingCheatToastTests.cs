@@ -527,7 +527,7 @@ namespace FFXU.Tests
         {
             var reasons = new List<string>
             {
-                ModHost.CheatsOff, ModHost.CheatsNotAsked, ModHost.CheatsMissing,
+                ModHost.CheatsOff, ModHost.CheatsNotAsked, ModHost.CheatsMissing, ModHost.BattleSharing,
                 ModHost.NoScanReason, ModHost.NoPrimersReason, ModHost.NothingNewReason,
                 "the game dropped the request", "", null,
             };
@@ -578,6 +578,7 @@ namespace FFXU.Tests
             [ModHost.CheatsOff] = "cheats are off",
             [ModHost.CheatsNotAsked] = "not a cheat mod",
             [ModHost.CheatsMissing] = "no cheat support",
+            [ModHost.BattleSharing] = "battle is shared", // lane B611
             ["primer cheats are not available in this FFXU"] = "no cheat support",
             ["blitz cheats are not available in this FFXU"] = "no cheat support",
             ["blitzball league is not unlocked yet"] = "blitzball locked",

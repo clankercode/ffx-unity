@@ -86,6 +86,8 @@ namespace FFXU.Interop
         public SaveSpoils LastSpoils { get; private set; } = new SaveSpoils();
         /// <summary>What went wrong while the player's own block was put back; empty when nothing did.</summary>
         public IReadOnlyList<string> LastErrors { get; private set; } = Array.Empty<string>();
+        /// <summary>Why the last borrow asked for did not happen; null once one is held.</summary>
+        public string? NotBorrowed { get; private set; }
         /// <summary>A save or an edit of the block was refused: the text for the player. Null when none was since the borrow.</summary>
         public string? Refusal { get; private set; }
 
@@ -111,9 +113,12 @@ namespace FFXU.Interop
             {
                 case "borrowed":
                     Borrowed = true;
-                    LastExit = Refusal = null;
+                    LastExit = Refusal = NotBorrowed = null;
                     LastSpoils = new SaveSpoils();
                     LastErrors = Array.Empty<string>();
+                    break;
+                case "not_borrowed":
+                    NotBorrowed = (string?)e["text"] ?? "";
                     break;
                 case "refused":
                     Refusal = (string?)e["text"];
