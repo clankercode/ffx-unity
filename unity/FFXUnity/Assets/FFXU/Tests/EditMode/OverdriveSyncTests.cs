@@ -296,8 +296,8 @@ namespace FFXU.Tests
             File.WriteAllText(Path.Combine(folder, "main.lua"), lua);
         }
 
-        private const string Keys = "net = true\n";
-        private const string Say = "od = ffxu.overdrive_sync\n"
+        private const string Keys = "net = true\nshared_battle = true\n";
+        private const string Say = "od, bs = ffxu.overdrive_sync, ffxu.battle_sync\n"
             + "function say(...) local t = {...} for i = 1, select('#', ...) do t[i] = tostring(t[i]) end ffxu.log(table.concat(t, ' ')) end\n";
         /// <summary>Armed for Tidus, and on each update what <c>poll</c> gives.</summary>
         private const string Armed = Say + "say('arm', od.arm{ actors = { 0 }, battle = 77 })\n"
@@ -399,6 +399,55 @@ namespace FFXU.Tests
             }
         }
 
+        /// <summary><c>bs.overdrive_result</c> is <c>od.apply_result</c> beside the other calls of a battle: the same answers, and
+        /// the game is told the same.</summary>
+        [Test]
+        public void BattleSyncTakesAResultToo()
+        {
+            var l = Limit(); l.Battle = 77;
+            var r = Reel(); r.Battle = 77;
+            byte[] tooMany = Bytes(l);
+            tooMany[10] = 17; // hits
+            var bodies = new[] { Bytes(l), Bytes(r), Bytes(Limit()), tooMany, new byte[] { 11 }, new byte[0], new byte[400] };
+            Load(Armed + "bodies = { " + string.Join(", ", bodies.Select(Quote)) + ", '\\11\u0100' }\n"
+                + "function all(take) local t = {} for i, b in ipairs(bodies) do local ok, why = take(b) t[i] = tostring(ok) .. ' ' .. tostring(why) end say(table.concat(t, '|')) end\n"
+                + "ffxu.on('frame', function() all(od.apply_result) end) ffxu.on('room_enter', function() all(bs.overdrive_result) end)");
+            Game.Battle();
+            (string[] Said, string[] Told) Run(Action fire)
+            {
+                _services.Logs.Clear();
+                Game.Calls.Clear();
+                fire();
+                Runs();
+                return (Last.Split('|'), Game.Calls.ToArray());
+            }
+            foreach (FfxGame.OverdriveInjected says in Enum.GetValues(typeof(FfxGame.OverdriveInjected)))
+            {
+                Game.Says = says;
+                var old = Run(() => _host.Fire(ModEvent.Frame));
+                var got = Run(() => _host.Fire(ModEvent.RoomEnter, 1, 0, "x"));
+                Assert.That(got.Said, Is.EqualTo(old.Said), says.ToString());
+                Assert.That(got.Told, Is.EqualTo(old.Told), says.ToString());
+                Assert.That(got.Said.Length, Is.EqualTo(8));
+                Assert.That(got.Told, Is.EqualTo(new[] { "limit 1 5 2 7 1.5 4", $"reel 1 1 {string.Join(",", r.Symbols)} 7.5 20 {r.Brnd[67]}" }), "only the two good ones reach the game");
+                bool taken = says == FfxGame.OverdriveInjected.Taken;
+                Assert.That(got.Said.Take(2).All(l => taken ? l == "true nil" : l.StartsWith("false ", StringComparison.Ordinal)), Is.True, $"{says}: {got.Said[0]}, {got.Said[1]}");
+                Assert.That(got.Said[2], Is.EqualTo("false " + ModHost.OverdriveNoBattle));
+                Assert.That(got.Said.Skip(3), Has.All.StartsWith("false "));
+            }
+        }
+
+        [Test]
+        public void BattleSyncTakesAStringFromTheModThatHoldsTheOverdrives()
+        {
+            Load(Say + "say(bs.overdrive_result('x')) say(pcall(bs.overdrive_result)) say(pcall(bs.overdrive_result, {}))\n"
+                + "od.arm{ actors = {}, battle = 77 } od.disarm() say(bs.overdrive_result('x'))");
+            Assert.That(Said[0], Is.EqualTo("false " + ModHost.OverdriveNotHeld));
+            Assert.That(Said[1], Does.StartWith("false ").And.Contains("overdrive_result"));
+            Assert.That(Said[2], Does.StartWith("false ").And.Contains("overdrive_result"));
+            Assert.That(Said[3], Is.EqualTo("false " + ModHost.OverdriveNotHeld));
+        }
+
         [Test]
         public void ABattlesNumberIsTheRoomsForTheOneRunningOrTheNext()
         {
@@ -459,15 +508,53 @@ namespace FFXU.Tests
 
         private void GateRefuses(string why, string keys = Keys)
         {
-            Write(Say + "say(od.arm{ actors = { 0 } }) say(od.apply_result('')) say(od.encode_limit{}) say(od.decode_reel('')) say(#od.poll()) say(od.status().armed)", keys: keys);
+            Write(Say + "say(od.arm{ actors = { 0 } }) say(od.apply_result('')) say(bs.overdrive_result('')) say(od.encode_limit{}) say(od.decode_reel('')) say(#od.poll()) say(od.status().armed)", keys: keys);
             _host.LoadAll(_dir);
             Runs();
-            Assert.That(Said, Is.EqualTo(new[] { "false " + why, "false " + why, "nil " + why, "nil " + why, "0", "false" }));
+            Assert.That(Said, Is.EqualTo(new[] { "false " + why, "false " + why, "false " + why, "nil " + why, "nil " + why, "0", "false" }));
             Assert.That(Game.Calls, Is.Empty);
         }
 
-        [Test] public void AModThatDoesNotAskIsRefused() => GateRefuses(ModHost.NetNotAsked, "");
+        [Test] public void AModThatDoesNotAskIsRefused([Values("", "net = true\n", "net = true\nshared_battle = false\n")] string keys) => GateRefuses(ModHost.SharedNotAsked, keys);
         [Test] public void ThePlayersSwitchOffRefuses() { _services.Allowed = false; GateRefuses(ModHost.NetOff); }
+
+        /// <summary>A runtime with all that APIs 61, 63 and 64 ask for.</summary>
+        private sealed class Everything : ModBattleSyncServices, IModEncounters, IModOverdrives
+        {
+            public readonly FakeGame Overdrives = new FakeGame();
+            public IOverdriveSyncGame OverdriveGame => Overdrives;
+            public ModEncounterSwitches Encounters() => new ModEncounterSwitches { Valid = true, Game = true, Gear = true, Mode = 1 };
+            public void WantEncounters(bool off, bool hold) { }
+            public FfxGame.EncounterZone EncounterZone(int room, out string why) { why = null; return null; }
+            public string FieldWarp(int room, int entrance) => null;
+        }
+
+        /// <summary>One gate for whatever changes battles for players together: the same mod gets the same word everywhere.</summary>
+        [Test]
+        public void TheGateIsTheOneOfApis61And63()
+        {
+            void Says(IModServices services, List<string> logs, string keys, string battle, string encounters, string overdrives)
+            {
+                _host.UnloadAll();
+                logs.Clear();
+                _host = new ModHost(services, new ModState { Map = 7, Update = 1 }, null, () => 0);
+                Write(Say + "say('61', bs.acquire()) say('63', ffxu.encounters.hold(true)) say('64', od.arm{ actors = {} })", keys: keys);
+                _host.LoadAll(_dir);
+                Runs();
+                string Of(string why) => why == null ? "true" : "false " + why;
+                Assert.That(logs.Where(l => l.StartsWith("6", StringComparison.Ordinal)), Is.EqualTo(new[] { "61 " + Of(battle), "63 " + Of(encounters), "64 " + Of(overdrives) }), keys);
+            }
+            var all = new Everything();
+            Says(all, all.Logs, Keys, null, null, null);
+            foreach (string keys in new[] { "", "net = true\n" }) Says(all, all.Logs, keys, ModHost.SharedNotAsked, ModHost.SharedNotAsked, ModHost.SharedNotAsked);
+            all.Allowed = false;
+            Says(all, all.Logs, Keys, ModHost.NetOff, ModHost.NetOff, ModHost.NetOff);
+            // a runtime without a network, and one with nothing but that
+            var plain = new ModNetPlainServices();
+            Says(plain, plain.Logs, Keys, ModHost.NetMissing, ModHost.NetMissing, ModHost.NetMissing);
+            var net = new ModNetServices();
+            Says(net, net.Logs, Keys, ModHost.BattleMissing, ModHost.EncountersMissing, ModHost.OverdriveMissing);
+        }
 
         [Test]
         public void WithoutAGameNothingIsArmed()
@@ -484,9 +571,10 @@ namespace FFXU.Tests
         [Test]
         public void AnOlderModDoesNotSeeIt()
         {
-            Write("ffxu.log(tostring(ffxu.overdrive_sync))", api: 63);
+            Write("ffxu.log(tostring(ffxu.overdrive_sync) .. ' ' .. tostring(ffxu.battle_sync.overdrive_result))", api: 63);
             _host.LoadAll(_dir);
-            Assert.That(Last, Is.EqualTo("nil"));
+            Runs();
+            Assert.That(Last, Is.EqualTo("nil nil"));
         }
 
         [Test]
@@ -595,7 +683,9 @@ namespace FFXU.Tests
             int from = docs.IndexOf("\n## API version 64\n", StringComparison.Ordinal);
             Assert.That(from, Is.GreaterThan(0), "docs/modding.md has no API 64");
             from = docs.IndexOf("```lua\n", from, StringComparison.Ordinal) + 7;
-            Load(docs.Substring(from, docs.IndexOf("```", from, StringComparison.Ordinal) - from)
+            string example = docs.Substring(from, docs.IndexOf("```", from, StringComparison.Ordinal) - from);
+            Assert.That(example, Does.Contain("net = true").And.Contain("shared_battle = true"), "the keys it needs");
+            Load(example
                 + "\nshared_battle_begins(77, { 0, 4 })\nffxu.on('room_enter', function() from_peer(" + Quote(Bytes(new OverdriveLimit { Battle = 77, Chr = 5, Seq = 1, Count = 3, Y = 4 })) + ") end)");
             Assert.That(Game.Calls, Is.EqualTo(new[] { "actors 17", "arm 0" }));
             Game.Battle();

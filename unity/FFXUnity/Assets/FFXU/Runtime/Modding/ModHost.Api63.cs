@@ -61,7 +61,7 @@ namespace FFXU.Modding
         /// <summary>
         /// Why <paramref name="m"/> may not change battles for players together now, or null: its mod.toml must ask
         /// (<c>shared_battle = true</c>, which needs <c>net = true</c>) and the player must allow network mods. It needs no
-        /// relay: a link that is down must not keep a mod from letting go. The one gate of every such call (API 61 and 63).
+        /// relay: a link that is down must not keep a mod from letting go. The one gate of every such call (API 61, 63 and 64).
         /// </summary>
         internal string SharedBattleRefusal(Mod m)
         {

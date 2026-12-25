@@ -157,6 +157,7 @@ namespace FFXU.Modding
             Call("poll", 8, a => BattlePoll(m, a.AsType(0, "poll", DataType.Number, true)));
             Call("status", 32, a => BattleStatus(m));
             Own("abort", 16, (a, game) => Answer(_battle.Abort(game, Clip(a.AsType(0, "abort", DataType.String, true) is { Type: DataType.String } why ? NetLine(why.String) : "the mod ended it", 200))));
+            if (m.Manifest.Api >= 64) Api64Battle(m, bs); // lane mp-overdrive: overdrive_result
             ffxu.Set("battle_sync", ReadOnly(m, bs, "ffxu.battle_sync"));
         }
 
@@ -214,7 +215,7 @@ namespace FFXU.Modding
             t.Set("parity2", DynValue.True); // lane B612
             t.Set("hash_no_cues", DynValue.True);
             t.Set("fiend_seats", DynValue.True);
-            t.Set("overdrives", DynValue.False);
+            t.Set("overdrives", DynValue.True); // lane mp-overdrive (API 64)
             // for FFXU players to compare: other tables, another battle. Nil before the game has read them.
             uint hash = BattleHash();
             if (hash != 0) t.Set("data_hash", DynValue.NewNumber(hash));

@@ -136,7 +136,7 @@ namespace FFXU.Tests
                 + "ffxu.log('phase ' .. ffxu.battle_sync.status().phase .. ' ' .. #ffxu.battle_sync.poll())");
             _host.LoadAll(_dir);
             Runs();
-            Assert.That(_services.Said.Take(1), Is.EqualTo(new[] { "true true true false true 4660" }));
+            Assert.That(_services.Said.Take(1), Is.EqualTo(new[] { "true true true true true 4660" }));
             Assert.That(_services.Said[1], Does.StartWith("write false"));
             Assert.That(_services.Said[2], Is.EqualTo("phase off 0"));
         }
@@ -817,7 +817,8 @@ namespace FFXU.Tests
             finally { foreach (var p in both) p.Host.UnloadAll(); }
         }
 
-        /// <summary>Every call is in the documentation's section, and nothing it names is missing.</summary>
+        /// <summary>Every call is in the documentation's section, and nothing it names is missing: at API 61 only the call that
+        /// API 64 adds is.</summary>
         [Test]
         public void TheDocsNameEveryCall()
         {
@@ -826,11 +827,13 @@ namespace FFXU.Tests
             Assert.That(from > doc.IndexOf("\n## API version 60\n", StringComparison.Ordinal) && to > from, Is.True, "between 60 and 62");
             var named = System.Text.RegularExpressions.Regex.Matches(doc.Substring(from, to - from), @"`bs\.(\w+)").Cast<System.Text.RegularExpressions.Match>()
                 .Select(m => m.Groups[1].Value).Distinct().OrderBy(n => n, StringComparer.Ordinal).ToArray();
-            Write("a", "local n = {} for _, k in ipairs{ '" + string.Join("', '", named) + "' } do if type(ffxu.battle_sync[k]) ~= 'function' then n[#n + 1] = k end end ffxu.log('missing ' .. table.concat(n, ' '))");
+            string look = "local n = {} for _, k in ipairs{ '" + string.Join("', '", named) + "' } do if type(ffxu.battle_sync[k]) ~= 'function' then n[#n + 1] = k end end ffxu.log('missing ' .. table.concat(n, ' '))";
+            Write("a", look);
+            Write("b", look, api: 64);
             _host.LoadAll(_dir);
             Runs();
-            Assert.That(Said("missing"), Is.EqualTo(new[] { "missing " }));
-            Assert.That(named, Is.EqualTo(new[] { "abort", "acquire", "apply_start", "arm", "begin", "command", "fiend", "fiend_command", "go", "plain", "poll", "read_start",
+            Assert.That(Said("missing"), Is.EqualTo(new[] { "missing overdrive_result", "missing " }));
+            Assert.That(named, Is.EqualTo(new[] { "abort", "acquire", "apply_start", "arm", "begin", "command", "fiend", "fiend_command", "go", "overdrive_result", "plain", "poll", "read_start",
                 "release", "set_seats", "start_message", "status", "supported" }));
         }
     }
