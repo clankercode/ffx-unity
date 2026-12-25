@@ -50,7 +50,7 @@ namespace FFXU.Tests
         private Table_ Room(int count = 3, string settings = "{}", int frames = 5, Action<Player> before = null, bool join = true)
         {
             var t = new Table_(_dir, count, settings, join, before: p => { Scores(p, frames); before?.Invoke(p); });
-            foreach (var p in t.Players) p.Pick = Game.Overdrive;
+            foreach (var p in t.Players) p.Pick = MultiplayerCoopTests.Game.Overdrive;
             return t;
         }
 
