@@ -548,46 +548,60 @@ fn assert_own(e: &serde_json::Value, exit: &str) {
 
 #[test]
 fn a_win_restores_after_the_results_have_paid() {
-    in_child("a_win_restores_after_the_results_have_paid", |run| {
-        // AP an older battle left unpaid: not this battle's.
-        run.write(0x0231_0f20, &40u32.to_le_bytes());
-        let own = run.borrowed();
-        run.fight();
-        // What a fight earns, written where the game keeps it (the win is forced, no monster fell): 777 gil and
-        // two items in the live block, 300 AP for Tidus and for Seymour, who both took part.
-        let live = run.block();
-        run.write(SAVE + GIL as u32, &(u32_at(&live, GIL) + 777).to_le_bytes());
-        run.write(SAVE + 0x40cc, &[live[0x40cc] + 2]);
-        for chr in [0u32, 7] {
-            run.write(0x0231_0ec4 + chr, &[1]);
-            let had = u32_at(&run.read(0x0231_0ed8 + 4 * chr, 4), 0);
-            run.write(0x0231_0f20 + 4 * chr, &(had + 300).to_le_bytes());
-        }
-        run.until_ending("win", || assert_eq!(unsafe { ffxu_request_battle_win(run.g) }, 1));
-        let mut paying = false;
-        let mut all = Vec::new();
-        run.confirm_until("results", || {
-            let results = u32_at(&run.read(0x0184_08ec, 4), 0) & 0x20000 != 0;
-            if results {
-                paying = true;
-                assert_eq!(unsafe { ffxu_save_borrow_state(run.g) }, 1, "still the host's while the results pay");
+    in_child("a_win_restores_after_the_results_have_paid", |run| a_win_is_paid(run, false));
+}
+
+/// The next shared battle's borrow comes while the results are up, and then the sharing ends.
+#[test]
+fn an_abort_under_the_results_keeps_the_win() {
+    in_child("an_abort_under_the_results_keeps_the_win", |run| a_win_is_paid(run, true));
+}
+
+fn a_win_is_paid(run: &Run, abort: bool) {
+    // AP an older battle left unpaid: not this battle's.
+    run.write(0x0231_0f20, &40u32.to_le_bytes());
+    let own = run.borrowed();
+    run.fight();
+    // What a fight earns, written where the game keeps it (the win is forced, no monster fell): 777 gil and
+    // two items in the live block, 300 AP for Tidus and for Seymour, who both took part.
+    let live = run.block();
+    run.write(SAVE + GIL as u32, &(u32_at(&live, GIL) + 777).to_le_bytes());
+    run.write(SAVE + 0x40cc, &[live[0x40cc] + 2]);
+    for chr in [0u32, 7] {
+        run.write(0x0231_0ec4 + chr, &[1]);
+        let had = u32_at(&run.read(0x0231_0ed8 + 4 * chr, 4), 0);
+        run.write(0x0231_0f20 + 4 * chr, &(had + 300).to_le_bytes());
+    }
+    run.until_ending("win", || assert_eq!(unsafe { ffxu_request_battle_win(run.g) }, 1));
+    let mut paying = false;
+    let mut all = Vec::new();
+    run.confirm_until("results", || {
+        let results = u32_at(&run.read(0x0184_08ec, 4), 0) & 0x20000 != 0;
+        if results {
+            if abort && !paying {
+                let refused = "err save borrow refused: the last shared battle is not over yet";
+                assert_eq!(run.borrow(&host_block(&own)), refused);
+                assert_eq!(unsafe { ffxu_request_save_abort(run.g) }, 1);
+                assert_eq!(run.result("save abort"), "save abort: waits for the game to let go of the block");
             }
-            all.extend(run.events());
-            all.iter().any(|e| e["kind"] == "restored")
-        });
-        let e = all.iter().find(|e| e["kind"] == "restored").unwrap();
-        assert!(paying, "the results screen was seen: {e}");
-        assert_own(e, "win");
-        assert_eq!(e["errors"], serde_json::json!([]), "{e}");
-        assert_eq!(unsafe { ffxu_save_borrow_state(run.g) }, 0);
-        run.field(BESAID, run.updates());
-        let now = run.block();
-        assert_eq!(e["spoils"], serde_json::json!({"gil": 777, "items": [[0x2000, 2]], "ap": [[0, 300]]}), "{e}");
-        assert_eq!(u32_at(&now, GIL), u32_at(&own, GIL) + 777);
-        assert_eq!(u32_at(&now, 0x55cc + 0x14), u32_at(&own, 0x55cc + 0x14) + 300, "Tidus's AP in all");
-        assert_eq!(now[NAMES], own[NAMES]);
-        assert_eq!(now[CONFIG..CONFIG + 4], own[CONFIG..CONFIG + 4]);
+            paying = true;
+            assert_eq!(unsafe { ffxu_save_borrow_state(run.g) }, 1, "still the host's while the results pay");
+        }
+        all.extend(run.events());
+        all.iter().any(|e| e["kind"] == "restored")
     });
+    let e = all.iter().find(|e| e["kind"] == "restored").unwrap();
+    assert!(paying, "the results screen was seen: {e}");
+    assert_own(e, "win");
+    assert_eq!(e["errors"], serde_json::json!([]), "{e}");
+    assert_eq!(unsafe { ffxu_save_borrow_state(run.g) }, 0);
+    run.field(BESAID, run.updates());
+    let now = run.block();
+    assert_eq!(e["spoils"], serde_json::json!({"gil": 777, "items": [[0x2000, 2]], "ap": [[0, 300]]}), "{e}");
+    assert_eq!(u32_at(&now, GIL), u32_at(&own, GIL) + 777);
+    assert_eq!(u32_at(&now, 0x55cc + 0x14), u32_at(&own, 0x55cc + 0x14) + 300, "Tidus's AP in all");
+    assert_eq!(now[NAMES], own[NAMES]);
+    assert_eq!(now[CONFIG..CONFIG + 4], own[CONFIG..CONFIG + 4]);
 }
 
 #[test]

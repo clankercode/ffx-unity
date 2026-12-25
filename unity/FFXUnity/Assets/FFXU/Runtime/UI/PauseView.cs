@@ -55,6 +55,11 @@ namespace FFXU.Runtime.UI
         internal const int QuitKeepRow = 0, QuitTitleRow = 1, QuitDesktopRow = 2, QuitAfterSaveRow = 3;
         internal static readonly string[] QuitRows = { "Keep playing", "Quit to Start Screen", "Quit to desktop" };
         internal static readonly string[] QuitRowsWithSave = { "Keep playing", "Quit to Start Screen", "Quit to desktop", "Quick save and quit" };
+        /// <summary>Lane B611: in a shared multiplayer battle (nothing can be saved then) the last row leaves it, which works
+        /// without the mod that shares it: the player plays the battle on alone.</summary>
+        internal static readonly string[] QuitRowsShared = { "Keep playing", "Quit to Start Screen", "Quit to desktop", "Leave the shared battle" };
+        /// <summary>Lane B611: whether a battle is shared, and leaving it. The mod loader sets them.</summary>
+        internal static Func<bool> SharedBattleRuns, LeaveSharedBattle;
         /// <summary>Lane B418: why "Quit to Start Screen" cannot go now ("" when it can). Ui sets it.</summary>
         internal Func<string> TitleRefusal;
         /// <summary>Lane B418: back to the start screen the game's own way (its game-over jump to the title), through the
@@ -1320,7 +1325,7 @@ namespace FFXU.Runtime.UI
             if (_page == Page.Quit)
             {
                 // lane B14: "Quick save and quit" only where a quick save can be made
-                var quit = CanQuickSave != null && CanQuickSave() ? QuitRowsWithSave : QuitRows;
+                var quit = SharedBattleRuns?.Invoke() == true ? QuitRowsShared : CanQuickSave != null && CanQuickSave() ? QuitRowsWithSave : QuitRows;
                 if (_rows[(int)Page.Quit] != quit)
                 {
                     _rows[(int)Page.Quit] = quit; _dirty = true;
@@ -1453,6 +1458,11 @@ namespace FFXU.Runtime.UI
                         if (QuitToTitle == null || !QuitToTitle()) { _note = NotNow; break; }
                         Debug.Log("ffx pc-menu: quit to the start screen");
                         Resume(); // the game runs again: a battle is left, a scene waited out, under the load's cover
+                    }
+                    else if (row == QuitAfterSaveRow && ReferenceEquals(_rows[(int)Page.Quit], QuitRowsShared))
+                    {
+                        if (LeaveSharedBattle?.Invoke() == true) Resume();
+                        else _note = NotNow; // it is over already
                     }
                     else if (row == QuitAfterSaveRow)
                     {
