@@ -164,7 +164,7 @@ end
                 Assert.That(main, Does.Contain("Extras.new{ "));
                 Assert.That(main, Does.Contain(OwnClaims));
                 if (sides) main = Sides + main.Replace("Extras.new{ ", "Extras.new{ " + Deps).Replace(OwnClaims, "claims = function() return CLAIMS[1], CLAIMS[2] end,");
-                File.WriteAllText(Path.Combine(folder, "main.lua"), main + "\nX, ROOM, AVATARS, FOLLOWING, LEAVE = extras, room, avatars, follow, leave\n");
+                File.WriteAllText(Path.Combine(folder, "main.lua"), main + "\nX, ROOM, AVATARS, FOLLOWING, LEAVE, BATTLE = extras, room, avatars, follow, leave, battle\n");
                 RemoteFigures.ClockForTest = () => Now;
                 Host = new ModHost(Game, State, id => id == Id, () => Now / 1000) { StoreFolder = Path.Combine(dir, "stores"), MonotonicMs = () => Now };
                 Host.NetOpen = (address, hello) => Link = new NetLink(Dialer, hello, () => _linkMs, () => 0.5, false);
@@ -464,6 +464,73 @@ end
             p.Frames(8);
             Assert.That(p.Game.Battle.Begun.Count, Is.EqualTo(1));
             Assert.That(p.Lua("X.fiends.touched"), Is.EqualTo("nil"), "it does not wait ten seconds for it");
+        }
+
+        // ---- one owner for the battle ------------------------------------------------------------------------------------------------
+
+        /// <summary>We host, Yuna's game can do all that ours can, and her fiends and ours may walk.</summary>
+        private static void Hosting(Player p, byte mode)
+        {
+            p.Say(Player.Room(mode, On, 9), FakeRelay.ReplayDone(0));
+            p.Frames(40, 50);
+            string announce = p.SentOn(0xF0).FirstOrDefault();
+            Assert.That(announce, Is.Not.Null, "what we can");
+            p.Say(p.From(7, 0xF0, FakeRelay.FromHex(announce)), p.From(7, 1, Pose(400, caps2: 0x20), 1));
+            p.Frames(60, 50);
+        }
+
+        private static (string Owner, string Role, bool Off, string Walk) Now(Player p) =>
+            (p.Host.BattleOwner, p.Lua("ffxu.battle_sync.status().role"), p.Game.Off, p.Lua("X:fiends_walk()"));
+
+        /// <summary>Lent for the fiends of a Wander room, and lib/battle.lua's as soon as the room shares battles; then lent again.</summary>
+        [Test]
+        public void TheBattleChangesHandsWithTheRoomsMode()
+        {
+            using var p = new Player(_dir);
+            Hosting(p, 4);
+            Assert.That(Now(p), Is.EqualTo((Id, "guest", true, "true")), "everybody fights alone");
+            p.Say(FakeRelay.RoomUpdated(1, On));
+            p.Frames(80, 50);
+            Assert.That(p.Lua("BATTLE.why"), Is.EqualTo("nil"));
+            Assert.That(Now(p), Is.EqualTo((Id, "host", true, "true")), "the host's battles are everybody's");
+            p.Say(FakeRelay.RoomUpdated(4, On));
+            p.Frames(80, 50);
+            Assert.That(Now(p), Is.EqualTo((Id, "guest", true, "true")), "and alone again");
+            p.Say(FakeRelay.RoomUpdated(1, On));
+            p.Frames(80, 50);
+            p.Say(FakeRelay.RoomUpdated(1, "{}"));
+            p.Frames(80, 50);
+            Assert.That(Now(p), Is.EqualTo((Id, "host", false, "false")), "the fiends go, the battles stay shared");
+            p.Say(FakeRelay.RoomUpdated(4, "{}"));
+            p.Frames(80, 50);
+            Assert.That(Now(p), Is.EqualTo(((string)null, "nil", false, "false")), "nobody needs it any more");
+        }
+
+        /// <summary>In a room of shared battles a touch begins the host's battle, which all have; and when the game does not begin it
+        /// after all the fiends hear of it, though it is lib/battle.lua that asks FFXU what happened.</summary>
+        [Test]
+        public void ATouchInARoomOfSharedBattlesBeginsTheHostsBattle([Values(1, 2)] int mode, [Values(false, true)] bool refused)
+        {
+            using var p = new Player(_dir);
+            Hosting(p, (byte)mode);
+            Assert.That(Now(p), Is.EqualTo((Id, "host", true, "true")));
+            if (refused) p.Game.Battle.LateRefusals.Enqueue(FfxGame.BattleSyncRefusal.InBattle);
+            Assert.That(p.Lua("X.fiends:fight(" + BattleSyncFakeGame.KnownLabel + ", nil, nil, 9)"), Is.EqualTo("true"));
+            Assert.That(p.Lua("X.fiends.touched ~= nil"), Is.EqualTo("true"));
+            p.Frames(8);
+            Assert.That(p.Game.Battle.Begun.Select(b => b.Label), Is.EqualTo(new[] { BattleSyncFakeGame.KnownLabel }));
+            Assert.That(p.Lua("X.fiends.touched ~= nil"), Is.EqualTo(refused ? "false" : "true"), "it does not wait ten seconds for one that was refused");
+            Assert.That(p.Host.BattleOwner, Is.EqualTo(Id));
+        }
+
+        /// <summary>Whoever joins a room of shared battles while nobody else is there keeps their random battles.</summary>
+        [Test]
+        public void NoFiendsWalkInARoomOfSharedBattlesBeforeSomebodyIsThere()
+        {
+            using var p = new Player(_dir);
+            p.Say(FakeRelay.RoomJoined("BCDF", "Besaid", 1, 8, 9, 9, On, new[] { new FakeRelay.Member(9, "Tidus", 0x4FC3F7FF) }), FakeRelay.ReplayDone(0));
+            p.Frames(80, 50);
+            Assert.That(Now(p), Is.EqualTo(((string)null, "nil", false, "false")));
         }
 
         // ---- one owner for the encounters ---------------------------------------------------------------------------------------------
