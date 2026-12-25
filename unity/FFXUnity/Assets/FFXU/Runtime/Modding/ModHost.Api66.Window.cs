@@ -812,6 +812,7 @@ namespace FFXU.Modding
         /// <summary>The player let go of a number: <c>on_change(n, id)</c>, once, when it is another than before.</summary>
         internal void EndNumber(ModWindow w, ModItem item)
         {
+            Redraw(w, item); // out of the player's hand it is fitted to its value again, also when the mod's own word ended the edit
             if (!item.Editing) return;
             item.Editing = false;
             if (item.Number.Equals(item.EditFrom) || !(Pressed66(w, w.Items.IndexOf(item), out _) is { } m)) return;

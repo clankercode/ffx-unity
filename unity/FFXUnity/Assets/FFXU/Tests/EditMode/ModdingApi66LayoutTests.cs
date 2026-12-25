@@ -561,6 +561,75 @@ namespace FFXU.Tests
             if (where != "a section that scrolls") Api66IsInside(Api66Drawn(s, "n"), s.Root(), "and all of it is in the window's height");
         }
 
+        // ---- fix round 3: what comes after something else in its line, and what was folded -----------------------------------------------
+
+        private const string Api66Words42 = "{ 'text', 'The name your friends see over your figure' }";
+
+        private static string Api66InTheLeftColumn(string items) =>
+            "{ 'columns', items = { { 'section', 'L', id = 'l', items = { " + items + " } }, { 'section', 'R', id = 'r', items = { { 'button', 'Beside', id = 'b' } } } } }";
+
+        // Review 3, P1: the line squeezed such a field, to nothing at many widths, where it should have gone to a row of its own.
+        [Test]
+        public void Api66AFieldAfterSomethingElseInItsLineCanBePressedAtEveryWidth([Values("number", "slider", "choice", "text")] string first,
+            [Values("", "Name")] string label, [Values(false, true)] bool column)
+        {
+            string line = "{ 'line', items = { " + (first == "text" ? Api66Words42 : Api66Control(first, "Size").Items.Replace("id = 'n'", "id = 'm'")) + ", " + Api66Control("text_input", label).Items + " } }";
+            int from = column ? 320 : 200;
+            Api66EachTime("after", 101, column ? Api66InTheLeftColumn(line) : line, $"width = {from} + 4 * n", (s, n) =>
+            {
+                Api66Frames(s, 8);
+                var field = Api66Drawn(s, "n").Q<TextField>();
+                Rect at = field.worldBound, within = (column ? Api66Drawn(s, "l") : s.Root()).worldBound;
+                var hit = s.Panel.Root.panel.Pick(at.center);
+                bool pressed = hit != null && (hit == field || field.Contains(hit)), inside = at.xMin >= within.xMin - 0.6f && at.xMax <= within.xMax + 0.6f;
+                return at.width >= 40f && inside && pressed ? null
+                    : $"{from + 4 * n} wide: the field is {at.width:0.#} wide{(inside ? "" : ", past its place")}{(pressed ? "" : ", a press on it is lost")}";
+            });
+        }
+
+        // The least width it has there is that line's: the same item drawn elsewhere has the room of that place.
+        [Test]
+        public void Api66AFieldThatLeavesItsLineTakesNoWidthAlong()
+        {
+            string field = Api66Control("text_input", "Name").Items;
+            using var s = Api66Items("leaves", "{ 'line', items = { { 'button', 'Go' }, " + field + " } }", "action('out', function() draw({ " + Api66InTheLeftColumn(field) + " }, { width = 300 }) end)");
+            Api66Frames(s, 8);
+            var drawn = Api66Drawn(s, "n");
+            s.Run("out");
+            Api66Frames(s, 8);
+            Assert.That(Api66Drawn(s, "n"), Is.SameAs(drawn), "it is the same field, with what was typed");
+            Assert.That(Api66Faults(s, "n", Api66Drawn(s, "l")), Is.Null);
+        }
+
+        // Review 3, P2: the gap before it was not taken off the room it has.
+        [Test]
+        public void Api66ANumberThatIsNotTheFirstOfItsLineStaysInIt([Values("slider", "number")] string kind, [Values(false, true)] bool column)
+        {
+            string line = "{ 'line', id = 'k', items = { { 'button', 'Go' }, " + Api66Control(kind, "N").Items + " } }";
+            int from = column ? 220 : 120;
+            Api66EachTime("second", 140, column ? Api66InTheLeftColumn(line) : line, $"width = {from} + 2 * n", (s, n) =>
+            {
+                Api66Frames(s, 6);
+                return Api66Faults(s, "n", Api66Drawn(s, "k")) is { } why ? $"{from + 2 * n} wide: {why}" : null;
+            });
+        }
+
+        // Review 3, P3: a folded section has no width to fit a label to, and only numbers and choices were fitted once it was open.
+        [Test]
+        public void Api66ASectionThePlayerOpensIsAsOneThatWasOpen([Values("checkbox", "text_input")] string kind, [Values(false, true)] bool line, [Values(260, 300, 400)] int width)
+        {
+            string control = Api66Control(kind, line ? "Name" : "Show the names of all fiends over their heads").Items;
+            string items = "items = { " + (line ? "{ 'line', items = { " + Api66Words42 + ", " + control + " } }" : control) + " } }";
+            using var open = Api66Items("open", "{ 'section', 'Head', id = 's', " + items, "", "width = " + width);
+            using var s = Api66Items("folded", "{ 'section', 'Head', id = 's', collapsed = true, " + items, "", "width = " + width);
+            Api66Frames(open, 10);
+            Api66Frames(s, 8);
+            s.Host.ToggleSection(s.Window(), Api66At(s, "s"));
+            Api66Frames(s, 10);
+            Assert.That(Api66Faults(s, "n", s.Root()), Is.Null);
+            Assert.That(Api66Places(s.Root(), s.Root().worldBound.position), Is.EqualTo(Api66Places(open.Root(), open.Root().worldBound.position)));
+        }
+
         // ---- a table's cells ----------------------------------------------------------------------------------------------------------------
 
         [Test]

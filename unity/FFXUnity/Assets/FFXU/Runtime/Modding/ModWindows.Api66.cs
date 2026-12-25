@@ -186,6 +186,7 @@ namespace FFXU.Modding
                 st.flexShrink = item.Kind is ModItemKind.List or ModItemKind.Cards or ModItemKind.Flow ? 1f : 0f;
                 if (!wasInLine) return;
                 st.flexGrow = new StyleFloat(StyleKeyword.Null);
+                if (item.Kind == ModItemKind.TextInput) st.minWidth = new StyleLength(StyleKeyword.Null); // (Labels66)
                 Touch(v, item); // its label had no column
             }
         }
@@ -342,6 +343,7 @@ namespace FFXU.Modding
                     part.A = Make(v, -1, ModItemKind.TextInput);
                     part.A.style.flexShrink = 1;
                     row.Add(part.A);
+                    FitsAgain(v, row);
                     part.Root = row;
                     break;
                 }
@@ -354,6 +356,7 @@ namespace FFXU.Modding
                     part.B = Box("mod-check-mark");
                     part.A.Add(part.B);
                     row.Add(part.A);
+                    FitsAgain(v, row);
                     OnClick(row, () => _host.Toggle(w, Index()));
                     Hot(v, part, row);
                     part.Root = row;
@@ -667,9 +670,17 @@ namespace FFXU.Modding
                 if (first.Label != null && first.InLine)
                 {
                     float line = RoomOf(v, first, out bool given), most = line * ModUiTheme.LabelColumnShare;
+                    bool typed = first.Item.Kind == ModItemKind.TextInput;
+                    float field = first.Item.Width > 0 ? first.Item.Width : FieldWidth;
                     // in a line of a known width a long label may have all but a text field's place; the other controls keep theirs
-                    if (given) most = first.Item.Kind == ModItemKind.TextInput ? Mathf.Max(most, line - (first.Item.Width > 0 ? first.Item.Width : FieldWidth)) : 0f;
+                    if (given) most = typed ? Mathf.Max(most, line - field) : 0f;
                     first.Label.style.maxWidth = line > 0f && most > 0f ? new StyleLength(most) : new StyleLength(StyleKeyword.None);
+                    // with less than this left beside the others a field goes to a row of its own: the line would squeeze it to nothing
+                    if (typed)
+                    {
+                        float label = first.Item.Text.Length == 0 ? 0f : Mathf.Min(most, TextWidth(first.Label, first.Item.Text) + Slack(first.Label) + ModUiTheme.LabelGap);
+                        first.Root.style.minWidth = line > 0f ? Mathf.Min(line, label + field) : 0f;
+                    }
                 }
                 if (!InColumn(first)) continue;
                 bool seen = false;
@@ -714,6 +725,7 @@ namespace FFXU.Modding
             else if (v.FreeRoom <= 0f) return 0f;
             else width = (holder?.In != null ? FreeShare(v, section) : FreeMost(v)) - (section != null && section.Text.Length > 0 ? SectionInset : 0f);
             if (holder?.Scroll != null) width -= ScrollbarRoom;
+            if (part.InLine && part.At > 0) width -= LineGap; // (it has that before it on a row of its own too)
             return width > 1f ? width : 0f; // (NaN is not)
         }
 

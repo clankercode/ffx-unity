@@ -155,6 +155,37 @@ namespace FFXU.Tests
             Assert.That(Api66Log("rep66"), Is.EqualTo(new[] { "n(4,n)" }));
         }
 
+        // Review 3, P4: a number is not fitted again while the player has it, and nothing did it when he let the key go. (The mod's own
+        // word ends the edit under his hand.)
+        [Test]
+        public void Api66AValueThatGotLongerUnderAHeldKeyIsInItsColumnOnceLetGo([Values(true, false)] bool slider, [Values(false, true)] bool modEnds)
+        {
+            string number = "{ 'number', 'Gil', id = 'n', value = 1, min = 0, max = 1000000, step = 250000, slider = " + (slider ? "true" : "false") + " }";
+            using var s = Api66Keys("grow66", "{ 'text', 'start' }", "", "n = -1\naction('next', function() n = n + 1; ffxu.ui.close('w'); draw({ " + Api66InTheLeftColumn(number)
+                + " }, { width = 240 + 16 * n }) end)\naction('set', function() ffxu.ui.set('w', 'n', 1000000) end)");
+            var bad = new System.Collections.Generic.List<string>();
+            double now = 1000;
+            void Frames(int count, params Key[] keys) { for (int i = 0; i < count; i++) { s.On.Views.NowForTest = now += 0.05; s.Frame(default, keys); } }
+            for (int width = 240; width <= 480; width += 16)
+            {
+                s.On.Mods.RunAction("grow66", "next");
+                Frames(8);
+                s.Over(s.Part("mod-number-value"));
+                Frames(60, Key.RightArrow);
+                Assert.That((s.Item("n").Number, s.Item("n").Editing), Is.EqualTo((1000000d, true)), "held to its end");
+                if (modEnds)
+                {
+                    s.On.Mods.RunAction("grow66", "set");
+                    Assert.That(s.Item("n").Editing, Is.False);
+                }
+                Frames(10);
+                var column = s.Part("mod-section");
+                foreach (string part in new[] { "minus", "track", "value", "plus" })
+                    if (s.Part("mod-number-" + part) is var e && Api66Seen(e) && e.worldBound.xMax > column.worldBound.xMax + 0.6f) bad.Add($"{width} wide: {Api66Place(e)} is past {Api66Place(column)}");
+            }
+            Assert.That(bad, Is.Empty);
+        }
+
         [Test]
         public void Api66ReadingTheKeysOfAControlEachFrameAllocatesNothing()
         {
