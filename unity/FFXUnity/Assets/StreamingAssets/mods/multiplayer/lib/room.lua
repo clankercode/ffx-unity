@@ -8,7 +8,7 @@ local room = {}
 room.__index = room
 
 room.MODES = { [1] = "Co-op", [2] = "Fiend Master", [3] = "Hunt", [4] = "Wander" }
-room.COOP, room.WANDER = 1, 4
+room.COOP, room.FIENDS, room.WANDER = 1, 2, 4
 room.LINKS = { [0] = "up", [1] = "quiet", [2] = "lost", [3] = "away" }
 room.LEFT = { [0] = "left", [1] = "disconnected", [2] = "was removed", [3] = "timed out", [5] = "lost the connection" }
 room.CLOSED = { [0] = "You left the room.", [2] = "The host removed you from the room.", [4] = "The room was closed." }
@@ -32,6 +32,7 @@ local ANNOUNCE, DROPPED = room.ANNOUNCE, room.DROPPED
 -- Where the payload of a Relayed begins: after its type u8, from u32, channel u8, flags u8, seq u64, server_ms u64 and length u32.
 -- (and its second byte)
 local PAYLOAD, SECOND = 28, 29
+room.PAYLOAD = PAYLOAD
 -- A MemberLeft's length: type u8, id u32, reason u8.
 local LEAVING = 6
 
@@ -299,6 +300,17 @@ end
 room.KEPT, room.HEARD, room.WEIGHED = 1, 2, 3
 local KEPT, HEARD, WEIGHED = room.KEPT, room.HEARD, room.WEIGHED
 
+-- A MemberLeft of `size` bytes has come: what waits of the member on the opened channels goes, true when there was any. (Who
+-- leaves and comes back all the time has mostly sent nothing in between.)
+function room:lets_go(id, size)
+  -- (one of another length will not read, so it ends no stay: nothing may wait for it)
+  self.announced[id], self.ending[id] = nil, size == LEAVING or nil
+  if not self.kept[id] then return nil end
+  self.kept[id] = nil
+  for _, open in pairs(self.opened) do open.from[id] = nil end
+  return true
+end
+
 -- Looks at the first bytes of a body as it comes, in the order they come. True and its type for one that nothing here
 -- reads, which is counted and never decoded: a room of eight sends some hundred poses a second, and a member may send
 -- what it likes; a third value says what it took to find out (KEPT, HEARD, WEIGHED; nil: the least). A body on an opened
@@ -337,15 +349,7 @@ function room:skim(body, kind, a, b, c, d, channel)
       return true, kind, KEPT -- (it costs what one that is kept does)
     end
     self.announced[id] = n + 1
-  elseif kind == MEMBER_LEFT and id then
-    -- (one of another length will not read, so it ends no stay: nothing may wait for it)
-    self.announced[id], self.ending[id] = nil, #body == LEAVING or nil
-    -- (who leaves and comes back all the time has mostly sent nothing in between: a fourth true says that they had)
-    if self.kept[id] then
-      self.kept[id] = nil
-      for _, open in pairs(self.opened) do open.from[id] = nil end
-      return false, kind, id, true
-    end
+  elseif kind == MEMBER_LEFT and id then return false, kind, id, self:lets_go(id, #body)
   elseif kind == JOINED or kind == LEFT_ROOM then
     self.announced, self.ending, self.kept = {}, {}, {}
     for _, open in pairs(self.opened) do open.from = {} end

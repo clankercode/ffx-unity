@@ -1,10 +1,14 @@
--- FFXU's own Lua mod (API 65): multiplayer over an ffx-multiplayer relay: the lobby, presence, pings and waypoints, and chat.
+-- FFXU's own Lua mod (API 69): multiplayer over an ffx-multiplayer relay: the lobby, presence, pings and waypoints, and chat.
 -- This file joins the parts: the link (ffxu.net), the messages (lib/proto), the room (lib/room, lib/handover,
 -- lib/ffxu_announce), where the players are (lib/pose), their figures (lib/avatars), the names of their places (lib/place),
--- the marks on the map (lib/marks) and the window (lib/lobby). Nothing connects before the player presses Connect.
+-- the marks on the map (lib/marks), the shared battles (lib/battle and what it asks for) and the window (lib/lobby). Nothing connects before the player presses Connect.
 local proto = require("lib.proto")
 local Room = require("lib.room")
 local Handover = require("lib.handover")
+local Battle = require("lib.battle")
+local BattleHud = require("lib.battle_hud")
+local Fiends = require("lib.fiend_master")
+local FiendUi = require("lib.fiend_ui")
 local Announce = require("lib.ffxu_announce")
 local Lobby = require("lib.lobby")
 local Pose = require("lib.pose")
@@ -34,12 +38,15 @@ local LIST_BODY, ROOM_BODY = 128 * 1024, 8 * 1024
 -- link (`behind`).
 -- PRESENCE is what a frame in a room takes in any case: our own pose and place sent, and all the small things.
 local MOST_WORK, PRESENCE = 17350, 2300
+-- In a room of shared battles both are a little more. What a battle asks for has to fit after all that is taken: what does not
+-- is asked for again in the next frame, which then takes that much less, and so on.
+local TAKE_FIGHTING, MOST_FIGHTING = 15500, 17650
 -- To read a pose and move its figure, shown or hidden by it too; a place's name; to look for them, a member; to look at all
 -- the figures when any member changed or we are somewhere else, and that a member.
 local POSE, PLACE, SEEKING, LOOKING, LOOKING_EACH = 710, 420, 40, 1200, 80
 -- To follow the host for a frame; and with settings nobody has read yet, that besides reading them (room:unread): the dearest
 -- text there is, other members and the host elsewhere took 5,492 steps in all (MultiplayerFollowTests).
-local FOLLOW, FOLLOW_UNREAD = 900, 700
+local FOLLOW, FOLLOW_UNREAD, FOLLOW_MS = 900, 700, 3000
 -- To show its offer, or take it away.
 local OFFERING = 1100
 -- To work out the colour a player's name is drawn in.
@@ -95,11 +102,13 @@ local JAMS, JAMMED_DRAW_MS, JAMMED_FOR_MS = 4, 4000, 500
 local polled, next_polled, list_body, list = {}, 1, nil, nil
 local marks -- the others' arrows on the map, and everybody's pings and waypoints
 local room, handover, announce, lobby, mode, sender, avatars, whereabouts, follow
-local offer_shown = false
+local offer_shown, followed_ms = false, 0 -- (followed_ms: when lib/follow.lua last had its frame in a room)
 local offer_changed = false -- the offer to follow the host is another one than its window shows
 local talk, region, chat_ui -- the chat, the region we count as in, the chat's window
 -- When the link was lost; the last room the relay closed, { name, at }.
 local lost_at, closed
+local battle, battle_hud, fiend_ui -- the shared battles, their window, and the one a fiend's player chooses in
+local claimed = false -- do our poses claim what they may in the room as it is now? (claim)
 
 local function send(message)
   if not link then return false, "closed" end
@@ -126,7 +135,7 @@ end
 
 local function forget_messages()
   queue, first, last, live, lines, gaps, places, join_waits = {}, 1, 0, 0, 0, nil, {}, false
-  kinds, newest, newest_mode, settings_at = {}, nil, nil, 0
+  kinds, newest, newest_mode, settings_at, battle.host_waits = {}, nil, nil, 0, 0
   polled, next_polled, list_body, list, put_off, owed, behind, backlog, jam_ms, jams = {}, 1, nil, nil, 0, 0, 0, false, nil, 0
 end
 
@@ -145,8 +154,21 @@ end
 -- what a room is, so the room itself is asked, on joining and whenever its host changes it.
 local function stays()
   if Announce.plays(room.mode, Room.WANDER) then return true end
-  leave((Room.MODES[room.mode] or "That mode") .. " needs a later version: only Wander rooms for now.")
+  leave((Room.MODES[room.mode] or "That mode") .. " needs a later version: only "
+    .. (Lobby.fiends and "Wander, Co-op and Fiend Master" or battle.can and "Wander and Co-op" or "Wander") .. " rooms for now.")
   return false
+end
+
+-- What our poses claim: fiend seats, in a room of shared battles in which everybody plays FFXU. A desktop host may turn any
+-- room into a Fiend Master one once everybody in it claims them, and with a desktop player nobody here could play that.
+local function claim()
+  local own = Announce.FIENDS and room.mode ~= Room.WANDER and Announce.plays(room.mode, Room.WANDER)
+  if own then
+    for id, member in pairs(room.members) do
+      if id ~= room.me and not member.ffxu then own = false break end
+    end
+  end
+  Pose.CLAIMS, claimed = own and Pose.FIEND_MASTER or 0, true
 end
 
 local function ask(message, doing)
@@ -168,6 +190,9 @@ function on.joined()
   mode = room.mode
   joining, leave_why, leaving, leave_owed = nil, nil, false, false
   handover:reset()
+  battle:left()
+  battle_hud:close() -- (open still when no RoomLeft came before this)
+  fiend_ui:close()
   announce:reset()
   sender:reset()
   avatars:reset()
@@ -177,13 +202,14 @@ function on.joined()
   talk:joined(room.code)
   talk.waiting = room:list()
   lobby.typed_ms = nil -- the fields are gone with the room list
-  app.notice, closed = nil, nil
+  app.notice, closed, claimed = nil, nil, false
   ffxu.log("joined room " .. room.code .. " (" .. (Room.MODES[room.mode] or "?") .. "), " .. #room:list() .. " in it")
   if stays() then marks:bind() end
 end
 
 function on.ready()
   if not Announce.plays(room.mode, Room.WANDER) then return end -- on the way out
+  battle:enter() -- (nothing of a battle is in what was replayed)
   announce:say()
   announce:expect()
   if not follow.key then follow:bind() end
@@ -196,6 +222,8 @@ function on.settings()
   local changed = room.mode ~= mode
   mode = room.mode
   if changed and stays() and not room.replaying then announce:expect() end
+  if changed then claimed = false end
+  battle:enter(changed)
   return changed -- the window shows nothing else of them
 end
 
@@ -207,13 +235,14 @@ function on.left(why, name)
   marks:reset()
   whereabouts:reset()
   follow:reset()
+  battle:left()
+  battle_hud:close()
+  fiend_ui:close()
   why, leave_why, leaving, leave_owed = leave_why or why, nil, false, false
   ffxu.log("out of the room: " .. why)
   app.notice = why
   app.refresh()
 end
-
-function on.host() follow:on_host_changed() end
 
 function on.error(code, text)
   ffxu.log("the relay refused (" .. code .. "): " .. text)
@@ -235,6 +264,7 @@ end
 
 function on.member_joined(member)
   talk:met(member.id, Chat.clean(member.name))
+  claimed = false
   ffxu.log(member.name .. " joined")
 end
 function on.member_left(member, why)
@@ -242,6 +272,8 @@ function on.member_left(member, why)
   marks:drop(member.id)
   whereabouts:drop(member.id)
   follow:drop(member.id)
+  battle:gone(member.id)
+  claimed = false
   ffxu.log(member.name .. " " .. why)
 end
 function on.pending(why) app.notice = why end
@@ -253,7 +285,17 @@ function on.settled()
 end
 
 function on.announce(member, payload)
-  if announce:heard(member, payload) then ffxu.log(member.name .. " plays FFXU") end
+  local known = member.ffxu
+  if announce:heard(member, payload) and not known then ffxu.log(member.name .. " plays FFXU") end
+  claimed = false
+end
+function on.host(id)
+  follow:on_host_changed()
+  battle:host(id)
+end
+function on.battle(member, payload)
+  battle:heard(member, payload)
+  return false -- it says itself what the window shows of it
 end
 
 room = Room.new{ decode = from_json, encode = to_json, unpack = function(body)
@@ -262,13 +304,45 @@ room = Room.new{ decode = from_json, encode = to_json, unpack = function(body)
 end, on = function(event, a, b)
   if not on[event] or on[event](a, b) ~= false then lobby:changed() end
 end }
--- The host's role: offered to us, we take it in a room we mean to stay in. (Who adds the shared battles puts battle_capable,
--- fiend_capable and in_battle into handover.game: lib/handover.lua says what each is.)
+-- The host's role: offered to us, we take it in a room we mean to stay in. Nobody can take over a shared battle that runs
+-- (lib/battle.lua's `host` ends it), so a guest in one says that it holds none: then the role stays where it is, or the room
+-- is without a host until the battle is over here, and is offered again.
 handover = Handover.new(room, send, {
   able = function() return not leaving and Announce.plays(room.mode, Room.WANDER) end,
   link_up = function() return app.up() end, clock = ffxu.clock.ms,
+  battle_capable = function() return battle:shares() end,
+  in_battle = function()
+    local b = battle.now
+    return b and b.host == room.me and { id = b.id, start_applied = true, phase = b.loaded and "running" or "loading" } or nil
+  end,
 })
 announce = Announce.new(room, send, ffxu.clock.ms, leave)
+battle = Battle.new{ room = room, sync = ffxu.battle_sync, send = function(message)
+    local ok, why = send(message)
+    if ok and message.type == "HostCtx" then handover.told = message.ctx end -- (said right before a Start: once is enough)
+    return ok, why
+  end, clock = ffxu.clock.ms, log = ffxu.log,
+  up = function() return app.state() == "up" end, pulse = function(id) return avatars.last[id] end,
+  changed = function(shares)
+    battle_hud:changed()
+    if shares then lobby:changed() end
+  end,
+  renew = function()
+    claimed = false
+    announce:say()
+  end,
+  names = function()
+    local out = {}
+    for _, b in ipairs(ffxu.state.battlers) do out[b.index] = b.name end
+    return out
+  end,
+  say = function(text, told)
+    say(text)
+    ffxu.log(text)
+    if not told then ffxu.ui.toast(text) end -- in a battle the window is not to be seen
+  end }
+battle_hud = BattleHud.new(battle)
+fiend_ui = FiendUi.new(battle)
 room:open(Pose.CHANNEL, Pose.KIND, Pose.MOST)
 sender = Pose.sender(room, send)
 avatars = Avatars.new(room, ffxu.field.figure, function() lobby:changed() end)
@@ -328,6 +402,8 @@ function app.connect(name, color)
   end
   session, joining, hung_up, lost_at, closed = 0, nil, false, nil, nil
   forget_messages()
+  battle:check(Announce) -- the player may have changed what this game can share
+  Lobby.coop, Lobby.fiends = battle.can ~= nil, Announce.FIENDS
   app.handle = ""
   say(nil)
 end
@@ -342,21 +418,44 @@ function app.refresh()
   if link and not room:joined() then send({ type = "ListRooms" }) end
 end
 
-local function wander(code)
-  for _, r in ipairs(app.rooms) do if r.code == code then return r.mode == Room.WANDER end end
+local function playable(code)
+  for _, r in ipairs(app.rooms) do if r.code == code then return Lobby.plays(r) end end
   return true -- not in the list read: the room itself will say
 end
 
 function app.join(code, password)
   code = code:gsub("%s", ""):upper()
   if not code:match("^%u%u%u%u$") then return say("A room code is four letters.") end
-  if not wander(code) then return say("That room needs a later version: only Wander rooms for now.") end
+  if not playable(code) then
+    return say(battle.can and "That room is for other games, or needs a later version."
+      or "That room needs a later version: only Wander rooms for now.")
+  end
   return ask({ type = "JoinRoom", code = code, password = password, spectator = false }, "Joining " .. code .. "...")
 end
 
-function app.create(name, password, max_players)
-  return ask({ type = "CreateRoom", name = name, password = password, mode = Room.WANDER, max_players = max_players,
-    settings = assert(Room.write_settings(nil, {}, to_json)) }, "Making the room...")
+-- (JSON's empty table would be a list: a Wander room's settings are what the desktop mod's are, nothing said)
+function app.create(name, password, max_players, mode, take_turns)
+  local shared = mode ~= Room.WANDER
+  return ask({ type = "CreateRoom", name = shared and Lobby.tagged(name) or name, password = password, mode = mode,
+    max_players = max_players, settings = assert(Room.write_settings(nil, shared and { take_turns = take_turns } or {}, to_json)) },
+    "Making the room...")
+end
+
+-- Are battles shared in this room, and why not?
+function app.shares() return battle.armed ~= nil or battle:shows(), battle.why end
+
+-- Who plays the fiends of the next battle, by name.
+function app.masters()
+  local names = {}
+  for i, id in ipairs(Fiends.masters(room, battle:players())) do names[i] = room.members[id].name end
+  return names[1] and table.concat(names, ", ") or "nobody: they act on their own"
+end
+
+-- Our player wants the fiends, or the party. The window shows it once the relay has told everybody.
+function app.want_fiends(wants)
+  if not room:joined() then return end
+  local ok, why = send({ type = "SetState", ready = room.members[room.me].ready, role = wants and Fiends.WANTS or 0 })
+  if not ok then say("Not sent: " .. tostring(why)) end
 end
 
 function app.leave() if room:joined() then leave() end end
@@ -440,6 +539,10 @@ local RELAYED, SETTINGS, SAID = proto.id("Relayed"), proto.id("RoomUpdated"), Ch
 -- of each type. (The relay sends a table every 2 s, and the link takes them while the game stands still.)
 -- (true: a member's, by the player's id; 0: the room's own)
 local PLACED = { [UPDATED] = true, [LINK] = true, [TABLE] = 0, [GONE] = true, [CAME] = true, [RELAYED] = true }
+-- A word on who hosts, which lib/battle.lua counts.
+local NEW_HOST = { [proto.id("HostChanged")] = true, [proto.id("HostPending")] = true, [proto.id("HostSettled")] = true }
+-- What the queue calls a message for lib/battle.lua: a Relayed that nobody has to look at to know it.
+local FIGHT = "battle"
 
 local function append(body, kind)
   last, live = last + 1, live + 1
@@ -479,37 +582,52 @@ end
 
 -- Steps, measured in EditMode: to take a message that is dropped, one kept on an opened channel and one that is queued, to
 -- read one, and a list's slice (the last one, which sorts the list too).
-local DROPPING, KEEPING, QUEUEING, SKIPPING, READING_ANY, LISTING = 188, 148, 282, 64, 1500, 7000
+local DROPPING, KEEPING, QUEUEING, SKIPPING, READING_ANY, LISTING = 194, 121, 290, 64, 1500, 7000
 -- (one kept on a channel whose messages are split by their kind: lib/marks.lua's)
-local SPLITTING = 160
+local SPLITTING = 164
 -- Settings that take the place of those that wait, the same ones again, and what a long body costs besides each look at it: that
 -- is a step for every 16 bytes, so there is one look. In a room no relay longer than room.longest is read: of those the first
 -- bytes are enough. (These are what the calls really take: 40 too few for each of the 50 messages a flood brings a frame, and
 -- the mod was stopped.)
-local REPLACING, SAME, LONG, LOOKING_LONG, GLANCING = 100, 45, Room.LONG, 45, 95
+local PAYLOAD = Room.PAYLOAD
+local REPLACING, SAME, LONG, LOOKING_LONG, GLANCING = 100, 45, Room.LONG, 55, 108
 -- To ask the link for messages at all; and by how much the last one taken may go over.
 local POLLING, LAST_TAKEN = 210, 460
 -- To say in a scope that lines were let go; a chat line that is queued, and one that is let go.
 local SAYING_SO, LINE, NO_LINE = 250, 200, 248
 -- An announce that is queued. (KEPT, as room:skim says it here: one too many.)
-local ANNOUNCED = 330
-local LOOKS = { [Room.KEPT] = 180 }
+local ANNOUNCED = 316
+-- In a room of shared battles: a Start that is set aside, a battle message that is queued, one that is weighed and left out,
+-- and one of somebody who has no say now (LOOKS: what room:skim answers).
+local ASIDE, FIGHTING, WEIGHING, UNHEARD = 1150, 415, 330, 212
+-- (a long one of somebody who has no say, besides the look at it)
+local LONG_UNHEARD = 162
+-- (and to ask anew who is heard: at a Start, a Go, when somebody is too loud, when another host or a Co-op room is on the way)
+local ASKING = 450
+-- (a word on who hosts; and to tell lib/battle.lua of a change to a mode of shared battles, when it has nobody to ask for anew)
+local HOSTING, EXPECTING = 320, 60
+local LOOKS = { [Room.KEPT] = 190, [Room.HEARD] = UNHEARD, [Room.WEIGHED] = WEIGHING }
+local NONE = {}
+-- To draw the battle's window, in a frame that does not draw another one: of eight players, and of eight of whom seven play
+-- the fiends, each named with theirs; and what the lobby's takes more in a room of shared battles.
+local DRAWING_BATTLE, DRAWING_FIENDS, DRAWING_SHARED = 2900, 4250, 1300
 -- (a MemberLeft lets go of what waits of its member, in the queue, each LETTING_EACH, and, when there is any, on the opened
 -- channels; one in the place of another that waits takes less; and a
 -- MemberJoined starts anew what is kept of them)
-local LETTING_GO, LETTING_AGAIN, LETTING_EACH, EMPTYING, COMING = 345, 255, 45, 130, 236
+local LETTING_GO, LETTING_AGAIN, LETTING_EACH, EMPTYING, COMING = 304, 212, 45, 112, 241
 -- (another record or link state of a member)
-local UPDATING = 206
-local ABOUT_ONE = { [CAME] = true, [UPDATED] = true, [LINK] = true }
+local UPDATING = 211
+local ABOUT_ONE = { [GONE] = true, [CAME] = true, [UPDATED] = true, [LINK] = true }
 -- (a RoomJoined: 1,350 and 560 a member, of whom each takes 15 bytes at least; no more than for the sixteen a room holds)
 local JOINING, JOINING_BYTE = 1350, 38
-local READING = { [JOINED] = 10500, [RELAYED] = 2500, [TABLE] = 400, [SETTINGS] = 550, [SAID] = 2200 }
+local READING = { [JOINED] = 10500, [RELAYED] = 2500, [TABLE] = 400, [SETTINGS] = 550, [SAID] = 2200, [FIGHT] = 1050 }
 -- (a table of pings: that, and for each byte of it)
 local TABLE_BYTE = 52
 -- (settings with another mode: may we stay?)
 local TURNING = 950
 -- Of these lib/follow.lua looks at the room's settings at once, whether anybody read them yet or not.
-local ASKS = { [GONE] = true, [proto.id("HostChanged")] = true, [proto.id("HostPending")] = true, [proto.id("HostSettled")] = true }
+local ASKS = { [GONE] = true }
+for kind in pairs(NEW_HOST) do ASKS[kind] = true end
 -- What a byte of a body adds, a Said's more: its text is looked through for what must not be shown (four times at worst).
 local READING_BYTE, READING_SAID = 1 / 8, 2.5
 
@@ -534,7 +652,8 @@ end
 
 -- The room's settings say all there is to say, and a host may send 4 KiB of them hundreds of times a second: only the newest
 -- wait, in the place of those that did, and nobody reads the others. Answers what it cost. (take_messages does the same by
--- itself with long ones, when some wait.)
+-- itself with long ones, when some wait.) A host may change the mode with each of them: only a change to a mode of shared
+-- battles that lib/battle.lua does not know of yet is said to it. One that is taken back it forgets when the settings are read.
 local function newest_settings(body, mode)
   local cost = REPLACING
   if not newest then
@@ -542,6 +661,9 @@ local function newest_settings(body, mode)
     settings_at, cost = last, QUEUEING
   end
   newest, newest_mode = body, mode
+  if battle.modes[mode] and not battle.ahead and not battle.modes[room.mode] then
+    return cost + (battle:expect(mode) and ASKING or EXPECTING)
+  end
   return cost
 end
 
@@ -549,19 +671,41 @@ end
 local function take_one(body, kind, a, b, c, d, channel)
   if kind == SAID then return enqueue_line(body) end
   if ABOUT_ONE[kind] then -- (of these room:skim would only say whose they are)
-    enqueue(body, kind, d and a + b * 0x100 + c * 0x10000 + d * 0x1000000)
+    local id = d and a + b * 0x100 + c * 0x10000 + d * 0x1000000
+    if kind == GONE then
+      local more = id and room:lets_go(id, #body)
+      local idle, again = enqueue(body, kind, id)
+      return (again and LETTING_AGAIN or LETTING_GO) + LETTING_EACH * idle + (more and EMPTYING or 0)
+    end
+    enqueue(body, kind, id)
     return kind == CAME and COMING or UPDATING
   end
   local drop, _, id, more = room:skim(body, kind, a, b, c, d, channel)
-  if drop then return LOOKS[id] or DROPPING end
-  if kind == LIST then
+  if drop then return (LOOKS[id] or DROPPING) + (more and ASKING or 0) end
+  if kind == RELAYED then
+    if id then enqueue(body, kind, id) return ANNOUNCED end
+    append(body, FIGHT)
+    return FIGHTING + (more and ASKING or 0)
+  elseif kind == LIST then
     list_body = body
     return QUEUEING
   end
-  local idle, again = enqueue(body, kind, id)
+  enqueue(body, kind, id)
+  if NEW_HOST[kind] then return battle:expect_host(1) and HOSTING + ASKING or HOSTING end
   join_waits = kind == JOINED
-  if kind == GONE then return (again and LETTING_AGAIN or LETTING_GO) + LETTING_EACH * idle + (more and EMPTYING or 0) end
-  return kind == RELAYED and ANNOUNCED or QUEUEING
+  return QUEUEING
+end
+
+-- Takes a long message on the battle channel from a player who is heard: a Start is set aside, and a short message waits in
+-- its place. Answers what it cost besides the look at it.
+local function take_start(body, from)
+  local start, longer = battle:set_aside(body, from)
+  if start then
+    append(start, FIGHT)
+    return ASIDE
+  end
+  room.dropped = room.dropped + 1
+  return longer and WEIGHING + ASKING or WEIGHING
 end
 
 -- Takes messages from the link up to the work `most_work`; `work` so far, answers the work then. What is left of a poll waits
@@ -573,6 +717,8 @@ local function take_messages(work, most_work)
   work = work + POLLING
   local left, most, longest, opened, stop = TAKE, LIST_BODY, LIST_BODY, room.opened, nil
   if room:joined() then most, longest = ROOM_BODY, room.longest end
+  -- (the modes that are news to lib/battle.lua, for the long settings: nothing is read in here, so one look is enough)
+  local news = not battle.modes[room.mode] and not battle.ahead and battle.modes or NONE
   while left > 0 and not stop do
     if not polled[next_polled] then
       polled, next_polled = link:poll(left), 1
@@ -588,26 +734,43 @@ local function take_messages(work, most_work)
         local kind, a, b, c, d, channel = body:unicode(1, 6)
         local open = kind == RELAYED and opened[channel]
         if open then
-          room:keep(open, body, a, b, c, d)
-          work = work + (open.first and SPLITTING or KEEPING)
+          -- (room:keep, written out: a full room's poses are most of what comes, and the call is a tenth of what one takes)
+          if open.first or size > open.most or body:unicode(PAYLOAD) ~= open.kind then
+            room:keep(open, body, a, b, c, d)
+            work = work + SPLITTING
+          else
+            local id = a + b * 0x100 + c * 0x10000 + d * 0x1000000
+            open.from[id], open.any, room.kept[id] = body, true, true
+            work = work + KEEPING
+          end
         elseif kind == SETTINGS then work = work + newest_settings(body, a)
         else
           work = work + take_one(body, kind, a, b, c, d, channel)
           if join_waits then stop = at + 1 break end
         end
       elseif body == newest then work = work + SAME
-      elseif size <= most then
+      elseif size <= most or battle.long and size <= Battle.LONGEST then -- (a battle's Start may hold a large save block)
         -- (without room for a look at it, it waits for a frame that has it: there is one soon)
         local look = size / 16
         if work + look > most_work then stop = at break end
         work = work + look
         local kind, a, b, c, d, channel = body:unicode(1, 6)
-        if kind == SETTINGS then
+        if kind == SETTINGS and size <= most then
           if newest then
             newest, newest_mode = body, a
             work = work + REPLACING
+            if news[a] then work, news = work + (battle:expect(a) and ASKING or EXPECTING), NONE end
           else work = work + LOOKING_LONG + newest_settings(body, a) end
-        elseif kind == RELAYED and size > longest then
+        elseif channel == Battle.CHANNEL and kind == RELAYED and battle.ear then
+          local from = a + b * 0x100 + c * 0x10000 + d * 0x1000000
+          if battle:hears(from) then -- (a second look, which has to fit as well)
+            if work + look > most_work then stop = at break end
+            work = work + look + take_start(body, from)
+          else
+            room.dropped = room.dropped + 1
+            work = work + LONG_UNHEARD
+          end
+        elseif size > most or kind == RELAYED and size > longest then
           room.ignored = room.ignored + 1
           work = work + GLANCING
         else
@@ -626,7 +789,7 @@ end
 
 -- Of long settings only the mode is read, and all else when somebody wants it: a host may send them hundreds of times a second.
 local function read(body, kind)
-  if Chat.is(kind) then
+  if kind ~= FIGHT and Chat.is(kind) then
     local why = talk:take(body)
     if why then ffxu.log("a chat message that does not read: " .. why) end
     return
@@ -680,10 +843,17 @@ local function read_messages(work, most_work, all_work)
     if body then
       if settings then newest = nil end
       read(body, kind)
+      if NEW_HOST[kind] then battle:expect_host(-1) end -- (READING_ANY has room for it, asking anew too)
     end
   end
   if first > last and next(places) then places = {} end
   return work
+end
+
+-- What the battle's window takes now. It goes by who has fiends in the battle, whatever the room's mode: a Start says that.
+local function battle_costs()
+  local seats = battle.now and battle.now.seats
+  return seats and seats.commanded and DRAWING_FIENDS or DRAWING_BATTLE
 end
 
 local busy = false
@@ -698,21 +868,29 @@ local function show_offer()
   offer_shown = banner ~= nil
 end
 
+-- It found no room in this frame. While the link brings more than can be taken it asks for some once in FOLLOW_MS only: each
+-- frame that sets it aside takes that much less.
+local function put_off_following(now, cost, work)
+  if not backlog or now - followed_ms >= FOLLOW_MS then owed = owed + cost end
+  return work
+end
+
 -- Where the host is, and what comes of it: no random battles for a guest, and the offer to go there. Answers the work then.
-local function follow_host(work, most_work)
+local function follow_host(now, work, most_work)
   if not room:joined() then
     follow:tick()
     if offer_changed then show_offer() end
     return work
   end
   -- (a frame that is full already does not even look)
-  if work + FOLLOW > most_work then owed = owed + FOLLOW return work end
+  if work + FOLLOW > most_work then return put_off_following(now, FOLLOW, work) end
   local host, cost = room.host, following()
   local said = whereabouts.of[host]
   if said then follow:on_place(host, said.room, said.name) end
   follow:on_host_pose(host, avatars:room_of(host))
-  if work + cost > most_work then owed = owed + cost return work end
+  if work + cost > most_work then return put_off_following(now, cost, work) end
   follow:tick()
+  followed_ms = now
   work = work + cost
   if offer_changed and work + OFFERING <= most_work then
     show_offer()
@@ -768,6 +946,7 @@ local function presence(now, work, most_work)
     owed = owed + marks.owed
   elseif marks:waits(now) then owed = owed + marks:cost(now) end
   whereabouts:tick(now, at, n)
+  if not claimed then claim() end
   sender:tick(now, ffxu.state, lobby:typing(now) or chat_ui.writing and chat_ui:typing(now), avatars:ours(lobby.avatar))
   return work
 end
@@ -775,13 +954,16 @@ end
 -- What the window and our own part of a frame take in the room as it is now, and how much of that part is the chat's.
 local function costs()
   local chatting = talk.able and CHATTING or 0
-  return DRAWING + DRAWING_EACH * math.max(0, room:count() - 8), (room:joined() and PRESENCE or 0) + chatting, chatting
+  return DRAWING + DRAWING_EACH * math.max(0, room:count() - 8) + (battle.open and DRAWING_SHARED or 0),
+    (room:joined() and PRESENCE or 0) + chatting, chatting
 end
 
 ffxu.on("frame", function()
   local now, work, window = ffxu.clock.ms(), 0, 0
+  local most_work = battle.open and MOST_FIGHTING or MOST_WORK
   local jammed = jam_ms and now - jam_ms < JAMMED_FOR_MS or false
   local draws = lobby:due(now, busy) and (not jammed or now - lobby.drawn_ms >= JAMMED_DRAW_MS)
+  battle.jammed = jammed
   if talk.granted then chat_ui:follow() end
   local chats = talk.granted and not draws and chat_ui:due(now, busy) and (not jammed or now - chat_ui.drawn_ms >= JAMMED_DRAW_MS / 2)
   if link then
@@ -789,6 +971,17 @@ ffxu.on("frame", function()
     window, fixed, chatting = costs()
     local spare = draws and window or chats and DRAWING_CHAT or 0
     behind = put_off + owed > 0 and behind + 1 or 0
+    local fight, shown, picks, drawing = 0, false, 0, 0
+    if battle.open then -- (a room without shared battles pays for none of it)
+      fight, picks = battle:needs(now), fiend_ui:due()
+      -- (a turn's time runs while its player waits for this window: the others have the next frame)
+      if picks > 0 then draws, chats, spare = false, false, 0 end
+      shown = picks == 0 and not draws and not chats and battle_hud:due(now, busy)
+        and (not jammed or now - battle_hud.drawn_ms >= JAMMED_DRAW_MS / 2)
+      if shown then drawing = battle_costs() end
+      spare = spare + fight + picks + drawing
+    end
+    local at = first
     local less = behind >= (backlog and PATIENCE_BEHIND or PATIENCE) and math.min(put_off + owed, TAKE_WORK) or 0
     if less > 0 then behind = 0 end
     -- (what the last frame read is answered now, so that its cost comes off what this one takes)
@@ -815,22 +1008,36 @@ ffxu.on("frame", function()
       work = work + CHAT_LISTING
       chat_ui:make_cards(CHAT_ROWS)
     end
-    local most = TAKE_WORK - spare - chatting / 2
-    if less > 0 then most = math.min(most, MOST_WORK - spare - fixed - less - LAST_TAKEN) end -- (what waited has its room then)
-    if live < WAITING and last - first < LONGEST then work = take_messages(work, most) else backlog = true end
+    -- A message that waited for this frame is read before more is taken, and what the figures asked for has to fit beside all
+    -- that is taken: else neither would ever come, while the link brings more than a frame can take.
+    local all = most_work - spare - fixed
+    local taking = (battle.open and TAKE_FIGHTING or TAKE_WORK) - spare - chatting / 2
+    if less > 0 then
+      if put_off > 0 then work = read_messages(work, work + put_off, all) end
+      if owed > 0 then taking = math.min(taking, all - LAST_TAKEN) - owed end
+      less = math.min(owed, less)
+    end
+    if live < WAITING and last - first < LONGEST then work = take_messages(work, taking) else backlog = true end
     jams = backlog and jams + 1 or 0
     if jams >= JAMS then jam_ms = now end
-    work = read_messages(work, WORK - spare - less - chatting, MOST_WORK - spare - fixed)
+    work = read_messages(work, WORK - spare - less - chatting, all)
     announce:tick()
+    if battle.open then work = battle:tick(now, work, most_work - fixed - spare + fight) end
+    if picks > 0 then work = work + fiend_ui:update(picks) end
+    -- (a Start that was read just now may have brought fiends: then the next frame draws it, and sets that much aside)
+    if shown and battle_costs() <= drawing then
+      battle_hud:draw(now)
+      work = work + drawing
+    end
     pay_leave()
     busy = work + chatting > BUSY -- (so with chat a frame that joins a room never draws the window too)
     -- a join that was read just now brings its members' cards and our own first pose
     local counted = window
-    window, fixed = costs()
-    work = presence(now, work + fixed, MOST_WORK - (draws and window or chats and DRAWING_CHAT or 0))
-    work = follow_host(work, MOST_WORK - (draws and window or chats and DRAWING_CHAT or 0))
+    if first ~= at then window, fixed = costs() end
+    work = presence(now, work + fixed, most_work - (draws and window or chats and DRAWING_CHAT or 0))
+    work = follow_host(now, work, most_work - (draws and window or chats and DRAWING_CHAT or 0))
     -- cards nothing was set aside for wait for the next frame, which does, unless they fit
-    if window > counted and work + window > MOST_WORK then draws = false end
+    if window > counted and work + window > most_work then draws = false end
     if talk.able then
       if app.up() then
         region:tick(now, ffxu.state)
@@ -845,6 +1052,6 @@ ffxu.on("frame", function()
     if talk.uncounted then talk:count_blocks(BLOCKS_A_FRAME) end
   end
   -- (what came just now is drawn at once when that fits, and else as soon as a frame has set the work aside for it)
-  if draws or not chats and not busy and not jammed and work + window <= MOST_WORK and lobby:due(now) then lobby:draw(now)
+  if draws or not chats and not busy and not jammed and work + window <= most_work and lobby:due(now) then lobby:draw(now)
   elseif chats then chat_ui:draw(now) end
 end)
