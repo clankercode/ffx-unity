@@ -468,9 +468,12 @@ namespace FFXU.Tests
 
             public void Cut()
             {
+                int dialled = Dialer.All.Count;
                 Dialer.Last.Events.Lost(Dialer.Last, "cut");
                 Link.Pump();
                 Frame();
+                // (a link that was lost within seconds of the last one is dialled again only after a wait)
+                for (int i = 0; i < 200 && Dialer.All.Count == dialled; i++) Frame();
             }
 
             /// <summary>The link is back in the same session; nothing was lost on the way.</summary>

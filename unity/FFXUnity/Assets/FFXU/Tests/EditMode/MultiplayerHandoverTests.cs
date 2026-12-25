@@ -270,7 +270,7 @@ end
             Feed(lua, InRoom(settings: settings));
             Assert.That(Lua(lua, "handover:answer()"), Is.EqualTo("0"));
             Feed(lua, Pending(2, Left), Offer(2, 1));
-            Assert.That(Lua(lua, "handover:answer() - Handover.COST - Handover.COST_EACH * " + settings.Length), Is.EqualTo("0"), "the settings are read for it");
+            Assert.That(Lua(lua, "(function() local unread = room:unread() return handover:answer() - Handover.COST - unread end)()"), Is.EqualTo("0"), "the settings are read for it");
             Assert.That(Sent(lua).Length, Is.EqualTo(1));
             Feed(lua, Offer(2, 2));
             Assert.That(Lua(lua, "handover:answer() - Handover.COST"), Is.EqualTo("0"), "and once");
@@ -420,7 +420,7 @@ end
         private sealed class Told : ModNetServices, IModServices
         {
             public readonly List<string> Toasts = new List<string>();
-            public new void Toast(string modId, string text, bool error) => Toasts.Add(text);
+            public new void Toast(string modId, string text, bool error) { if (!text.StartsWith("Multiplayer keys:", StringComparison.Ordinal)) Toasts.Add(text); }
         }
 
         /// <summary>The mod switched on and connected, every clock injected. <paramref name="more"/> is Lua at the end of main.lua.</summary>
@@ -603,6 +603,7 @@ end
             using var p = Alone("", InRoom(settings: text, more: more));
             p.Frame(8);
             p.Host.RunAction(Id, "window"); // shut: a window that is drawn would be in the count
+            double counted = 0;
             p.Hear(Pending(2, Left), Offer(2, 1));
             p.Frame();
             long quiet = long.MaxValue;
@@ -610,7 +611,7 @@ end
             long steps = p.Steps;
             Assert.That(p.Sent().Length, Is.EqualTo(1));
             for (int i = 0; i < 5; i++) { p.Frame(); quiet = Math.Min(quiet, p.Steps); }
-            double counted = double.Parse(p.Lua("require('lib.handover').COST + require('lib.handover').COST_EACH * " + text.Length));
+            counted = double.Parse(p.Lua("require('lib.handover').COST")) + 950 + text.Length * 0.85; // (room:unread, for settings that nobody read)
             TestContext.Out.WriteLine($"an answer in a room of {count}, {text.Length} bytes of settings: {steps - quiet} steps, counted as {counted}");
             Assert.That(steps - quiet, Is.InRange(1, counted));
         }

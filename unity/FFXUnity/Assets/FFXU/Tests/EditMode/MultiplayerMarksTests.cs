@@ -961,7 +961,7 @@ namespace FFXU.Tests
                 p.Join();
                 p.Say(FakeRelay.RoomLeft(0));
                 p.Join();
-                Assert.That(p.Services.Bound, Is.EqualTo(new[] { "ping=Comma", "waypoint=Semicolon" }), "once");
+                Assert.That(p.Services.Bound, Is.EqualTo(new[] { "ping=Comma", "waypoint=Semicolon", "follow=F10" }), "once");
             }
             foreach (string name in new[] { "Comma", "Semicolon", "Digit9", "Digit0" })
                 Assert.That(FFXU.Runtime.ModKeys.Parse(name).ToString(), Is.EqualTo(name), "a key by that name");
@@ -969,7 +969,7 @@ namespace FFXU.Tests
             foreach (var key in new[] { UnityEngine.InputSystem.Key.Comma, UnityEngine.InputSystem.Key.Semicolon, UnityEngine.InputSystem.Key.Digit9, UnityEngine.InputSystem.Key.Digit0 })
                 Assert.That(FFXU.Runtime.FfxuKeys.ModConflict(prefs, key), Is.Null, key + " is nobody's by default");
             using var q = new Player(_dir, true, "Comma", "Semicolon");
-            Assert.That(q.Services.Bound, Is.EqualTo(new[] { "ping=Digit9", "waypoint=Digit0" }));
+            Assert.That(q.Services.Bound, Is.EqualTo(new[] { "ping=Digit9", "waypoint=Digit0", "follow=F10" }));
             Assert.That(q.Services.Toasts.Single(), Is.EqualTo("Multiplayer keys: ping [9], waypoint [0]"), "the player is told which");
         }
 
@@ -992,7 +992,7 @@ function comes(id)
   avatars.seen = room.version
 end
 function goes(id)
-  room.waiting[id] = nil
+  for _, open in pairs(room.opened) do open.from[id] = nil end
   room:take{ type = 'MemberLeft', id = id, reason = 0 }
   marks:drop(id)
   avatars.figures[id], avatars.last[id], avatars.seen = nil, nil, room.version

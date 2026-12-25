@@ -24,48 +24,48 @@ local LINK = { { "id", "u32" }, { "ping_ms", "u16" }, { "jitter_ms", "u16" }, { 
 local SETTINGS = { "settings", "bytes", max = 4096 }
 local SCOPE, CTX = { "scope", "u16" }, { "ctx", "bytes", max = 32 }
 
+-- (a type's number, its name, its fields)
 local TYPES = {
   -- client to server
-  { 0x02, "ListRooms" },
-  { 0x03, "CreateRoom", { "name", "str", max = 128 }, { "password", "str", max = 128 }, { "mode", "u8" },
-    { "max_players", "u8" }, SETTINGS },
-  { 0x04, "JoinRoom", { "code", "str" }, { "password", "str", max = 128 }, { "spectator", "flag" } },
-  { 0x05, "LeaveRoom" },
-  { 0x06, "Relay", { "channel", "u8" }, { "target", "u32" }, { "flags", "u8" }, { "payload", "bytes", max = 1048549 } },
-  { 0x08, "SetState", { "ready", "u8" }, { "role", "u8" } },
-  { 0x09, "UpdateRoom", { "mode", "u8" }, SETTINGS },
-  { 0x0A, "TransferHost", { "to", "u32" } },
-  { 0x0B, "Kick", { "who", "u32" } },
-  { 0x17, "HostCtx", SCOPE, CTX },
-  { 0x18, "HostAnswer", SCOPE, { "epoch", "u32" }, { "offer", "u16" }, { "answer", "u8" }, { "why", "u8" }, CTX },
-  { 0x19, "HostAlive", SCOPE, { "nonce", "u32" } },
+  { 0x02, "ListRooms", {} },
+  { 0x03, "CreateRoom", { { "name", "str", max = 128 }, { "password", "str", max = 128 }, { "mode", "u8" },
+    { "max_players", "u8" }, SETTINGS } },
+  { 0x04, "JoinRoom", { { "code", "str" }, { "password", "str", max = 128 }, { "spectator", "flag" } } },
+  { 0x05, "LeaveRoom", {} },
+  { 0x06, "Relay", { { "channel", "u8" }, { "target", "u32" }, { "flags", "u8" }, { "payload", "bytes", max = 1048549 } } },
+  { 0x08, "SetState", { { "ready", "u8" }, { "role", "u8" } } },
+  { 0x09, "UpdateRoom", { { "mode", "u8" }, SETTINGS } },
+  { 0x0A, "TransferHost", { { "to", "u32" } } },
+  { 0x0B, "Kick", { { "who", "u32" } } },
+  { 0x17, "HostCtx", { SCOPE, CTX } },
+  { 0x18, "HostAnswer", { SCOPE, { "epoch", "u32" }, { "offer", "u16" }, { "answer", "u8" }, { "why", "u8" }, CTX } },
+  { 0x19, "HostAlive", { SCOPE, { "nonce", "u32" } } },
   -- server to client
-  { 0x82, "RoomList", { "rooms", ROOM, count = "u16" } },
-  { 0x83, "RoomJoined", { "code", "str" }, { "name", "str" }, { "mode", "u8" }, { "max_players", "u8" }, { "host", "u32" },
-    { "you", "u32" }, SETTINGS, { "members", MEMBER, count = "u8" } },
-  { 0x84, "MemberJoined", { "member", MEMBER } },
-  { 0x85, "MemberLeft", { "id", "u32" }, { "reason", "u8" } },
-  { 0x86, "MemberUpdated", { "member", MEMBER } },
-  { 0x87, "HostChanged", { "host", "u32" } },
-  { 0x88, "RoomUpdated", { "mode", "u8" }, SETTINGS },
-  { 0x89, "Relayed", { "from", "u32" }, { "channel", "u8" }, { "flags", "u8" }, { "seq", "u64" }, { "server_ms", "u64" },
-    { "payload", "bytes" } },
-  { 0x8B, "Error", { "code", "u16" }, { "message", "str" } },
-  { 0x8C, "RoomLeft", { "reason", "u8" } },
-  { 0x8D, "ReplayDone", { "seq", "u64" } },
-  { 0x93, "MemberLink", { "id", "u32" }, { "state", "u8" }, { "grace_left_ms", "u32" } },
-  { 0x94, "LinkTable", { "members", LINK, count = "u8" } },
-  { 0x9B, "HostPending", SCOPE, { "epoch", "u32" }, { "reason", "u8" }, { "from", "u32" }, { "to", "u32" }, { "budget_ms", "u32" } },
-  { 0x9C, "HostOffer", SCOPE, { "epoch", "u32" }, { "offer", "u16" }, { "answer_ms", "u32" }, CTX },
-  { 0x9D, "HostSettled", SCOPE, { "epoch", "u32" }, { "outcome", "u8" }, { "host", "u32" }, { "why", "u8" }, CTX },
-  { 0x9E, "HostProbe", SCOPE, { "nonce", "u32" } },
+  { 0x82, "RoomList", { { "rooms", ROOM, count = "u16" } } },
+  { 0x83, "RoomJoined", { { "code", "str" }, { "name", "str" }, { "mode", "u8" }, { "max_players", "u8" }, { "host", "u32" },
+    { "you", "u32" }, SETTINGS, { "members", MEMBER, count = "u8" } } },
+  { 0x84, "MemberJoined", { { "member", MEMBER } } },
+  { 0x85, "MemberLeft", { { "id", "u32" }, { "reason", "u8" } } },
+  { 0x86, "MemberUpdated", { { "member", MEMBER } } },
+  { 0x87, "HostChanged", { { "host", "u32" } } },
+  { 0x88, "RoomUpdated", { { "mode", "u8" }, SETTINGS } },
+  { 0x89, "Relayed", { { "from", "u32" }, { "channel", "u8" }, { "flags", "u8" }, { "seq", "u64" }, { "server_ms", "u64" },
+    { "payload", "bytes" } } },
+  { 0x8B, "Error", { { "code", "u16" }, { "message", "str" } } },
+  { 0x8C, "RoomLeft", { { "reason", "u8" } } },
+  { 0x8D, "ReplayDone", { { "seq", "u64" } } },
+  { 0x93, "MemberLink", { { "id", "u32" }, { "state", "u8" }, { "grace_left_ms", "u32" } } },
+  { 0x94, "LinkTable", { { "members", LINK, count = "u8" } } },
+  { 0x9B, "HostPending", { SCOPE, { "epoch", "u32" }, { "reason", "u8" }, { "from", "u32" }, { "to", "u32" }, { "budget_ms", "u32" } } },
+  { 0x9C, "HostOffer", { SCOPE, { "epoch", "u32" }, { "offer", "u16" }, { "answer_ms", "u32" }, CTX } },
+  { 0x9D, "HostSettled", { SCOPE, { "epoch", "u32" }, { "outcome", "u8" }, { "host", "u32" }, { "why", "u8" }, CTX } },
+  { 0x9E, "HostProbe", { SCOPE, { "nonce", "u32" } } },
 }
 
 local by_id, by_name = {}, {}
 for _, t in ipairs(TYPES) do
-  local entry = { id = t[1], name = t[2], fields = {} }
-  for i = 3, #t do entry.fields[i - 2] = t[i] end
-  by_id[entry.id], by_name[entry.name] = entry, entry
+  local entry = { id = t[1], name = t[2], fields = t[3] }
+  by_id[t[1]], by_name[t[2]] = entry, entry
 end
 
 -- The type byte of a message's name, or nil.
