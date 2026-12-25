@@ -1074,8 +1074,8 @@ end
             private readonly string _mods, _stores;
             private ulong _seq;
 
-            /// <summary>Tidus (9) hosts; Yuna is 7, Wakka 12, Lulu 15.</summary>
-            public Table_(string dir, int count = 2, string settings = "{}", bool join = true, bool sync = true, Action<Player> before = null, byte mode = CoopMode)
+            /// <summary>Tidus (9) hosts; Yuna is 7, Wakka 12, Lulu 15. <paramref name="greet"/>: the relay's answer to a Hello, when it is not the usual one.</summary>
+            public Table_(string dir, int count = 2, string settings = "{}", bool join = true, bool sync = true, Action<Player> before = null, byte mode = CoopMode, Action<Player> greet = null)
             {
                 (Settings, Mode) = (settings, mode);
                 _stores = Path.Combine(dir, "stores");
@@ -1090,7 +1090,7 @@ end
                 Frame(250);
                 foreach (var p in Players) p.Click("Connect");
                 Frame();
-                foreach (var p in Players) p.Dialer.Welcome(p.Link, p.Id);
+                foreach (var p in Players) if (greet != null) greet(p); else p.Dialer.Welcome(p.Link, p.Id);
                 Frame();
                 if (join) Join();
             }
