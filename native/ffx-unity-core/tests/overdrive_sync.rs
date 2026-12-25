@@ -12,6 +12,7 @@
 use std::ffi::{CStr, CString, c_char};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
@@ -468,7 +469,9 @@ fn child(test: &str, kind: &str, chr: u32, input: &Value) -> Value {
 
 /// The same with `reels` for Wakka.
 fn child_with(test: &str, kind: &str, chr: u32, reels: u32, input: &Value) -> Value {
-    let name = format!("overdrive-{kind}-{chr}-{reels}-{}", std::process::id());
+    static NEXT_CHILD: AtomicU64 = AtomicU64::new(1);
+    let seq = NEXT_CHILD.fetch_add(1, Ordering::Relaxed);
+    let name = format!("overdrive-{kind}-{chr}-{reels}-{}-{seq}", std::process::id());
     let folder = root().join(".scratch/native").join(name);
     std::fs::create_dir_all(&folder).unwrap();
     std::fs::write(folder.join("in.json"), input.to_string()).unwrap();
