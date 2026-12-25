@@ -1132,7 +1132,7 @@ function hear(id, payload) return announce:heard(room.members[id], payload) end
         }
 
         [Test]
-        public void DesktopChannelsAreDroppedAndOffersDeclined()
+        public void DesktopChannelsAreDroppedAndAWanderRoomsOfferIsTaken()
         {
             using var l = new Lobby(_dir);
             l.Open();
@@ -1146,9 +1146,9 @@ function hear(id, payload) return announce:heard(room.members[id], payload) end
             l.Frame(16);
             Assert.That(l.Item("members").Cards[0].Title, Is.EqualTo("Lulu"));
             Assert.That(l.Sent(), Is.Empty);
-            // HostPending 1 {left, 7 -> 9}, HostOffer 1.2: declined, unable, no context
+            // HostPending 1 {left, 7 -> 9}, HostOffer 1.2: accepted, no context
             l.Relay(FakeRelay.FromHex("9b0000010000000207000000" + "09000000" + "88130000"), FakeRelay.FromHex("9c00000100000002008813000000000000"));
-            Assert.That(l.Sent(), Is.EqualTo(new[] { "180000" + "01000000" + "0200" + "00" + "03" + "00000000" }));
+            Assert.That(l.Sent(), Is.EqualTo(new[] { "180000" + "01000000" + "0200" + "01" + "00" + "00000000" }));
         }
 
         /// <summary>An announce with <paramref name="count"/> features of <paramref name="length"/> letters.</summary>
