@@ -187,7 +187,7 @@ function lobby:select(i)
     self.selected = i
     self:put("code", "code", r.code)
     self.app.notice = r.locked and "This room has a password." or nil
-  end
+  else self.set.rooms = self.selected or 0 end -- (the window shows a pick at once: this takes it back)
   self:changed()
 end
 

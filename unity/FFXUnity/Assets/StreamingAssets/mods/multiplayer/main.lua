@@ -1,4 +1,4 @@
--- FFXU's own Lua mod (API 65): multiplayer over an ffx-multiplayer relay: the lobby, presence, pings and waypoints, and chat.
+-- FFXU's own Lua mod (API 69): multiplayer over an ffx-multiplayer relay: the lobby, presence, pings and waypoints, and chat.
 -- This file joins the parts: the link (ffxu.net), the messages (lib/proto), the room (lib/room, lib/handover,
 -- lib/ffxu_announce), where the players are (lib/pose), their figures (lib/avatars), the names of their places (lib/place),
 -- the marks on the map (lib/marks) and the window (lib/lobby). Nothing connects before the player presses Connect.
@@ -16,6 +16,7 @@ local Regions = require("lib.regions")
 local ChatUi = require("lib.chat_ui")
 local Follow = require("lib.follow")
 local Quiet = require("lib.quiet")
+local Extras = require("lib.extras")
 
 -- What a frame may do, so that a busy room or a flood stays under the work a handler is never stopped for (20,000 steps).
 -- It keeps count of its work, by what each thing was measured to take. First it takes messages from the link, up to TAKE of
@@ -95,6 +96,7 @@ local JAMS, JAMMED_DRAW_MS, JAMMED_FOR_MS = 4, 4000, 500
 local polled, next_polled, list_body, list = {}, 1, nil, nil
 local marks -- the others' arrows on the map, and everybody's pings and waypoints
 local room, handover, announce, lobby, mode, sender, avatars, whereabouts, follow
+local extras -- visible fiends, Hunt, both kinds of duels, others' scenes, Possess: each in a frame handler of its own
 local offer_shown = false
 local offer_changed = false -- the offer to follow the host is another one than its window shows
 local talk, region, chat_ui -- the chat, the region we count as in, the chat's window
@@ -131,9 +133,9 @@ local function forget_messages()
 end
 
 -- Leaves the room; `why` is what the window says then. A send the link refuses (its rate, a full queue) stays owed and
--- goes out from the frame handler.
+-- goes out from the frame handler, and so does one that has to wait until the others have heard what ends with us.
 local function pay_leave()
-  if leave_owed and (not room:joined() or send({ type = "LeaveRoom" })) then leave_owed = false end
+  if leave_owed and (not room:joined() or extras:leaves() and send({ type = "LeaveRoom" })) then leave_owed = false end
 end
 local function leave(why)
   if leaving then return end -- asked already: the relay's RoomLeft is on its way
@@ -261,23 +263,27 @@ room = Room.new{ decode = from_json, encode = to_json, unpack = function(body)
   return message and message.settings
 end, on = function(event, a, b)
   if not on[event] or on[event](a, b) ~= false then lobby:changed() end
+  extras:event(event, a)
 end }
--- The host's role: offered to us, we take it in a room we mean to stay in. (Who adds the shared battles puts battle_capable,
--- fiend_capable and in_battle into handover.game: lib/handover.lua says what each is.)
+-- The host's role: offered to us, we take it in a room we mean to stay in. (Who adds the shared battles puts battle_capable
+-- and in_battle into handover.game: lib/handover.lua says what each is.)
 handover = Handover.new(room, send, {
   able = function() return not leaving and Announce.plays(room.mode, Room.WANDER) end,
-  link_up = function() return app.up() end, clock = ffxu.clock.ms,
+  link_up = function() return app.up() end, clock = ffxu.clock.ms, fiend_capable = function() return extras:fiends_able() end,
 })
 announce = Announce.new(room, send, ffxu.clock.ms, leave)
 room:open(Pose.CHANNEL, Pose.KIND, Pose.MOST)
-sender = Pose.sender(room, send)
+sender = Pose.sender(room, send, function() return extras:claims() end)
 avatars = Avatars.new(room, ffxu.field.figure, function() lobby:changed() end)
 marks = Marks.new(room, avatars, send, function() return link and link:now() end)
 room:open(Place.CHANNEL, Place.KIND, Place.MOST)
 whereabouts = Place.new(room, send, function() lobby:changed() end)
 local quiet = Quiet.new(ffxu.encounters) -- (every part of the mod that wants no random battles asks through this one)
--- (while no fiends of ours walk about, a room that asks for them takes nobody's random battles away)
-follow = Follow.new(room, { encounters = quiet:share("follow"), fiends_active = function() return false end,
+extras = Extras.new{ room = room, send = send, avatars = avatars, quiet = quiet, up = function() return app.up() end,
+  stays = function() return not leaving and Announce.plays(room.mode, Room.WANDER) end,
+  came = function() return last end, read = function() return first - 1 end }
+-- (while no fiends walk about, a room that asks for them takes nobody's random battles away)
+follow = Follow.new(room, { encounters = quiet:share("follow"), fiends_active = function() return extras:fiends_walk() end,
   changed = function() offer_changed = true end })
 talk = Chat.new(function(message)
   local body = Chat.encode(message)
@@ -300,7 +306,10 @@ end)
 
 app.room = room
 -- The name of a member's place, and whether they are where we are.
-function app.where(member) return whereabouts:where(member, ffxu.state.room, avatars:room_of(member.id)) end
+function app.where(member)
+  if avatars.secret[member.id] then return "Hidden", false end
+  return whereabouts:where(member, ffxu.state.room, avatars:room_of(member.id))
+end
 
 -- The link's state for the window: "off", or ffxu.net's own.
 function app.state() return link and (link:state()) or "off" end
@@ -478,9 +487,9 @@ end
 -- read one, and a list's slice (the last one, which sorts the list too).
 local DROPPING, KEEPING, QUEUEING, SKIPPING, READING_ANY, LISTING = 188, 146, 282, 64, 1500, 7000
 -- Settings that take the place of those that wait, the same ones again, and what a long body costs besides each look at it: that
--- is a step for every 16 bytes, so there is one look. In a room no relay longer than room.longest is read: of those the first
--- bytes are enough. (These are what the calls really take: 40 too few for each of the 50 messages a flood brings a frame, and
--- the mod was stopped.)
+-- is a step for every 16 bytes, so there is one look, and a second at one on an opened channel. In a room no relay longer than
+-- room.limits says for its channel is read: of those the first bytes are enough. (These are what the calls really take: 40 too
+-- few for each of the 50 messages a flood brings a frame, and the mod was stopped.)
 local REPLACING, SAME, LONG, LOOKING_LONG, GLANCING = 100, 45, Room.LONG, 45, 95
 -- To ask the link for messages at all; and by how much the last one taken may go over.
 local POLLING, LAST_TAKEN = 210, 460
@@ -488,7 +497,7 @@ local POLLING, LAST_TAKEN = 210, 460
 local SAYING_SO, LINE, NO_LINE = 250, 200, 248
 -- An announce that is queued. (KEPT, as room:skim says it here: one too many.)
 local ANNOUNCED = 340
-local LOOKS = { [Room.KEPT] = 180 }
+local LOOKS = { [Room.KEPT] = 180, [Room.ROUTED] = 330 }
 -- (a MemberLeft lets go of what waits of its member, in the queue and, when there is any, on the opened channels; and a
 -- MemberJoined starts anew what is kept of them)
 local LETTING_GO, EMPTYING, COMING = 316, 130, 308
@@ -558,8 +567,8 @@ local function take_messages(work, most_work)
   backlog = true
   if join_waits then return work end
   work = work + POLLING
-  local left, most, longest, opened, stop = TAKE, LIST_BODY, LIST_BODY, room.opened, nil
-  if room:joined() then most, longest = ROOM_BODY, room.longest end
+  local left, most, limits, opened, stop = TAKE, LIST_BODY, nil, room.opened, nil
+  if room:joined() then most, limits = math.max(ROOM_BODY, room.longest), room.limits end
   while left > 0 and not stop do
     if not polled[next_polled] then
       polled, next_polled = link:poll(left), 1
@@ -594,9 +603,12 @@ local function take_messages(work, most_work)
             newest, newest_mode = body, a
             work = work + REPLACING
           else work = work + LOOKING_LONG + newest_settings(body, a) end
-        elseif kind == RELAYED and size > longest then
+        elseif kind == RELAYED and limits and size > (limits[channel] or Room.ANNOUNCE_MOST) then
           room.ignored = room.ignored + 1
           work = work + GLANCING
+        elseif kind == RELAYED and opened[channel] then
+          room:keep(opened[channel], body, a, b, c, d)
+          work = work + look + LOOKING_LONG + KEEPING
         else
           work = work + LOOKING_LONG + take_one(body, kind, a, b, c, d, channel)
           if join_waits then stop = at + 1 break end
@@ -696,8 +708,9 @@ local function follow_host(work, most_work)
   if work + FOLLOW > most_work then owed = owed + FOLLOW return work end
   local host, cost = room.host, following()
   local said = whereabouts.of[host]
-  if said then follow:on_place(host, said.room, said.name) end
-  follow:on_host_pose(host, avatars:room_of(host))
+  local secret = avatars.secret[host]
+  if said and not secret then follow:on_place(host, said.room, said.name) end
+  follow:on_host_pose(host, not secret and avatars:room_of(host) or nil)
   if work + cost > most_work then owed = owed + cost return work end
   follow:tick()
   work = work + cost
@@ -835,3 +848,6 @@ ffxu.on("frame", function()
   if draws or not chats and not busy and not jammed and work + window <= MOST_WORK and lobby:due(now) then lobby:draw(now)
   elseif chats then chat_ui:draw(now) end
 end)
+
+-- Behind the core's own, which reads the messages they go by.
+extras:start()
