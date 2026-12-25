@@ -160,7 +160,11 @@ to play it on. At the next frame boundary, in this order:
 Disarming cancels a start whose frame boundary has not come. If the tap is armed again and another battle is asked for
 before that boundary, only the newer one is played: the cancelled one writes nothing and no `REFUSED` is told for it.
 
-**The player's own save block is not kept here.** That is the save borrow's business.
+**The player's own save block is not kept here.** That is the save borrow's business, and no start gets past its frame
+boundary without one (lane mp-battle-api): the borrow must be held, have had no battle yet and not be asked to end. The
+check is on the game's thread, right before the first write, so no caller can go around it. Ask for the borrow, wait until
+`ffxu_save_borrow_state` is 1, then ask for the start. A start without a block plays on the live one, which is then the
+borrowed one.
 
 It answers 0 when accepted, else why not. An accepted start can still fail, and then a `REFUSED` event says why:
 
@@ -176,6 +180,8 @@ It answers 0 when accepted, else why not. An accepted start can still fail, and 
 | 8 | another driven start waits |
 | 9 | the game did not take the battle |
 | 10 | the game cancelled it (a room change), or started another battle instead |
+| 11 | the player's own save block is not borrowed; nothing was written |
+| 12 | the player is in a talk, a cutscene or an event's effect ([begin](#beginning-a-battle-of-this-games-own) only) |
 
 Up to code 9 from the label call the live block and the first strike are as they were. After the game took the request
 (9 from `MsBattleExe`, and 10) the block stays: the save borrow puts the player's own back.
@@ -183,6 +189,23 @@ Up to code 9 from the label call the live block and the first strike are as they
 **Go/no-go 1: go** (2026-12-23). A recorded battle (developer save 7, battle 6, 13 turns) was started from its recording
 alone by a game on developer save 109, whose save differs in 5116 bytes, with other random streams. All 13 turn hashes
 were equal, on the virtual clock. Test: `tools/native.sh test linux --test battle_sync_drive -- --nocapture`.
+
+### Beginning a battle of this game's own
+
+`ffxu_battle_sync_begin(g, label, first_strike)` (lane mp-battle-api) asks the game for a battle by its label, on the
+player's own save and with the game's own random numbers. A host begins the battle of a visible fiend with it. To the game
+it is a random battle: `MsBattleLabelExe(label, 0, 0)`, as the desktop mod calls it for a touched fiend. From there on it is
+any battle of this game's own: tapped, held at the barrier under `ffxu_battle_sync_hold(g, 1)`, else played at once.
+
+- The label must be in the game's own encounter tables (`ffxu_battle_label_exists`).
+- `first_strike` 1 (the party), 2 (the monsters) or 0 (nobody) is forced as for a driven start, and what was set before is put back the
+  same way. With -1 nothing is written, and the game rolls for it.
+- **The player must be free to act**, since another player's touch can call for the battle at any moment: no battle, menu,
+  movie, pause, room change or screen fade (5, 6, 7), and the control in the player's hands: no message window, cutscene or
+  event effect (12). This is looked at when it is asked for, and again at the frame boundary right before the game is asked.
+- It is refused (8) while a driven start waits or another player's save is borrowed for one.
+- What goes wrong after a 0 is told by a `REFUSED` event, as for a driven start: 5 to 12 from the boundary, 9 when the game
+  has no file for the battle, 10 when the game dropped it or started another one.
 
 ### The load barrier
 
@@ -433,12 +456,37 @@ real-clock part runs only with `FFXU_AI_STREAM_REAL_CLOCK=<times>`.
 `SeatBattleSync`, `SubmitBattleSync` and `TryBattleSyncCommand`. With an older native library they answer as without a
 game.
 
+## The rules of the house
+
+Lane B611 (mp-battle-api), `src/battle_sync/house.rs`. The other games of a shared battle wait for this one and play the
+same battle, so while one is shared this game may not run faster, stop or be stronger. `ffxu_battle_sync_enforce(g, 1)`
+switches that on. It holds from a shared battle's asking (for a held one of this game's own, from its start) to its end:
+
+- The clock runs at ×1. `ffxu_set_speed` still keeps what was asked for (`ffxu_speed`); `ffxu_speed_running` says 1.
+- `ffxu_set_paused(1)` is refused. A pause that is held already lets the game run and holds it again afterwards. The
+  game's own pause does not open; one that is open is left alone, as only the game can close it.
+- The PC port's speed booster and Supercharge are off, whatever key is pressed.
+
+The booster and Supercharge come back as they were before the battle, and the speed as it was last asked for. A disarm is
+enough for that. It is a switch because the tests here step their battles by the pause.
+
+A command that did not fit (`UNFIT`) is answered with the plain one by each game itself (`SharedBattle.cs`), not by the
+host's word: every game finds the same at the same menu point, and a word sent by the host could reach a game that is
+not there yet, where the menu point still has its first command and the second would be refused.
+
+`ffxu_battle_sync_data_hash(g)` is a digest of the tables a battle plays by: the commands, the monsters' moves, the items
+and the auto-abilities. Two games that have different ones (a file mod, another version) play different battles. The
+references to text at the start of each record are left out, since only they differ between languages. That was checked
+on two languages' command tables, not on the other four tables.
+
+Mods reach all of this through `ffxu.battle_sync` ([modding.md](modding.md), "API version 61").
+
 ## Not done here
 
-- **Lua.** Lane mp-battle-api gives these to mods.
 - **A live battle between two games.** Every test here replays a recording: nothing has gone over a network, and no
   player has sat at either side.
 - **The picture of a held battle or a waiting turn.** Not looked at in a real player.
-- **Telling the other players that this game knows ParityV2.** The co-op plugin decides that.
+- **Telling the other players that this game knows ParityV2.** `ffxu.battle_sync.supported().parity2` says so to a mod;
+  the co-op plugin has to carry it to the others.
 - **Replaying a desktop recording.** Lane mp-replay-check. Until it passes, nobody has shown that FFXU and the desktop
   game stay equal for a whole battle; equal hash definitions do not prove that.

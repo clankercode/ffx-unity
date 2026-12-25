@@ -66,6 +66,7 @@ unsafe extern "C" {
     fn ffxu_battle_sync_status(g: *mut Game, out: *mut Status) -> i32;
     fn ffxu_battle_sync_seats(g: *mut Game, owners: *const u8, count: u32) -> i32;
     fn ffxu_battle_sync_drive_start(g: *mut Game, s: *const Start, block: *const u8, len: u32, keep: u32) -> i32;
+    fn ffxu_request_save_borrow(g: *mut Game, block: *const u8, len: u32, keep: u32) -> i32;
     fn ffxu_battle_sync_submit(g: *mut Game, battle: u32, turn: u32, actor: u32, point: u32, block: *const u8, len: u32, gil: i32) -> i32;
 }
 
@@ -378,6 +379,8 @@ fn play_guest(p: &Play, kind: &str) {
         seats[..0x12].fill(2);
     }
     assert_eq!(unsafe { ffxu_battle_sync_seats(p.b.g, seats.as_ptr(), 0x1c) }, 1);
+    // the player's own save first, as every guest must (lane B611)
+    assert_eq!(unsafe { ffxu_request_save_borrow(p.b.g, r.block.as_ptr(), r.block.len() as u32, 0) }, 1);
     assert_eq!(unsafe { ffxu_battle_sync_drive_start(p.b.g, &r.start, r.block.as_ptr(), r.block.len() as u32, 0) }, 0);
     p.step_until(3000, "the driven battle's start", || p.status().running == 1);
     let battle = p.status().battle;

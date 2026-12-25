@@ -91,6 +91,28 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void ASharedBattleCanBeLeftFromTheQuitPage()
+        {
+            Build();
+            bool shared = true;
+            int left = 0;
+            _view.CanQuickSave = () => true;
+            _view.QuickSaveAndQuit = () => { Assert.Fail("a save in a shared battle"); return false; };
+            PauseView.SharedBattleRuns = () => shared;
+            PauseView.LeaveSharedBattle = () => { left++; return shared; };
+            try
+            {
+                _view.SelectHome(PauseView.HomeRow.Quit);
+                _view.TickOpen(Field(), false);
+                Assert.That(_view.RowCountForTest, Is.EqualTo(PauseView.QuitRowsShared.Length));
+                Assert.That(PauseView.QuitRowsShared[PauseView.QuitAfterSaveRow], Is.EqualTo("Leave the shared battle"));
+                _view.SelectRow(PauseView.QuitAfterSaveRow);
+                Assert.That((left, _view.Screen), Is.EqualTo((1, "")), "left, and the menu is closed");
+            }
+            finally { PauseView.SharedBattleRuns = PauseView.LeaveSharedBattle = null; }
+        }
+
+        [Test]
         public void ARefusedTitleRowIsGreyedWithItsReasonAndTheCursorSkipsIt()
         {
             Build();

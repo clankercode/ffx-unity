@@ -274,7 +274,13 @@ impl Boundary {
         let mut held_at = None;
         let mut wall_hold = None;
         let mut pause_wall_start = None;
-        while state.requested && !state.stopping && state.steps == 0 && state.pending.is_empty() {
+        // lane B611: the other games of a shared battle would wait with this one
+        while state.requested
+            && !state.stopping
+            && state.steps == 0
+            && state.pending.is_empty()
+            && !crate::battle_sync::enforced()
+        {
             // Lane B545: a job for the parked frame runs on it, here where the game thread is at
             // its boundary (the boundary lock is held, as for `Game::with_parked_boundary`): before
             // the thread parks, or right after a wake. Then the thread goes on parking.
@@ -923,6 +929,9 @@ impl Game {
     pub(crate) fn set_paused(&mut self, on: bool) -> bool {
         if !self.running() {
             return self.fail(self.not_running_reason());
+        }
+        if on && crate::battle_sync::enforced() {
+            return self.fail(crate::save_borrow::NOT_WHILE_BORROWED);
         }
         let mut state = self.boundary.state();
         state.requested = on;

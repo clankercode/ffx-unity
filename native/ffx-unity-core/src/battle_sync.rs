@@ -38,14 +38,20 @@
 mod allow; // lane B606 (mp-battle-drive): what another game may command
 mod commands; // lane B606: the commands of a battle, told and given
 mod drive; // lane B606: starting and playing a battle another game started
+mod fiend; // lane B611 (mp-battle-api): what a monster can do
 mod gate; // lane B606: whose turn it is to choose
+mod house; // lane B611 (mp-battle-api): speed and pause while a battle is shared
+mod tables; // lane B611: whether two games have the same moves
 mod ai_stream; // lane B612 (mp-ai-stream): the monsters' private random stream
 use commands::EVENT_COMMAND;
 pub use commands::{BLOCK as COMMAND_BLOCK, Command, Reject, command, submit};
 use drive::{EVENT_ABANDONED, EVENT_BEGAN, EVENT_READY, EVENT_REFUSED};
-pub use drive::{Refusal, check as check_drive, go, hold, request as request_drive};
+pub use drive::{Refusal, begin_own, check as check_drive, go, hold, request as request_drive};
+pub use fiend::{Move as FiendMove, moves as fiend_moves};
 use gate::{EVENT_POINT, EVENT_UNFIT};
 pub use gate::{SEATS, seats};
+pub use house::{enforce, enforced};
+pub use tables::data_hash;
 
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -719,6 +725,7 @@ pub fn leave_first(shared: &std::sync::Arc<ffx_host::exec::Shared>) -> LeaveFirs
 pub fn reset() {
     disarm();
     drive::reset();
+    house::reset();
     lock().recording = false;
     *recorder() = None;
 }
@@ -1455,9 +1462,15 @@ mod tests {
         Checked,
         /// The seed and the save block are copied.
         Copied,
+        /// Lane B611: a battle of this game's own was tapped, and is not held yet.
+        Tapped,
     }
     type Act = (Moment, fn());
     static MEANWHILE: Mutex<Option<Act>> = Mutex::new(None);
+
+    pub(super) fn do_at(at: Moment, act: fn()) {
+        *MEANWHILE.lock().unwrap() = Some((at, act));
+    }
 
     /// What the test has another thread do at `at`, once.
     pub(super) fn meanwhile(at: Moment) {

@@ -30,7 +30,7 @@ namespace FFXU.Modding
     [DefaultExecutionOrder(150)] // after the game UI (100) has read the snapshot
     public sealed class ModRuntime : MonoBehaviour, IModServices, IModCheats, IModItemCheats, IModAirship, IModAirshipCheats,
         IModPrimers, IModPrimerCheats, IModMap, IModBlitzScorers, IModBlitzScorersCheats, IModPlaces, IModSaveEditor, IModGearNames, IModMix, IModAbilityCurator, IModAutoBattle, IModEquipGear, IModBlitzTechNames,
-        IModPartyProgress, IModJechtSpheres, IModProgress, IModAutoLife, IModNet, IModEncounters,
+        IModPartyProgress, IModJechtSpheres, IModProgress, IModAutoLife, IModNet, IModBattleSync, IModEncounters,
         IModFieldActors, IModGameMenu, IModSceneActors
 {
         public static ModRuntime Instance { get; private set; }
@@ -514,6 +514,8 @@ namespace FFXU.Modding
                 DataFolder = StoreOverride != null ? Path.Combine(StoreOverride, "mod-data") : Path.Combine(Paths.Data, "mod-data"),
             };
             if (WordTrace) _host.EventFired = OnEventFired;
+            FFXU.Runtime.UI.PauseView.SharedBattleRuns = () => _host.Battle.Shared; // lane B611: the Esc menu's way out
+            FFXU.Runtime.UI.PauseView.LeaveSharedBattle = _host.LeaveBattle;
             BattleHudView.EnemyOverdriveCoveredByMod = HasVisibleEnemyOverdriveWindow;
             PublishPage();
         }
@@ -582,6 +584,7 @@ namespace FFXU.Modding
             if (_actionsVersion != _host.ActionsVersion || _actionsHostVersion != _host.Version || _actionsCheatsAllowed != CheatsAllowed) PublishActions(); // lane B290/B416
             _host.PollCheats(); // lane B290: one count check while no grant waits; runs with the Esc menu holding the game
             _host.PollNet(); // lane B595: the mods' links, also while the game is paused
+            _host.PollBattle(); // lane B611: the shared battle, likewise
             _host.PollEncounters(); // lane B614: what the mods want of random battles, said again every frame
             _host.PollSceneActors(); // lane mp-scene-actors: also while the game is paused
             bool wanted = Wanted();
@@ -1069,6 +1072,7 @@ namespace FFXU.Modding
             StopWatching();
             if (_feed != null) { _feed.Received -= OnPickup; _feed = null; }
             if (_host != null) { _host.UnloadAll(); _host.WaitNetEnd(500); } // lane B595: a link's Bye goes out before the process does
+            FFXU.Runtime.UI.PauseView.SharedBattleRuns = FFXU.Runtime.UI.PauseView.LeaveSharedBattle = null; // lane B611
             _panels?.Dispose();
             _windows?.Dispose();
             _hudView?.Dispose();
@@ -2582,6 +2586,25 @@ namespace FFXU.Modding
         /// <summary>API 63 (lane B614): what the running mods want of random battles, for the next frames.</summary>
         public void WantEncounters(bool off, bool hold) =>
             GameHost.Instance?.Game?.WantEncounters((off ? FfxGame.EncountersOff : 0) | (hold ? FfxGame.EncountersHold : 0));
+
+        /// <summary>API 61 (lane B611): what of FFXU itself changes battles now, or null.</summary>
+        public string BattleChanger()
+        {
+            // the game's own auto-battle (F4) is none: it chooses in the menu, as the player does, and is told as they are
+            if (GameHost.Instance?.View?.Current is { Boosters: { Powerup: true } }) return "Supercharge is on";
+            return ModHost.FileModConflict(FfxGame.FileModsSummary());
+        }
+
+        /// <summary>API 61 (lane B611): the game as a shared battle needs it, or null while none runs.</summary>
+        public IBattleSyncGame BattleGame
+        {
+            get
+            {
+                if (GameHost.Instance is not { Started: true, Game: { } game }) return null;
+                return _battleGame = _battleGame is { } known && ReferenceEquals(known.Game, game) ? known : new BattleSyncGame(game);
+            }
+        }
+        private BattleSyncGame _battleGame;
 
         /// <summary>API 54 (lane B580): queues clearing the party's eternal Auto-Life in battle.</summary>
         public bool ClearPartyEternalAutolife(out string error)
