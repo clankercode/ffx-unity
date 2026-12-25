@@ -298,6 +298,8 @@ end";
             _choice = choice ?? (_ => null);
             _clock = clock ?? (() => System.Diagnostics.Stopwatch.GetTimestamp() / (double)System.Diagnostics.Stopwatch.Frequency);
             _markers.Clock = () => _clock(); // lane B602: a marker's ttl
+            Clipboard = new ModClipboardGate(Player); // API 66, and the question
+            Question = new ModUiConfirm(Player, RunAnswer);
             _battle.Notice = BattleNotice; // lane B611
         }
 
@@ -721,6 +723,7 @@ end";
             if (m.Manifest.Api >= 61) Api61(m, ffxu); // lane B611 (mp-battle-api)
             if (m.Manifest.Api >= 62) Api62(m, ffxu); // lane B602 (mp-world-marks)
             if (m.Manifest.Api >= 63) Api63(m, ffxu); // lane B614 (mp-encounters)
+            if (m.Manifest.Api >= 66) Api66(m, ffxu, ui); // ui-api66
             if (m.Manifest.Api >= 67) Api67(m, ffxu); // lane menu-instant-select
             ffxu.Set("ui", ReadOnly(m, ui, "ffxu.ui"));
 
@@ -1135,14 +1138,22 @@ end";
         private void Invoke(Mod m, DynValue fn, DynValue[] args, double budgetMs, string what) =>
             Ask(m, fn, args, budgetMs, what);
 
+        /// <summary>API 66: <see cref="Invoke"/> for a handler the player caused (a click, a change, a key, a menu row, an answer), and
+        /// for nothing else: it may ask a question and copy text (<see cref="ModPlayerHandler"/>).</summary>
+        private void InvokeByPlayer(Mod m, DynValue fn, DynValue[] args, string what) =>
+            Ask(m, fn, args, EventBudgetMs, what, byPlayer: true);
+
         /// <summary>
         /// Lane B422: <see cref="Invoke"/> with the handler's answer: its first return value (nil when it gave none, or the
         /// mod stopped on the way; the same failures stop it, under the same budget).
         /// <para>Review B485: a call counts as the mod running (<see cref="Mod.Runs"/>) unless the reader says it must not
         /// (<paramref name="counts"/> false): an ask that cannot change what the mod would answer next time.</para>
+        /// <para>API 66: every call is the game's unless its caller says that the player caused it
+        /// (<paramref name="byPlayer"/>), also one that a player's handler sets off (an event raised inside a click).</para>
         /// </summary>
-        private DynValue Ask(Mod m, DynValue fn, DynValue[] args, double budgetMs, string what, bool counts = true)
+        private DynValue Ask(Mod m, DynValue fn, DynValue[] args, double budgetMs, string what, bool counts = true, bool byPlayer = false)
         {
+            using var caused = Player.Enter(byPlayer ? m.Id : null);
             if (counts) m.Runs++;
             if (m.WarmCalls > 0) { m.WarmCalls--; budgetMs = Math.Max(budgetMs, LoadBudgetMs); }
             long telemetryStart = FFXU.Runtime.TelemetryProbe.Begin();
@@ -1225,6 +1236,7 @@ end";
             StopApi61(m); // lane B611
             StopApi62(m); // lane B602
             StopApi63(m); // lane B614
+            StopApi66(m);
             StopApi67(m); // lane menu-instant-select
             StopApi69(m); // lane mp-scene-actors
             m.Running = false;

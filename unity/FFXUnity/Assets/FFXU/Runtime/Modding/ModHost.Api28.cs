@@ -270,7 +270,7 @@ namespace FFXU.Modding
             PushState(m);
             m.Args2[0] = DynValue.NewNumber(Math.Round(x));
             m.Args2[1] = DynValue.NewNumber(Math.Round(y));
-            Invoke(m, w.OnMove, m.Args2, EventBudgetMs, "on_move");
+            InvokeByPlayer(m, w.OnMove, m.Args2, "on_move");
         }
 
         /// <summary>Lane B506 (API 50): the player finished resizing a resizable window to (<paramref name="w"/>, <paramref name="h"/>).
@@ -288,6 +288,7 @@ namespace FFXU.Modding
         /// <summary>The player clicked tab <paramref name="tabId"/> on a <see cref="ModItemKind.Tabs"/> item.</summary>
         public void ClickTab(ModWindow w, int index, string tabId)
         {
+            if (w.Modern) { Tab66(w, index, tabId); return; }
             var m = Find(w.ModId);
             if (m == null || !m.Running || !m.Windows.Contains(w) || index < 0 || index >= w.Count) return;
             var item = w.Items[index];
@@ -295,12 +296,13 @@ namespace FFXU.Modding
             PlayerActs(m);
             PushState(m);
             m.Args1[0] = DynValue.NewString(tabId ?? "");
-            Invoke(m, item.Handler, m.Args1, EventBudgetMs, "on_click");
+            InvokeByPlayer(m, item.Handler, m.Args1, "on_click");
         }
 
         /// <summary>The player clicked a <see cref="ModItemKind.Section"/> header.</summary>
         public void ToggleSection(ModWindow w, int index)
         {
+            if (w.Modern) { Fold66(w, index); return; }
             var m = Find(w.ModId);
             if (m == null || !m.Running || !m.Windows.Contains(w) || index < 0 || index >= w.Count) return;
             var item = w.Items[index];
@@ -312,12 +314,13 @@ namespace FFXU.Modding
             PlayerActs(m);
             PushState(m);
             m.Args1[0] = DynValue.NewBoolean(item.Collapsed);
-            Invoke(m, item.Handler, m.Args1, EventBudgetMs, "on_toggle");
+            InvokeByPlayer(m, item.Handler, m.Args1, "on_toggle");
         }
 
         /// <summary>The player clicked row <paramref name="row"/> (1-based) on a <see cref="ModItemKind.Cards"/> item.</summary>
         public void ClickCard(ModWindow w, int index, int row)
         {
+            if (w.Modern) { Press66(w, index, row); return; }
             var m = Find(w.ModId);
             if (m == null || !m.Running || !m.Windows.Contains(w) || index < 0 || index >= w.Count) return;
             var item = w.Items[index];
@@ -327,7 +330,7 @@ namespace FFXU.Modding
             PlayerActs(m);
             PushState(m);
             m.Args1[0] = DynValue.NewNumber(row);
-            Invoke(m, item.Handler, m.Args1, EventBudgetMs, "on_select");
+            InvokeByPlayer(m, item.Handler, m.Args1, "on_select");
         }
 
         private DynValue ScrollItem(Mod m, CallbackArguments a)

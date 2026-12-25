@@ -51,7 +51,7 @@ namespace FFXU.Tests
             Write("foldx", "ffxu.on('update', function()\n" +
                 "  ffxu.ui.window('w', { title = 'Smarter Autobattle · default', anchor = 'top_right', width = 310,\n" +
                 "    collapsible = true, collapsed = true, items = { {'text', 'row'} } })\n" +
-                "end)\n", Toml("foldx", ModManifest.CurrentApi));
+                "end)\n", Toml("foldx", BeforeApi66));
             var host = Load();
             host.Fire(ModEvent.Update);
             var win = host.Find("foldx").OpenWindows[0];
@@ -95,7 +95,7 @@ namespace FFXU.Tests
                 "  ffxu.ui.window('w', { title = 'Rows', items = {\n" +
                 "    {'section', 'Besaid', collapsed = not open},\n" +
                 "    {'list', { (open and '▾ ' or '▸ ') .. 'Area 1 (2/3)', 'Plain row' }} } })\n" +
-                "end)\n", Toml("foldrows", ModManifest.CurrentApi));
+                "end)\n", Toml("foldrows", BeforeApi66));
             var host = Load();
             var m = host.Find("foldrows");
             Assert.That(m.Running, Is.True, m.Error);
@@ -141,7 +141,7 @@ namespace FFXU.Tests
         [Test]
         public void AFoldedWindowsTitleShowsTheMarkAndATitleClickUnfoldsIt()
         {
-            Write("foldview", FoldOnceScript, Toml("foldview", ModManifest.CurrentApi));
+            Write("foldview", FoldOnceScript, Toml("foldview", BeforeApi66));
             var host = Load();
             host.Fire(ModEvent.Update);
             var win = host.Find("foldview").OpenWindows[0];
@@ -198,7 +198,7 @@ namespace FFXU.Tests
             Write("plainview", "ffxu.on('update', function()\n" +
                 "  ffxu.ui.window('w', { title = 'Plain', items = { {'text', 'row'} } })\n" +
                 "  ffxu.ui.window('b', { title = 'Bare', bare = true, collapsible = true, collapsed = true, items = { {'text', 'x'} } })\n" +
-                "end)\n", Toml("plainview", ModManifest.CurrentApi));
+                "end)\n", Toml("plainview", BeforeApi66));
             var host = Load();
             host.Fire(ModEvent.Update);
             var m = host.Find("plainview");
@@ -310,7 +310,7 @@ namespace FFXU.Tests
                 "for i = 1, 20 do items[#items + 1] = { 'text', 'row ' .. i } end\n" +
                 "ffxu.on('update', function()\n" +
                 "  ffxu.ui.window('w', { " + spec + ", items = items })\n" +
-                "end)\n", Toml("foldbar", ModManifest.CurrentApi));
+                "end)\n", Toml("foldbar", BeforeApi66));
             var host = Load();
             host.Fire(ModEvent.Update);
             var m = host.Find("foldbar");
@@ -448,7 +448,7 @@ namespace FFXU.Tests
                 ffxu.menu.action('shut', 'Shut', function() ffxu.ui.close('w') end)
                 ffxu.menu.action('open', 'Open', open)
                 ffxu.menu.action('ask', 'Ask', function() ask = not ask open() end)
-            ", Toml("foldkeep", ModManifest.CurrentApi));
+            ", Toml("foldkeep", BeforeApi66));
             var host = Load();
             var m = host.Find("foldkeep");
             Assert.That(m.Running, Is.True, m.Error);
@@ -537,7 +537,7 @@ namespace FFXU.Tests
                 ffxu.menu.action('open', 'Open', draw)
                 ffxu.menu.action('plain', 'Plain', function() coll = false draw() end)
                 ffxu.menu.action('foldable', 'Foldable', function() coll = true draw() end)
-            ", Toml("foldlose", ModManifest.CurrentApi));
+            ", Toml("foldlose", BeforeApi66));
             var host = Load();
             var m = host.Find("foldlose");
             Assert.That(m.Running, Is.True, m.Error);
@@ -611,7 +611,7 @@ namespace FFXU.Tests
                 open()
                 ffxu.menu.action('shut', 'Shut', function() ffxu.ui.close('w') end)
                 ffxu.menu.action('open', 'Open', open)
-            ", Toml("sizeplace", ModManifest.CurrentApi));
+            ", Toml("sizeplace", BeforeApi66));
             var host = Load();
             var m = host.Find("sizeplace");
             Assert.That(m.Running, Is.True, m.Error);
@@ -668,7 +668,7 @@ namespace FFXU.Tests
                     resizable = true, min_width = 200, min_height = 260, max_width = 520,
                     items = { {'text', 'row'} } })
                 end)
-            ", Toml("folduse", ModManifest.CurrentApi));
+            ", Toml("folduse", BeforeApi66));
             var host = Load();
             var m = host.Find("folduse");
             Assert.That(m.Running, Is.True, m.Error);
@@ -768,7 +768,7 @@ namespace FFXU.Tests
                 (kind == "spec" ? ", height = 500" : "") + ",\n" +
                 "  draggable = true, remember = true, closable = true, collapsible = true,\n" +
                 "  resizable = true, min_width = 200, min_height = 260, max_width = 520, items = items })\n",
-                Toml("foldgrip", ModManifest.CurrentApi));
+                Toml("foldgrip", BeforeApi66));
             var host = Load();
             var m = host.Find("foldgrip");
             Assert.That(m.Running, Is.True, m.Error);
@@ -829,7 +829,7 @@ namespace FFXU.Tests
                 "ffxu.ui.window('w', { title = 'Monster Arena', anchor = 'top_right', y = 56, width = 260, height = 420,\n" +
                 "  draggable = true, remember = true, closable = true, collapsible = true, collapsed = folded,\n" +
                 "  resizable = true, min_width = 200, min_height = 260, max_width = 520,\n" +
-                "  items = { {'text', 'row'} } })\n", Toml("foldalloc", ModManifest.CurrentApi));
+                "  items = { {'text', 'row'} } })\n", Toml("foldalloc", BeforeApi66));
             var host = Load();
             var m = host.Find("foldalloc");
             Assert.That(m.Running, Is.True, m.Error);
@@ -874,7 +874,7 @@ namespace FFXU.Tests
                 "    draggable = true, remember = true, collapsible = true, collapsed = false,\n" +
                 "    resizable = true, min_width = 200, min_height = 260, max_width = 520,\n" +
                 "    items = { {'text', 'row'} } })\n" +
-                "end)\n", Toml("foldevery", ModManifest.CurrentApi));
+                "end)\n", Toml("foldevery", BeforeApi66));
             var host = Load();
             var m = host.Find("foldevery");
             Assert.That(m.Running, Is.True, m.Error);
