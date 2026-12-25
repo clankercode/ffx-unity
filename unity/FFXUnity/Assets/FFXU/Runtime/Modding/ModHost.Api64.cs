@@ -52,17 +52,11 @@ namespace FFXU.Modding
         public const string OverdriveNoBattle = "that battle is not shared here";
 
         /// <summary>
-        /// Why <paramref name="m"/> may not sync Overdrives now, or null: its mod.toml must ask and the player must allow
-        /// network mods. The one gate of API 64: with <c>shared_battle</c> in the manifest (API 61, 63) its body becomes the
-        /// call of the gate those two share.
+        /// Why <paramref name="m"/> may not sync Overdrives now, or null: the gate of every call that changes battles for
+        /// players together (<see cref="SharedBattleRefusal"/>), and a runtime that has them.
         /// </summary>
-        internal string OverdriveRefusal(Mod m)
-        {
-            if (!m.Running || m.Script == null) return NetStopped;
-            if (!m.Manifest.Net) return NetNotAsked;
-            if (_services is not IModOverdrives || _services is not IModNet net) return OverdriveMissing;
-            return net.NetworkModsAllowed ? null : NetOff;
-        }
+        internal string OverdriveRefusal(Mod m) =>
+            SharedBattleRefusal(m) ?? (_services is IModOverdrives ? null : OverdriveMissing);
 
         public sealed partial class Mod
         {
@@ -163,6 +157,14 @@ namespace FFXU.Modding
             });
             ffxu.Set("overdrive_sync", ReadOnly(m, od, "ffxu.overdrive_sync"));
         }
+
+        /// <summary>Adds API 64's call to the <c>ffxu.battle_sync</c> table before it is sealed: <c>overdrive_result(body)</c> is
+        /// <c>ffxu.overdrive_sync.apply_result(body)</c>.</summary>
+        private void Api64Battle(Mod m, Table bs) => bs.Set("overdrive_result", DynValue.NewCallback((c, a) =>
+        {
+            m.Budget.Charge(32);
+            return Answer(OverdriveApply(m, a.AsType(0, "overdrive_result", DataType.String).String));
+        }, "overdrive_result"));
 
         // ---- arguments and answers ------------------------------------------------------------------------------------
 
