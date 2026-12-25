@@ -2731,6 +2731,8 @@ export FFXU_MP_BIN=DIR              # the folder with ffx-multiplayer-server and
 export FFXU_XLEFT_DIR=DIR           # your lane's run folder on the player's box, as for tools/test-box.sh (not published)
 tools/mp-pair.sh --bot              # one player, and the relay's test bot walking a circle beside it
 tools/mp-pair.sh --two              # two players: PairA makes a Wander room, PairB joins it by its code
+tools/mp-pair.sh --coop             # two players in a Co-op room, and one shared battle to its end
+tools/mp-pair.sh --fiends           # the same in a Fiend Master room: PairB has the fiends
 tools/tests/mp_pair_tests.sh        # its own tests: no player, box or relay needed
 ```
 
@@ -2754,10 +2756,12 @@ what the window's buttons call (nobody clicks). `lib/pair.lua` in the copy count
 **PASS (exit 0)** means that all of these were seen; **FAIL (exit 1)** names the first that was not, and why the run
 ended (a process that went, the mod's own error, the time):
 
-- each player is in the field, connected, and in a Wander room;
+- each player is in the field, connected, and in the room;
 - `--bot`: the bot joined; at least three of the player's Poses reached it, all of them whole, naming the player's room,
-  with `caps` and `caps2` 0; the player has the bot in its room and shows its figure;
-- `--two`: both are in the same room, each has the other in it, and each shows the other's figure.
+  with `caps` 0 and nothing in `caps2` but 0x20 (visible fiends); the player has the bot in its room and shows its figure;
+- `--two`: both are in the same room, each has the other in it, and each shows the other's figure;
+- `--coop` and `--fiends`: both may share battles, both played PairA's battle to its end, and every hash that they compared
+  was equal.
 
 "Shows its figure" means that the host took three poses or more for a visible figure in the player's room. It does not
 look at the picture: use `--shot` for that. While the mod has no figures, that step is left out and the line says
@@ -2765,6 +2769,11 @@ look at the picture: use `--shot` for that. While the mod has no figures, that s
 
 With `--two` both players start on the same save, so they stand on the same spot and nobody walks: a figure of the same
 character is hidden in the player's own body, and only its name tag tells in the picture. Walking is seen with `--bot`.
+
+**The shared battle** is begun by PairA's mod (`ffxu.battle_sync.begin`): a random battle of the nearest room that has any.
+Confirm is pressed in both games every 2 s, which picks the first command there is and ends the screens after the battle.
+Who has not chosen after 5 s acts on instinct, and so do PairB's fiends. The bundled Smarter Autobattle is switched off in the
+players' copies of the mods: FFXU shares no battle while a mod plays the auto-battle.
 
 **Logs:** `.scratch/mp-pair/runs/<stamp>/`: `steps.log` (each step with its second), `verdict.txt`, `relay.log`,
 `bot.jsonl`, `A.mod.log` and `B.mod.log` (the mod's lines), `A.run.log` and `B.run.log` (`tools/test-box.sh (not published)`'s output),

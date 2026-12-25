@@ -90,6 +90,56 @@ namespace FFXU.Tests
             Assert.That(others > 0, Is.EqualTo(takeTurns), others + " by a player who does not have the character");
         }
 
+        // ---- the host's role while a battle is shared (lib/handover.lua) -------------------------------------------------------
+
+        private static byte[] Pending(uint epoch, byte reason) =>
+            FakeRelay.Body(0x9B, w => { w.Write((ushort)0); w.Write(epoch); w.Write(reason); w.Write(9u); w.Write(0u); w.Write(8000u); });
+        private static byte[] Offer(uint epoch, string ctx) =>
+            FakeRelay.Body(0x9C, w => { w.Write((ushort)0); w.Write(epoch); w.Write((ushort)1); w.Write(3000u); FakeRelay.Blob(w, FakeRelay.FromHex(ctx)); });
+        private static byte[] Settled(uint epoch, byte outcome) =>
+            FakeRelay.Body(0x9D, w => { w.Write((ushort)0); w.Write(epoch); w.Write(outcome); w.Write(9u); w.Write((byte)0); FakeRelay.Blob(w, new byte[0]); });
+
+        /// <summary>What a player answered to the offers of the role: the epoch, the answer (0 no, 1 yes) and why.</summary>
+        private static List<string> Answers(Player p) => p.Dialer.All.SelectMany(c => c.Written).Where(b => b[0] == 0x18)
+            .Select(b => BitConverter.ToUInt32(b, 3) + " " + b[9] + " " + b[10]).ToList();
+
+        /// <summary>Two parts of the mod can tell the relay which battle its host is in: it hears it once, before the Start, and the end once.</summary>
+        [Test]
+        public void TheRelayHearsOfABattleOnce([Values(false, true)] bool handoverRoom)
+        {
+            using var t = Room();
+            if (handoverRoom) t.ToAll(Settled(1, 3));
+            t.Frames(10);
+            t.Fight();
+            t.Until(() => t.Players.All(p => p.Game.Over), "the battle ends everywhere");
+            t.Frames(60);
+            Assert.That(t.Contexts.Select(c => c.Substring(c.IndexOf(':') + 1)), Is.EqualTo(new[] { "01" + FakeRelay.Hex(BitConverter.GetBytes(First)), "" }));
+            Assert.That(t.Contexts[0], Does.StartWith("0:"), "before anything of the battle");
+        }
+
+        /// <summary>Nobody can go on with a battle whose host is gone, so a guest in it does not take the role; after it they do.</summary>
+        [Test]
+        public void AGuestInABattleTakesTheHostsRoleOnlyAfterIt()
+        {
+            using var t = Room();
+            t.ToAll(Settled(1, 3));
+            t.Fight();
+            string ctx = "01" + FakeRelay.Hex(BitConverter.GetBytes(First));
+            var yuna = t["Yuna"];
+            yuna.Coming.Enqueue(Pending(2, 3)); // the host does not answer, and is still there
+            yuna.Coming.Enqueue(Offer(2, ctx));
+            t.Frames(10);
+            Assert.That(Answers(yuna), Is.EqualTo(new[] { "2 0 1" }), "not in this battle");
+            yuna.Coming.Enqueue(Settled(2, 0));
+            t.Until(() => t.Players.All(p => p.Game.Over), "the battle goes on and ends everywhere");
+            t.Frames(60);
+            t.Same();
+            yuna.Coming.Enqueue(Pending(3, 3));
+            yuna.Coming.Enqueue(Offer(3, ""));
+            t.Frames(10);
+            Assert.That(Answers(yuna), Is.EqualTo(new[] { "2 0 1", "3 1 0" }), "and now they can");
+        }
+
         /// <summary>FFXU shares the Overdrives of a battle that began while they were held: a host holds them before, a guest does not.</summary>
         [Test]
         public void AHostStandsByBeforeItsBattleAndAGuestDoesNot()
