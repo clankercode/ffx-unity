@@ -1,7 +1,7 @@
--- FFXU's own Lua mod (lanes B604, B605 and B608, API 65): multiplayer over an ffx-multiplayer relay: the lobby, presence and chat.
+-- FFXU's own Lua mod (API 65): multiplayer over an ffx-multiplayer relay: the lobby, presence, pings and waypoints, and chat.
 -- This file joins the parts: the link (ffxu.net), the messages (lib/proto), the room (lib/room, lib/handover,
--- lib/ffxu_announce), where the players are (lib/pose), their figures (lib/avatars), the names of their places (lib/place)
--- and the window (lib/lobby). Nothing connects before the player presses Connect.
+-- lib/ffxu_announce), where the players are (lib/pose), their figures (lib/avatars), the names of their places (lib/place),
+-- the marks on the map (lib/marks) and the window (lib/lobby). Nothing connects before the player presses Connect.
 local proto = require("lib.proto")
 local Room = require("lib.room")
 local Handover = require("lib.handover")
@@ -9,6 +9,7 @@ local Announce = require("lib.ffxu_announce")
 local Lobby = require("lib.lobby")
 local Pose = require("lib.pose")
 local Avatars = require("lib.avatars")
+local Marks = require("lib.marks")
 local Place = require("lib.place")
 local Chat = require("lib.chat")
 local Regions = require("lib.regions")
@@ -24,13 +25,13 @@ local ChatUi = require("lib.chat_ui")
 -- ROOM_BODY: nothing this version reads is near it (a list of 900 long-named rooms; 4 KiB of settings). Relays nothing
 -- here reads are counted from their first bytes and never decoded.
 -- (TAKE_WORK is a little under WORK, since the last message taken goes over it.)
-local TAKE, TAKE_WORK, READ, WORK, DRAWING, DRAWING_EACH, BUSY = 64, 15300, 8, 15500, 4000, 350, 8000
+local TAKE, TAKE_WORK, READ, WORK, DRAWING, DRAWING_EACH, BUSY = 62, 15000, 8, 15150, 4200, 350, 8000
 local LIST_BODY, ROOM_BODY = 128 * 1024, 8 * 1024
 -- Last come the newest poses, as many as the count has room for up to MOST_WORK, whoever waits longest first, and one
 -- place's name if it still fits. What finds no room in a few frames running gets it: the next frame takes less from the
 -- link (`behind`).
 -- PRESENCE is what a frame in a room takes in any case: our own pose and place sent, and all the small things.
-local MOST_WORK, PRESENCE = 17650, 2300
+local MOST_WORK, PRESENCE = 17350, 2300
 -- To read a pose and move its figure, shown or hidden by it too; a place's name; to look for them, a member; to look at all
 -- the figures when any member changed or we are somewhere else, and that a member.
 local POSE, PLACE, SEEKING, LOOKING, LOOKING_EACH = 710, 420, 40, 1200, 80
@@ -71,8 +72,14 @@ local queue, first, last, live, lines, gaps, places, join_waits = {}, 1, 0, 0, 0
 -- those; 0 for nothing. After `behind` of PATIENCE such frames in a row the next one takes that much less from the link.
 local put_off, owed, behind = 0, 0, 0
 local PATIENCE = 5
+-- Did the last frame leave something in the link? Then reading it goes first, since a link whose inbox is full closes: what
+-- found no room waits PATIENCE_BEHIND frames, and the marks ask for none at all. They get what is left of a frame, in turns
+-- with the poses (`marks_turn`), and may show late.
+local PATIENCE_BEHIND = 8
+local backlog, marks_turn = false, false
 -- The last poll, and the next of it to take; the room list to read, and the one being read.
 local polled, next_polled, list_body, list = {}, 1, nil, nil
+local marks -- the others' arrows on the map, and everybody's pings and waypoints
 local room, handover, announce, lobby, mode, sender, avatars, whereabouts
 local talk, region, chat_ui -- the chat, the region we count as in, the chat's window
 -- When the link was lost; the last room the relay closed, { name, at }.
@@ -103,7 +110,7 @@ end
 
 local function forget_messages()
   queue, first, last, live, lines, gaps, places, join_waits = {}, 1, 0, 0, 0, nil, {}, false
-  polled, next_polled, list_body, list, put_off, owed, behind = {}, 1, nil, nil, 0, 0, 0
+  polled, next_polled, list_body, list, put_off, owed, behind, backlog = {}, 1, nil, nil, 0, 0, 0, false
 end
 
 -- Leaves the room; `why` is what the window says then. A send the link refuses (its rate, a full queue) stays owed and
@@ -147,13 +154,14 @@ function on.joined()
   announce:reset()
   sender:reset()
   avatars:reset()
+  marks:reset()
   whereabouts:reset(ffxu.state.room.id)
   talk:joined(room.code)
   talk.waiting = room:list()
   lobby.typed_ms = nil -- the fields are gone with the room list
   app.notice, closed = nil, nil
   ffxu.log("joined room " .. room.code .. " (" .. (Room.MODES[room.mode] or "?") .. "), " .. #room:list() .. " in it")
-  stays()
+  if stays() then marks:bind() end
 end
 
 function on.ready()
@@ -177,6 +185,7 @@ function on.left(why, name)
   handover:reset()
   announce:reset()
   avatars:reset()
+  marks:reset()
   whereabouts:reset()
   why, leave_why, leaving, leave_owed = leave_why or why, nil, false, false
   ffxu.log("out of the room: " .. why)
@@ -208,6 +217,7 @@ function on.member_joined(member)
 end
 function on.member_left(member, why)
   avatars:drop(member.id)
+  marks:drop(member.id)
   whereabouts:drop(member.id)
   ffxu.log(member.name .. " " .. why)
 end
@@ -236,6 +246,7 @@ announce = Announce.new(room, send, ffxu.clock.ms, leave)
 room:open(Pose.CHANNEL, Pose.KIND, Pose.MOST)
 sender = Pose.sender(room, send)
 avatars = Avatars.new(room, ffxu.field.figure, function() lobby:changed() end)
+marks = Marks.new(room, avatars, send, function() return link and link:now() end)
 room:open(Place.CHANNEL, Place.KIND, Place.MOST)
 whereabouts = Place.new(room, send, function() lobby:changed() end)
 talk = Chat.new(function(message)
@@ -319,6 +330,12 @@ end
 function app.leave() if room:joined() then leave() end end
 
 lobby = Lobby.new(app)
+
+-- Our ping and waypoint keys, only over a link that works: a ping that waits for its return comes when nobody looks any more.
+ffxu.on("key", function(name)
+  if not room:joined() or room.replaying or leaving or app.state() ~= "up" or not Announce.plays(room.mode, Room.WANDER) then return end
+  marks:press(name, ffxu.clock.ms(), ffxu.state)
+end)
 
 -- ---- the link -------------------------------------------------------------------------------------------------------
 
@@ -421,11 +438,11 @@ end
 
 -- Steps, measured in EditMode: to take a message that is dropped, one kept on an opened channel and one that is queued, to
 -- read one, and a list's slice (the last one, which sorts the list too).
-local DROPPING, KEEPING, REPLACING, QUEUEING, SKIPPING, READING_ANY, LISTING = 172, 180, 100, 255, 55, 1500, 7000
--- Every look costs by the length. No relay of over LONG is read here, so a glance at its type is enough; the same for settings
--- of over LONG that come one after another. (These are what the calls really take: 40 too few for each of the 50 messages a
--- flood brings a frame, and the mod was stopped.)
-local LONG, GLANCING = Room.ANNOUNCE_MOST, 95
+local DROPPING, KEEPING, REPLACING, QUEUEING, SKIPPING, READING_ANY, LISTING = 172, 185, 100, 255, 55, 1500, 7000
+-- Every look costs by the length. In a room no relay longer than room.longest is read, so a glance at its type is enough; the
+-- same for settings of over that which come one after another. (These are what the calls really take: 40 too few for each of
+-- the 50 messages a flood brings a frame, and the mod was stopped.)
+local GLANCING = 95
 -- To say in a scope that lines were let go.
 local SAYING_SO = 250
 -- (a chat line that is queued, and one that is let go)
@@ -450,8 +467,9 @@ local function enqueue_line(body)
 end
 -- (taking at all, whatever comes; and by how much the last one taken may go over)
 local LOOKING_IN, LAST_TAKEN = 190, 370
--- (a MemberLeft lets go of what waits of its member; an announce is looked at twice; a chat line has no place to look up)
-local TAKING = { [GONE] = 322, [RELAYED] = 278 }
+-- (a MemberLeft lets go of what waits of its member, and after it a MemberJoined starts anew; an announce is looked at twice; a
+-- chat line has no place to look up)
+local TAKING = { [GONE] = 345, [CAME] = 275, [RELAYED] = 278 }
 -- (a RoomJoined: 1,350 and 560 a member, for the sixteen a room holds)
 local READING = { [JOINED] = 10500, [RELAYED] = 2500, [TABLE] = 8000, [SETTINGS] = 900, [SAID] = 2200 }
 -- What a byte of a body adds, a Said's more: its text is looked through for what must not be shown (four times at worst).
@@ -460,18 +478,19 @@ local READING_BYTE, READING_SAID = 1 / 8, 2.5
 -- Takes messages from the link up to the work `most_work`; `work` so far, answers the work then. What is left of a poll waits for the next frame.
 local function take_messages(work, most_work)
   work = work + LOOKING_IN
-  local n, most, settings = 0, room:joined() and ROOM_BODY or LIST_BODY, nil
+  local n, settings, most, longest = 0, nil, LIST_BODY, LIST_BODY
+  if room:joined() then most, longest = ROOM_BODY, room.longest end
+  backlog = true
   while n < TAKE and work < most_work and not join_waits do
     local body = polled[next_polled]
     if not body then
       polled, next_polled = link:poll(TAKE - n), 1
       body = polled[1]
-      if not body then break end
+      if not body then backlog = false break end
     end
-    next_polled = next_polled + 1
-    n = n + 1
+    next_polled, n = next_polled + 1, n + 1
     local size, long = #body, nil
-    if size > LONG then
+    if size > longest then
       if size > most then long = RELAYED -- (whatever it is: dropped like one)
       else long, work = body:unicode(), work + size / 16 end
     end
@@ -553,12 +572,23 @@ local function presence(now, work, most_work)
   owed = 0
   if not room:joined() or room.replaying then return work end
   -- (`leaving` alone does not tell: any refusal of the relay's ends it, and the room may still be one of shared battles)
-  if leaving or not app.up() or not Announce.plays(room.mode, Room.WANDER) then avatars:reset() return work end
+  if leaving or not app.up() or not Announce.plays(room.mode, Room.WANDER) then
+    avatars:reset()
+    marks:hide()
+    return work
+  end
   if avatars.untinted and work + TINTING <= most_work then
     work = work + TINTING
     avatars:tint()
   end
   local at = ffxu.state.room
+  -- the poses leave the marks their part; in a frame that is full already the marks do not even look
+  local marking = work < most_work and marks:cost(now) or 0
+  if backlog then -- (only when all of it fits into what is left)
+    marks_turn = not marks_turn and marking > 0 and work + marking <= most_work and marks:waits(now)
+    if not marks_turn then marking = 0 end
+  end
+  most_work = most_work - marking
   local seeking = SEEKING * room:count()
   local looking = avatars:stale(at.id) and LOOKING + LOOKING_EACH * room:count() or 0
   local pose = room:waits(Pose.CHANNEL) and seeking + POSE or 0
@@ -574,6 +604,13 @@ local function presence(now, work, most_work)
   end
   local n = room:waits(Place.CHANNEL) and work + seeking + PLACE <= most_work and 1 or 0
   work = work + (seeking + PLACE) * n
+  if backlog then
+    if marks_turn then owed = 0 end -- (the poses would ask for room in place of the marks: their turn comes)
+    if work + marks.TICK <= most_work + marking then work = marks:tick(now, at.id, ffxu.state.scene.bits, work, most_work + marking) end
+  elseif marking > 0 then
+    work = marks:tick(now, at.id, ffxu.state.scene.bits, work, most_work + marking)
+    owed = owed + marks.owed
+  elseif marks:waits(now) then owed = owed + marks:cost(now) end
   whereabouts:tick(now, at, n)
   sender:tick(now, ffxu.state, lobby:typing(now) or chat_ui.writing and chat_ui:typing(now), avatars:ours(lobby.avatar))
   return work
@@ -595,7 +632,7 @@ ffxu.on("frame", function()
     window, fixed, chatting = costs()
     local spare = draws and window or chats and DRAWING_CHAT or 0
     behind = put_off + owed > 0 and behind + 1 or 0
-    local less = behind >= PATIENCE and math.min(put_off + owed, TAKE_WORK) or 0
+    local less = behind >= (backlog and PATIENCE_BEHIND or PATIENCE) and math.min(put_off + owed, TAKE_WORK) or 0
     if less > 0 then behind = 0 end
     -- (what the last frame read is answered now, so that its cost comes off what this one takes)
     work = handover:answer(now)
@@ -623,7 +660,7 @@ ffxu.on("frame", function()
     end
     local most = TAKE_WORK - spare - chatting / 2
     if less > 0 then most = math.min(most, MOST_WORK - spare - fixed - less - LAST_TAKEN) end -- (what waited has its room then)
-    if live < WAITING and last - first < LONGEST then work = take_messages(work, most) end
+    if live < WAITING and last - first < LONGEST then work = take_messages(work, most) else backlog = true end
     work = read_messages(work, WORK - spare - less - chatting, MOST_WORK - spare - fixed)
     announce:tick()
     pay_leave()
