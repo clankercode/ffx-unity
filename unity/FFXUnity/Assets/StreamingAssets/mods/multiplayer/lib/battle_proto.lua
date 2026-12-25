@@ -115,23 +115,34 @@ end
 -- The digest of the data this game's battles are played with, as four bytes: "" before the game has read it.
 local function digest(can) return can.data_hash and bytes.writer():u32(can.data_hash):str() or "" end
 
+-- The same, worked out once for each answer of FFXU's: a full room asks for it fifteen times a look.
+local asked, answer
+local function our_digest(can)
+  if can ~= asked then asked, answer = can, digest(can) end
+  return answer
+end
+
 -- What goes out on channel 0xF0 from now on (lib/ffxu_announce.lua). `can` is proto.able's; nil: nothing can be shared.
--- The names of what this version does not play (fiend seats, overdrives, duels...) are never said, whatever FFXU can do.
+-- The names of what this version does not play (overdrives, duels...) are never said, whatever FFXU can do.
 function proto.advertise(announce, can)
-  announce.FEATURES, announce.DATA_HASH = {}, ""
+  announce.FEATURES, announce.DATA_HASH, announce.FIENDS = {}, "", false
   if not can then return end
-  announce.FEATURES = { "coop", "parity1", "parity2" }
-  if can.hash_no_cues then announce.FEATURES[4] = "hash_no_cues" end
+  local features = { "coop", "parity1", "parity2" }
+  if can.hash_no_cues then features[#features + 1] = "hash_no_cues" end
+  if can.fiend_seats then features[#features + 1] = "fiend_seats" end
+  announce.FEATURES, announce.FIENDS = features, can.fiend_seats == true
   announce.DATA_HASH = digest(can)
 end
 
--- Why a member keeps the whole room from sharing battles, or nil. Everybody counts, who watches too.
-function proto.bars(can, member)
+-- Why a member keeps the whole room from sharing battles, or nil. Everybody counts, who watches too. fiends: players
+-- command fiends in this room, which every game has to be able to play.
+function proto.bars(can, member, fiends)
   local said = member.ffxu
   if not said then return member.name .. " does not play FFXU" end
   local f = said.features
   if not (f.coop and f.parity1 and f.parity2) then return member.name .. "'s FFXU cannot share battles" end
-  local ours = digest(can)
+  if fiends and not f.fiend_seats then return member.name .. "'s FFXU has no fiend seats" end
+  local ours = our_digest(can)
   if ours == "" then return "your game has not read its battle data yet" end
   if said.data_hash == "" then return member.name .. "'s game has not read its battle data yet" end
   if said.data_hash ~= ours then return member.name .. "'s game data is not the same as yours" end

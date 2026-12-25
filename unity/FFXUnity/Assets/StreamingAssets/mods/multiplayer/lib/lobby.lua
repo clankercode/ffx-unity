@@ -2,13 +2,15 @@
 -- It draws what main.lua's `app` holds and calls app's functions; it knows nothing of messages.
 local Room = require("lib.room")
 local MODELS = require("lib.avatars").MODELS
+local WANTS = require("lib.fiend_master").WANTS
 local lobby = {}
 lobby.__index = lobby
 
 local WINDOW = "lobby"
--- Can this game share battles (main.lua says so with each connection)? Then there are Co-op rooms too: FFXU's own, which a
--- tag in their name tells from other mods', since the room list says nothing of who is in one.
-lobby.coop = false
+-- Can this game share battles, and seat players on fiends (main.lua says so with each connection)? Then there are Co-op and
+-- Fiend Master rooms too: FFXU's own, which a tag in their name tells from other mods', since the room list says nothing of
+-- who is in one.
+lobby.coop, lobby.fiends = false, false
 lobby.TAG = " [FFXU]"
 -- The relay's limit for a room's name.
 local NAME_MOST = 32
@@ -76,11 +78,12 @@ function lobby:changed() self.dirty = true end
 
 -- Is a room of the list one this version can play in?
 local function plays(room)
-  return room.mode == Room.WANDER or lobby.coop and room.mode == Room.COOP and room.name:sub(-#lobby.TAG) == lobby.TAG
+  local shared = lobby.coop and room.mode == Room.COOP or lobby.fiends and room.mode == Room.FIENDS
+  return room.mode == Room.WANDER or shared and room.name:sub(-#lobby.TAG) == lobby.TAG
 end
 lobby.plays = plays
 
--- A Co-op room's name: the tag at its end, whatever of the name has room before it.
+-- The name of a room of shared battles: the tag at its end, whatever of the name has room before it.
 function lobby.tagged(name)
   name = name:sub(1, NAME_MOST - #lobby.TAG)
   local last = name:unicode(#name) -- half of a letter beyond the 16 bits would be none at all
@@ -202,7 +205,8 @@ end
 function lobby:select(i)
   local r = self.app.rooms[i]
   if not r then return end
-  if plays(r) then -- the line under the list says why the others are grey
+  if not plays(r) then self.set.rooms = self.selected or 0 -- (API 66: a click picks a card unless the mod says otherwise)
+  else -- the line under the list says why the others are grey
     self.selected = i
     self:put("code", "code", r.code)
     self.app.notice = r.locked and "This room has a password." or nil
@@ -264,10 +268,13 @@ function lobby:mode_items(items)
       self:changed()
     end }
   end
-  choice("mode", "mode", { { id = "wander", label = "Wander", value = Room.WANDER },
-    { id = "coop", label = "Co-op", value = Room.COOP } })
-  if form.mode ~= Room.COOP then return end
-  items[#items + 1] = { "text", "You fight the host's battles together, FFXU players only.", color = "muted" }
+  local modes = { { id = "wander", label = "Wander", value = Room.WANDER }, { id = "coop", label = "Co-op", value = Room.COOP } }
+  if lobby.fiends then modes[3] = { id = "fiends", label = "Fiend Master", value = Room.FIENDS }
+  elseif form.mode == Room.FIENDS then form.mode = Room.WANDER end -- (picked on an earlier connection)
+  choice("mode", "mode", modes)
+  if form.mode == Room.WANDER then return end
+  items[#items + 1] = { "text", form.mode == Room.COOP and "You fight the host's battles together, FFXU players only."
+    or "Some of you play the party, the others the fiends. FFXU players only.", color = "muted" }
   choice("turns", "take_turns", { { id = "own", label = "Own characters", value = false },
     { id = "turns", label = "Take turns", value = true } })
 end
@@ -279,7 +286,8 @@ local function member_card(app, m, place)
   if here then chips[#chips + 1] = { text = "here", color = "good" } end -- first and in a colour of its own: it changes
   if me or m.ffxu then chips[#chips + 1] = { text = "FFXU", color = "accent" } end
   if me then chips[#chips + 1] = "you" end
-  if m.spectator then chips[#chips + 1] = "watching" end
+  if m.spectator then chips[#chips + 1] = "watching"
+  elseif room.mode == Room.FIENDS and m.role == WANTS then chips[#chips + 1] = { text = "fiends", color = "bad" } end
   if m.link ~= 0 then chips[#chips + 1] = { text = Room.LINKS[m.link] or "?", color = "low" } end
   if m.ping_ms ~= NO_PING then chips[#chips + 1] = m.ping_ms .. " ms" end
   return {
@@ -296,7 +304,7 @@ function lobby:room_items(items)
   heading(items, room.name ~= "" and room.name or "(no name)")
   items[#items + 1] = { "row", "Code", room.code, color = "gold" }
   items[#items + 1] = { "row", "Mode", Room.MODES[room.mode] or "Unknown mode" }
-  if room.mode == Room.COOP then
+  if room.mode == Room.COOP or room.mode == Room.FIENDS then
     local known = room:known() -- (they are read where their price is set aside: lib/battle.lua)
     local values = known and known.values
     local limit = values and values.turn_timeout_s
@@ -305,6 +313,13 @@ function lobby:room_items(items)
     local shared, why = self.app.shares()
     items[#items + 1] = { "text", shared and "Battles are shared." or why or "Looking who can share battles...", id = "shares",
       color = shared and "good" or "gold" }
+  end
+  if room.mode == Room.FIENDS then
+    -- (by what the relay says: a press that it did not take can be made again)
+    local wants = room.members[room.me].role == WANTS
+    items[#items + 1] = { "row", "Fiends", self.app.masters(), id = "masters" }
+    items[#items + 1] = { "button", wants and "Play the party instead" or "Play the fiends",
+      on_click = function() self.app.want_fiends(not wants) end }
   end
   items[#items + 1] = { "row", "Players", room:players() .. " of " .. room.max_players }
   items[#items + 1] = { "cards", cards, id = "members", max_height = 320 }

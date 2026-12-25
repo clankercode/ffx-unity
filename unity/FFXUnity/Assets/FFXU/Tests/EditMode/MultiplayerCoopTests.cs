@@ -29,10 +29,10 @@ namespace FFXU.Tests
         [TearDown]
         public void RemoveFolder() { if (Directory.Exists(_dir)) Directory.Delete(_dir, true); }
 
-        private static string Bundled => Path.Combine(Application.streamingAssetsPath, "mods");
+        internal static string Bundled => Path.Combine(Application.streamingAssetsPath, "mods");
 
         /// <summary>A copy of the mod under <paramref name="root"/> with <paramref name="main"/> for its main.lua.</summary>
-        private static string CopyMod(string root, string main)
+        internal static string CopyMod(string root, string main)
         {
             string folder = Path.Combine(root, "mods", Id);
             Directory.CreateDirectory(Path.Combine(folder, "lib"));
@@ -58,7 +58,7 @@ namespace FFXU.Tests
 
         private const uint Battle = 0x00070003;
 
-        private static byte[] Bytes(Action<BinaryWriter> write)
+        internal static byte[] Bytes(Action<BinaryWriter> write)
         {
             var stream = new MemoryStream();
             using (var w = new BinaryWriter(stream)) write(w);
@@ -66,23 +66,32 @@ namespace FFXU.Tests
         }
 
         /// <summary>The 13-byte message: kind, battle, A, B.</summary>
-        private static byte[] Small(byte kind, uint battle, uint a = 0, uint b = 0) =>
+        internal static byte[] Small(byte kind, uint battle, uint a = 0, uint b = 0) =>
             Bytes(w => { w.Write(kind); w.Write(battle); w.Write(a); w.Write(b); });
 
         /// <summary>A command: 86 bytes, its block's first byte the actor.</summary>
-        private static byte[] Cmd(uint battle, uint turn, byte actor, byte[] block = null, int gil = 0) => Bytes(w =>
+        internal static byte[] Cmd(uint battle, uint turn, byte actor, byte[] block = null, int gil = 0) => Bytes(w =>
         {
             w.Write((byte)4); w.Write(battle); w.Write(turn); w.Write(actor);
             w.Write(block ?? PlainBlock(actor)); w.Write(gil);
         });
 
-        private static byte[] PlainBlock(byte actor) { var b = new byte[0x48]; b[0] = actor; return b; }
+        internal static byte[] PlainBlock(byte actor) { var b = new byte[0x48]; b[0] = actor; return b; }
 
         /// <summary>An attack: one group, the command 0x3000 at the first monster.</summary>
-        private static byte[] AttackBlock(byte actor)
+        internal static byte[] AttackBlock(byte actor)
         {
             var b = PlainBlock(actor);
             b[3] = 1; b[9] = 0x30; b[0x12] = 0x10;
+            return b;
+        }
+
+        /// <summary>A monster's move at the slots of <paramref name="targets"/>.</summary>
+        internal static byte[] FiendBlock(byte actor, int id, uint targets)
+        {
+            var b = PlainBlock(actor);
+            (b[3], b[8], b[9]) = (1, (byte)id, (byte)(id >> 8));
+            BitConverter.GetBytes(targets).CopyTo(b, 16);
             return b;
         }
 
@@ -438,34 +447,45 @@ function game(players, host, take_turns) return assert(Seats.new(Seats.plan(play
         // ---- whole mods, joined by a relay, each over a made-up game ------------------------------------------------
 
         private const byte CoopMode = 1;
+        /// <summary>An FFXU that has no shared battles.</summary>
+        private const string Without = "ffxu = setmetatable({ battle_sync = false }, { __index = ffxu })\n";
+
         /// <summary>Puts a made-up ffxu.battle_sync under the mod: every call goes to the test's own SIM.</summary>
         private const string Prelude = @"
 local calls = {}
-for _, name in ipairs{ 'supported', 'acquire', 'release', 'arm', 'set_seats', 'start_message', 'read_start', 'apply_start', 'go', 'command', 'plain', 'poll', 'status', 'abort' } do
+for _, name in ipairs{ 'supported', 'acquire', 'release', 'arm', 'set_seats', 'start_message', 'read_start', 'apply_start', 'go', 'command', 'plain', 'fiend', 'fiend_command', 'poll', 'status', 'abort' } do
   calls[name] = function(...) return SIM(name, ...) end
 end
 ffxu = setmetatable({ battle_sync = calls }, { __index = ffxu })
+local battle_lib = require('lib.battle')
+local made = battle_lib.new
+battle_lib.new = function(o)
+  local b = made(o)
+  function LONG() return b.long end
+  function ASIDES() return b.asides end
+  return b
+end
 ";
 
         /// <summary>
         /// A game as ffxu.battle_sync shows one, by the rules of API 61 (lane B611): a battle is a row of turns whose hash
         /// hangs on every command, so two games stay equal exactly as long as they play the same.
         /// </summary>
-        private sealed class Game
+        internal sealed class Game
         {
             public static readonly int[] Order = { 0, 1, 0x14, 2, 0, 1, 4, 0x15, 5 };
             /// <summary>What each call costs the mod's budget there.</summary>
             private static readonly Dictionary<string, int> Costs = new Dictionary<string, int>
             {
                 ["supported"] = 16, ["acquire"] = 8, ["release"] = 8, ["arm"] = 32, ["set_seats"] = 32, ["start_message"] = 64, ["read_start"] = 64,
-                ["apply_start"] = 64, ["go"] = 8, ["command"] = 16, ["plain"] = 16, ["poll"] = 8, ["status"] = 32, ["abort"] = 16,
+                ["apply_start"] = 64, ["go"] = 8, ["command"] = 16, ["plain"] = 16, ["fiend"] = 64, ["fiend_command"] = 64, ["poll"] = 8, ["status"] = 32, ["abort"] = 16,
             };
             private const string NotHeld = "this mod does not hold the shared battle", None = "no shared battle runs";
             public Script Lua;
             public ModBudget Budget;
             /// <summary>FFXU's own word to the player: with every fault, whatever the mod says.</summary>
             public Action<string> Notice;
-            public bool Parity2 = true, Allowed = true, NoCues = true;
+            public bool Parity2 = true, Allowed = true, NoCues = true, FiendSeats = true;
             /// <summary>0: the game has not read its battle data yet.</summary>
             public uint DataHash = 0xFF0201;
             /// <summary>Why the game takes no battle now; why it cannot read a Start, or play one by its rules.</summary>
@@ -479,6 +499,29 @@ ffxu = setmetatable({ battle_sync = calls }, { __index = ffxu })
             public int SplitAt = -1;
             /// <summary>This turn's actor comes to a second menu point in it, as after a Switch out and in again.</summary>
             public int TwiceAt = -1;
+
+            /// <summary>One move of a fiend: its choices are bits, one for every slot it would hit.</summary>
+            public sealed class Move
+            {
+                public int Id, Mp;
+                public string Name, Scope = "one";
+                public bool Usable = true;
+                public uint[] Targets;
+            }
+
+            /// <summary>What a fiend can do, by its slot; null: no monster fights there.</summary>
+            public Func<int, Move[]> Moves = actor => new[]
+            {
+                new Move { Id = 0x4001, Name = "Bite", Targets = new[] { 1u, 2u, 4u } },
+                new Move { Id = 0x4002, Name = "Fira", Mp = 8, Scope = "side", Targets = new[] { 7u } },
+                new Move { Id = 0x6003, Name = "Guard", Scope = "self", Targets = new[] { 1u << actor } },
+                new Move { Id = 0x4004, Name = "Roar", Scope = "none", Targets = new[] { 0u } },
+                new Move { Id = 0x4005, Name = "Drain", Mp = 99, Usable = false, Targets = new[] { 1u } },
+                new Move { Id = 0x4006, Name = "Breath", Mp = 4, Scope = "group", Targets = new[] { 3u, 4u } },
+            };
+
+            /// <summary>bs.fiend knows of nothing that any fiend here could do.</summary>
+            public bool Mum;
 
             public string Role, Aborted;
             public uint Rules;
@@ -531,7 +574,7 @@ ffxu = setmetatable({ battle_sync = calls }, { __index = ffxu })
                     // these four ask nobody whose the battle is
                     case "supported":
                         var t = new Table(Lua);
-                        t["parity1"] = true; t["parity2"] = Parity2; t["hash_no_cues"] = NoCues; t["fiend_seats"] = true; t["overdrives"] = false;
+                        t["parity1"] = true; t["parity2"] = Parity2; t["hash_no_cues"] = NoCues; t["fiend_seats"] = FiendSeats; t["overdrives"] = false;
                         if (DataHash != 0) t["data_hash"] = (double)DataHash;
                         return DynValue.NewTable(t);
                     case "status":
@@ -540,6 +583,12 @@ ffxu = setmetatable({ battle_sync = calls }, { __index = ffxu })
                         if (Role != null) now["role"] = Role;
                         now["battle"] = (double)Battle; now["turn"] = (double)Turn; now["borrowed"] = Borrowed;
                         return DynValue.NewTable(now);
+                    // these two answer with a value: a refusal is nil
+                    case "fiend": case "fiend_command":
+                        if (!Allowed || !Held) return Nil(Allowed ? NotHeld : "network mods are off");
+                        int actor = (int)a[1].Number;
+                        var moves = IsFiend(actor) && InBattle ? Moves(actor) : null;
+                        return moves == null ? Nil("no monster fights in that slot") : name == "fiend" ? Fiend(actor, Mum ? new Move[0] : moves) : FiendCommand(actor, moves, (int)a[2].Number, a.Count > 3 ? a[3] : DynValue.Nil);
                     case "read_start": return Unreadable != null ? Nil(Unreadable) : Read(a[1].String);
                     case "poll":
                         var list = new Table(Lua);
@@ -568,7 +617,12 @@ ffxu = setmetatable({ battle_sync = calls }, { __index = ffxu })
                         return Yes;
                     case "set_seats":
                         if (Role == null) return No("nothing is armed");
-                        for (int i = 0; i < 31; i++) Seats[i] = a[1].Table.Get(Slot(i)) is { Type: DataType.String } word ? word.String : "ai";
+                        for (int i = 0; i < 31; i++) 
+                        {
+                            var word = a[1].Table.Get(Slot(i));
+                            if (!word.IsNil() && !Words.Contains(word.String)) throw new ScriptRuntimeException("ffxu.battle_sync.set_seats: a seat must be \"local\", \"remote\", \"ai\" or \"host\"");
+                            Seats[i] = word.IsNil() ? "ai" : word.String;
+                        }
                         return DynValue.NewBoolean(_seated = true);
                     case "start_message": return Start(Only(a[1], name, "battle", "flags", "seats"));
                     case "apply_start":
@@ -592,6 +646,61 @@ ffxu = setmetatable({ battle_sync = calls }, { __index = ffxu })
                 }
                 throw new ScriptRuntimeException("no call " + name);
             }
+
+            private static readonly string[] Words = { "local", "remote", "ai", "host" };
+            private static bool IsFiend(int slot) => slot >= 0x14 && slot <= 0x1B;
+
+            private DynValue Slots(uint bits)
+            {
+                var t = new Table(Lua);
+                for (int i = 0, n = 0; i < 28; i++) if ((bits >> i & 1) != 0) { t.Set(++n, DynValue.NewNumber(i)); Budget.Charge(1); }
+                return DynValue.NewTable(t);
+            }
+
+            private DynValue Fiend(int actor, Move[] moves)
+            {
+                var list = new Table(Lua);
+                foreach (var move in moves)
+                {
+                    var choices = new Table(Lua);
+                    foreach (uint bits in move.Targets) choices.Append(Slots(bits));
+                    list.Append(DynValue.NewTable(new Table(Lua) { ["id"] = move.Id, ["name"] = move.Name, ["mp"] = move.Mp, ["usable"] = move.Usable, ["scope"] = move.Scope, ["targets"] = choices }));
+                }
+                var reach = Slots(moves.Where(x => x.Usable).SelectMany(x => x.Targets).Aggregate(0u, (all, bits) => all | bits));
+                return DynValue.NewTable(new Table(Lua) { ["actor"] = actor, ["moves"] = list, ["targets"] = reach });
+            }
+
+            private static DynValue FiendCommand(int actor, Move[] moves, int id, DynValue at)
+            {
+                uint targets = at.IsNil() ? 0 : at.Type == DataType.Number ? 1u << (int)at.Number : at.Table.Values.Aggregate(0u, (all, slot) => all | 1u << (int)slot.Number);
+                var move = moves.FirstOrDefault(x => x.Id == id);
+                if (move == null) return Nil("the monster has no move 0x" + id.ToString("x4"));
+                if (!move.Usable) return Nil("the move cannot be used now");
+                bool one = targets != 0 && (targets & (targets - 1)) == 0;
+                int found = Array.FindIndex(move.Targets, bits => bits == targets || one && (bits & targets) != 0 || targets == 0 && move.Targets.Length == 1);
+                if (found < 0) return Nil(targets == 0 ? "the move needs a target" : "the move cannot be given those targets");
+                return DynValue.NewString(FakeRelay.Text(FiendBlock((byte)actor, id, move.Targets[found])));
+            }
+
+            /// <summary>What a monster's command must look like, whoever sent it: refused at once.</summary>
+            private static string BadFiendCommand(string block)
+            {
+                if (block[3] > 3) return "the command has too many entries";
+                for (int k = 0, at = 8; k < block[3]; k++, at += 16)
+                {
+                    int id = block[at] | block[at + 1] << 8;
+                    if (!(id >= 0x3000 && id < 0x3140 || id >= 0x4000 && id < 0x412C || id >= 0x6000 && id < 0x60F7)) return "the actor has no command";
+                    if ((block[at + 2] | block[at + 3] << 8) is int picked && picked != 0 && picked != 0xFF) return "nobody can pick that";
+                    if ((Bits(block, at + 8) & ~0x0FF3FFFFu) != 0) return "a target is no actor";
+                }
+                return null;
+            }
+
+            private static uint Bits(string block, int at) => (uint)(block[at] | block[at + 1] << 8 | block[at + 2] << 16 | block[at + 3] << 24);
+
+            /// <summary>Is it one the monster could be given now? Looked at when its menu point comes, in every game alike.</summary>
+            private bool Fits(int actor, string block) => block.Skip(1).All(c => c == '\0')
+                || block[3] == 1 && Moves(actor)?.Any(x => x.Usable && x.Id == (block[8] | block[9] << 8) && x.Targets.Contains(Bits(block, 16))) == true;
 
             private void Fresh(bool shared, uint battle)
             {
@@ -636,6 +745,10 @@ ffxu = setmetatable({ battle_sync = calls }, { __index = ffxu })
                 return DynValue.NewTable(t);
             }
 
+            /// <summary>The game refuses so many instincts; and why it refuses the player's own commands.</summary>
+            public int NoPlain;
+            public string NoCommand;
+
             /// <summary>Happens just before the next command reaches the game.</summary>
             public Action Late;
 
@@ -647,7 +760,10 @@ ffxu = setmetatable({ battle_sync = calls }, { __index = ffxu })
                 bool own = !options.IsNil() && Only(options, "command", "own", "point").Get("own").CastToBool();
                 uint point = !options.IsNil() && options.Table.Get("point") is { Type: DataType.Number } p ? (uint)p.Number : 0;
                 if (!Shared) return No(None);
+                if (block == null && NoPlain > 0) { NoPlain--; return No("the game refused the command"); }
+                if (block != null && own && NoCommand != null) return No(NoCommand);
                 if (gil < 0) return No("the gil is out of range");
+                if (block != null && IsFiend(actor) && BadFiendCommand(block) is { } bad) return No(bad);
                 if (Seats[actor] == "ai") return No("the actor has no other player");
                 if (Seats[actor] == "local" != own) return No(own ? "the actor is not this player's" : "the actor is this player's");
                 if (turn == 0 || turn > Turn + 64) return No("the turn is too far ahead");
@@ -702,6 +818,8 @@ ffxu = setmetatable({ battle_sync = calls }, { __index = ffxu })
                 InBattle = false;
                 if (Borrowed) { Borrowed = false; Tell(_lent, "restored", ("exit", "abort"), ("spoils", 0)); }
             }
+
+            private static string Instinct(int actor) => (char)actor + new string('\0', 71);
 
             private void Play(int actor, string block, int gil)
             {
@@ -782,7 +900,7 @@ ffxu = setmetatable({ battle_sync = calls }, { __index = ffxu })
                     if (Turn == SplitAt) Hash ^= 1;
                     Hashes.Add(Hash);
                     Tell("turn", ("turn", (double)Turn), ("actor", (double)next), ("hash", (double)Hash));
-                    if (next >= 0x14) { Play(next, (char)next + new string('\0', 71), 0); return; }
+                    if (next >= 0x14 && Seats[next] == "ai") { Play(next, Instinct(next), 0); return; }
                     Point(next);
                 }
                 int at = _given.FindIndex(g => g.Turn == Turn && g.Actor == Waits && g.Point == _point);
@@ -790,21 +908,28 @@ ffxu = setmetatable({ battle_sync = calls }, { __index = ffxu })
                 {
                     var g = _given[at];
                     _given.RemoveAt(at);
+                    if (IsFiend(Waits) && !Fits(Waits, g.Block))
+                    {
+                        Tell("unfit", ("turn", (double)Turn), ("actor", (double)Waits), ("point", (double)_point), ("why", "the actor does not have it now"));
+                        g.Block = Instinct(Waits);
+                    }
                     Play(g.Actor, g.Block, g.Gil);
                 }
+                // the game has no menu for a monster: it waits for its command, or handed back chooses by itself
+                else if (IsFiend(Waits)) { if (Seats[Waits] == "ai") Play(Waits, Instinct(Waits), 0); }
                 else Menu = Seats[Waits] == "local" || Seats[Waits] == "ai" ? Waits : -1;
             }
         }
 
         /// <summary>The mod's services with the toasts it raised.</summary>
-        private sealed class Services : ModNetServices, IModServices
+        internal sealed class Services : ModNetServices, IModServices
         {
             public readonly List<string> Toasts = new List<string>();
             void IModServices.Toast(string modId, string text, bool error) => Toasts.Add(text);
         }
 
         /// <summary>One player: a mod host over a link without a socket, and the game.</summary>
-        private sealed class Player : IDisposable
+        internal sealed class Player : IDisposable
         {
             public readonly uint Id;
             public readonly string Name;
@@ -820,6 +945,8 @@ ffxu = setmetatable({ battle_sync = calls }, { __index = ffxu })
             public bool Deaf, Idle, Frozen;
             /// <summary>The player picks after the mod has asked what happened, in the frame whose instinct would come next.</summary>
             public bool Late;
+            /// <summary>What else this player does in a frame, when they are not idle.</summary>
+            public Action<Player> Acts;
             /// <summary>What this player picks.</summary>
             public byte Pick = 0x30;
             public int Read;
@@ -877,6 +1004,7 @@ ffxu = setmetatable({ battle_sync = calls }, { __index = ffxu })
                 if (Frozen) return;
                 Game.Tick();
                 if (Game.Menu >= 0 && !Idle) Game.Choose(Pick);
+                if (!Idle) Acts?.Invoke(this);
                 Game.Late = Late ? (() => { if (Game.Menu >= 0) Game.Choose(Pick, late: true); }) : (Action)null;
                 Host.BeginFrame();
                 Host.PollNet();
@@ -890,7 +1018,7 @@ ffxu = setmetatable({ battle_sync = calls }, { __index = ffxu })
         }
 
         /// <summary>A room on a relay that hands every message on in one order, the same for all.</summary>
-        private sealed class Table_ : IDisposable
+        internal sealed class Table_ : IDisposable
         {
             public readonly List<Player> Players = new List<Player>();
             public double Now = 1000;
@@ -904,11 +1032,11 @@ ffxu = setmetatable({ battle_sync = calls }, { __index = ffxu })
             private ulong _seq;
 
             /// <summary>Tidus (9) hosts; Yuna is 7, Wakka 12, Lulu 15.</summary>
-            public Table_(string dir, int count = 2, string settings = "{}", bool join = true, bool sync = true, Action<Player> before = null)
+            public Table_(string dir, int count = 2, string settings = "{}", bool join = true, bool sync = true, Action<Player> before = null, byte mode = CoopMode)
             {
-                Settings = settings;
+                (Settings, Mode) = (settings, mode);
                 _stores = Path.Combine(dir, "stores");
-                _mods = CopyMod(dir, (sync ? Prelude : "") + File.ReadAllText(Path.Combine(Bundled, Id, "main.lua")));
+                _mods = CopyMod(dir, (sync ? Prelude : Without) + File.ReadAllText(Path.Combine(Bundled, Id, "main.lua")));
                 var names = new (uint, string)[] { (9, "Tidus"), (7, "Yuna"), (12, "Wakka"), (15, "Lulu") };
                 foreach (var (id, name) in names.Take(count))
                 {
@@ -972,6 +1100,7 @@ ffxu = setmetatable({ battle_sync = calls }, { __index = ffxu })
                     var written = p.Dialer.All.SelectMany(c => c.Written).ToList();
                     foreach (byte[] b in written.Skip(p.Read))
                         if (b[0] == 0x06) Relay(p.Id, BitConverter.ToUInt32(b, 2), b[1], b.Skip(11).ToArray());
+                        else if (b[0] == 0x08) ToAll(FakeRelay.MemberUpdated(new FakeRelay.Member(p.Id, p.Name) { Ready = b[1], Role = b[2] }));
                         else if (b[0] == 0x17) Contexts.Add(Battle.Count + ":" + FakeRelay.Hex(b.Skip(7).ToArray()));
                         else if (b[0] == 0x05)
                         {
@@ -1019,7 +1148,7 @@ ffxu = setmetatable({ battle_sync = calls }, { __index = ffxu })
             public void Dispose() { foreach (var p in Players) p.Dispose(); }
         }
 
-        private static uint U32(byte[] b, int at) => BitConverter.ToUInt32(b, at);
+        internal static uint U32(byte[] b, int at) => BitConverter.ToUInt32(b, at);
 
         [Test]
         public void ABattleIsSharedFromItsStartToItsEnd([Values(2, 3, 4)] int count, [Values(false, true)] bool takeTurns)
@@ -1083,6 +1212,67 @@ ffxu = setmetatable({ battle_sync = calls }, { __index = ffxu })
             t.Until(() => t.Players.All(p => p.Game.Over), "it ends");
             t.Same();
             foreach (var p in t.Players) Assert.That(p.MostSteps, Is.LessThan(ModBudget.FreeSteps * 9 / 10), p.Name);
+        }
+
+        /// <summary>
+        /// While a battle runs no Start can count, so a message as long as one is not looked at. The host's End ends that at once:
+        /// its next Start, with a large save, may lie right behind it in the link of a guest who heard nothing for a while.
+        /// </summary>
+        [Test]
+        public void ALargeStartRightBehindTheLastBattlesEndIsHeard([Values(false, true)] bool deaf)
+        {
+            using var t = new Table_(_dir, before: p => p.Game.StartSize = 33000);
+            t.Fight();
+            var (tidus, yuna) = (t["Tidus"], t["Yuna"]);
+            Assert.That((Lua(tidus.Mod.Script, "LONG()"), Lua(yuna.Mod.Script, "LONG()")), Is.EqualTo(("false", "false")), "none is looked at now");
+            t.Until(() => yuna.Game.Turn >= 11, "the last turns");
+            yuna.Deaf = deaf;
+            t.Until(() => tidus.Game.Over || tidus.Game.Turn == 12, "the host is at the end", 400);
+            if (!deaf) t.Until(() => tidus.Game.Over, "the host's is over");
+            else t.Frames(40);
+            yuna.Deaf = false;
+            t.Until(() => t.Players.All(p => p.Game.Over), "the first ends everywhere");
+            foreach (var p in t.Players) { p.Game.Played.Clear(); p.Game.Hashes.Clear(); p.Game.Turn = 0; }
+            t.Fight();
+            t.Until(() => t.Players.All(p => p.Game.Over), "the second ends");
+            t.Same();
+            Assert.That(t.Of(9), Is.Empty, "nobody dropped out");
+        }
+
+        /// <summary>The End and the next Start come to a guest in one frame, by the relay's order alone.</summary>
+        [Test]
+        public void AnEndAndTheNextLargeStartInOneFrameAreBothHeard()
+        {
+            using var t = new Table_(_dir, before: p => p.Game.StartSize = 33000);
+            t.Fight();
+            var yuna = t["Yuna"];
+            uint battle = U32(t.Of(1).Single().Payload, 1);
+            byte[] start = t.Of(1).Single().Payload.ToArray();
+            BitConverter.GetBytes(battle + 1).CopyTo(start, 1);
+            t.Relay(9, 0, 3, Small(7, battle, 1, 0));
+            t.Relay(9, 0, 3, start);
+            Assert.That(Lua(yuna.Mod.Script, "LONG()"), Is.EqualTo("false"));
+            t.Frame();
+            Assert.That(Lua(yuna.Mod.Script, "ASIDES()"), Is.EqualTo("2"), "the first battle's Start, and the next one's");
+        }
+
+        /// <summary>Who sends messages as long as a Start in a battle is not looked at for it; after an End they count again.</summary>
+        [Test]
+        public void LongMessagesInABattleCostNoLook()
+        {
+            using var t = new Table_(_dir, 3, before: p => p.Game.Turns = 100000);
+            t.Fight();
+            t.Frames(30);
+            var yuna = t["Yuna"];
+            yuna.MostSteps = 0;
+            t.Frames(30);
+            long quiet = yuna.MostSteps;
+            byte[] body = Bytes(w => { w.Write((byte)1); w.Write(77u); w.Write(new byte[33000 - 5]); });
+            for (int i = 0; i < 4; i++) t.Relay(12, 0, 3, body);
+            t.Frame();
+            TestContext.Out.WriteLine($"quiet {quiet}, with four long messages {yuna.MostSteps} steps");
+            Assert.That(yuna.MostSteps, Is.LessThan(quiet + 2000), "33,000 bytes looked at once are 2,062 steps");
+            Assert.That(Lua(yuna.Mod.Script, "ASIDES()"), Is.EqualTo("1"));
         }
 
         [Test]
@@ -1472,7 +1662,7 @@ ffxu = setmetatable({ battle_sync = calls }, { __index = ffxu })
 
         // ---- the battle's window, and Co-op rooms in the lobby --------------------------------------------------------
 
-        private static string Shown(ModWindow w) => string.Join("\n", w.Items.Take(w.Count).Select(x => (x.Text + " | " + x.Value).TrimEnd(' ', '|')));
+        internal static string Shown(ModWindow w) => string.Join("\n", w.Items.Take(w.Count).Select(x => (x.Text + " | " + x.Value).TrimEnd(' ', '|')));
 
         [Test]
         public void TheBattlesWindowShowsWhoseTurnItIsAndGoesWithTheBattle()
@@ -1572,7 +1762,7 @@ ffxu = setmetatable({ battle_sync = calls }, { __index = ffxu })
         [Test]
         public void OnlyFfxusOwnCoopRoomsCanBeJoinedFromTheList()
         {
-            using var t = new Table_(_dir, 1, join: false);
+            using var t = new Table_(_dir, 1, join: false, before: p => p.Game.FiendSeats = false);
             var p = t["Tidus"];
             p.Coming.Enqueue(FakeRelay.RoomList(("BCDF", "Besaid", 4, 2, 8, false), ("GHJK", "Kilika", 1, 1, 4, false), ("LMNP", "Luca [FFXU]", 1, 1, 4, false),
                 ("QRST", "Zanarkand [FFXU]", 2, 1, 4, false)));
@@ -1618,7 +1808,7 @@ ffxu = setmetatable({ battle_sync = calls }, { __index = ffxu })
         // ---- floods, and everything going wrong at once --------------------------------------------------------------
 
         /// <summary>What a frame may take: a tenth of the steps a call is never stopped under stays for what no test thought of.</summary>
-        private const long MostInAFrame = ModBudget.FreeSteps * 9 / 10;
+        internal const long MostInAFrame = ModBudget.FreeSteps * 9 / 10;
 
         /// <summary>An announce with as many features as one may name, and another game's data each time.</summary>
         private static byte[] Announce_(int i) => Bytes(w =>
@@ -1629,7 +1819,7 @@ ffxu = setmetatable({ battle_sync = calls }, { __index = ffxu })
         });
 
         /// <summary>A Pose of 40 bytes in another room of the game.</summary>
-        private static byte[] PoseOf(int i) => Bytes(w =>
+        internal static byte[] PoseOf(int i) => Bytes(w =>
         {
             w.Write((byte)1); w.Write((uint)i); w.Write((ushort)300);
             foreach (float v in new[] { i % 1000, 0f, 0f, 0f, 30f }) w.Write(v);

@@ -8,7 +8,7 @@ local room = {}
 room.__index = room
 
 room.MODES = { [1] = "Co-op", [2] = "Fiend Master", [3] = "Hunt", [4] = "Wander" }
-room.COOP, room.WANDER = 1, 4
+room.COOP, room.FIENDS, room.WANDER = 1, 2, 4
 room.LINKS = { [0] = "up", [1] = "quiet", [2] = "lost", [3] = "away" }
 room.LEFT = { [0] = "left", [1] = "disconnected", [2] = "was removed", [3] = "timed out", [5] = "lost the connection" }
 room.CLOSED = { [0] = "You left the room.", [2] = "The host removed you from the room.", [4] = "The room was closed." }

@@ -82,10 +82,28 @@ What is sent, in a Wander room only and while the link is up:
 - The relay does not say which message it dropped for its rate ("too fast"). When it says so within 3 seconds of the
   announce, the announce goes out again a second later.
 
+## Shared battles: Co-op and Fiend Master
+
+They wait for FFXU: only where `ffxu.battle_sync` (mod API 61) has **both parity rules** does the lobby offer Co-op rooms, and
+Fiend Master rooms only where it has **fiend seats** too. Until then all of the above holds as it stands. Everybody in such a
+room plays FFXU with the same battle data, or nothing is shared and the room is told whose game it is.
+
+- **Who plays the fiends**: whoever presses "Play the fiends" in the room (SetState's role 1). The members' cards and the row
+  "Fiends" show it. Several share them, slot by slot. When everybody wants them the host plays the party; when nobody does,
+  the fiends act on their own, as in Co-op. A wish that changes during a battle counts from the next one.
+- **A fiend's turn**: its player gets a window with its moves (MP, reach; a grey one cannot be used now) and, for the picked
+  one, its targets. While the pointer is over the window the number keys pick too, and Backspace goes back. "Act on instinct"
+  leaves the choice to the fiend. So does a turn whose time is up, a fiend with nothing to choose from, and a move that the
+  game does not take: a fiend never holds a battle up.
+- **When its player goes** (leaves, is removed, falls silent) the fiends go to another who plays fiends, or else act on their
+  own. What the player chose before that is still played, in every game.
+- **Long messages**: only a Start is longer than 8 KiB. From the host's Go to its End none can count, so one that long is not
+  even looked at then: a look costs by the length, and 33 KiB of them at the relay's limit took more than a slow game has.
+- Where fiend seats and both parity rules are there, our Pose claims Fiend Master (bit 0x10 of its last byte), and nothing else.
+
 ## Not there yet
 
-Shared battles, chat, marks, watching a room as a spectator, and removing members
-or changing a room's settings as its host.
+Chat, marks, watching a room as a spectator, and removing members or changing a room's settings as its host.
 
 ## Files
 

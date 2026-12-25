@@ -11,8 +11,9 @@ announce.MAGIC, announce.VERSION = "FFXU", 1
 -- The battle features this game can play and its data's hash, as lib/battle_proto.lua sets them: none without
 -- ffxu.battle_sync, so nobody may count on one.
 announce.FEATURES, announce.DATA_HASH = {}, ""
--- The one mode besides Wander this version shares battles in: Co-op.
-announce.COOP = 1
+-- The modes besides Wander this version shares battles in: Co-op, and with fiend seats (FIENDS) Fiend Master.
+announce.COOP, announce.FIEND_MASTER = 1, 2
+announce.FIENDS = false
 -- How long a member of an FFXU battle room may take to announce itself before a client that came by code leaves.
 announce.WAIT_MS = 5000
 -- "Too fast" from the relay within SAID_MS of our announce may mean that it dropped it unread: it goes out again AGAIN_MS
@@ -71,8 +72,10 @@ function announce:dropped()
   return true
 end
 
--- May this version stay in a room of this mode? In a Co-op one only when this game can play a shared battle.
-function announce.plays(mode, wander) return mode == wander or mode == announce.COOP and #announce.FEATURES > 0 end
+-- May this version stay in a room of this mode? In one of shared battles only when this game can play them.
+function announce.plays(mode, wander)
+  return mode == wander or #announce.FEATURES > 0 and (mode == announce.COOP or announce.FIENDS and mode == announce.FIEND_MASTER)
+end
 
 -- A payload from a member (the room's "announce" event). One that does not read marks nobody.
 function announce:heard(member, payload)
