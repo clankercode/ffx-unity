@@ -14,4 +14,4 @@ enabled = false
 net = true
 keep_store = true         # the player's name, colour and avatar; never a password
 # (FFXU shows the first 200 letters)
-description = "Play with others over an ffx-multiplayer relay: figures, arrows, pings, waypoints, optional chat. Sends your position, room, avatar and marks. Needs Allow network mods and a relay address."
+description = "Play with others over an ffx-multiplayer relay: figures, arrows, pings, chat (off until you turn it on). Sends your position, room, avatar and marks. Needs Allow network mods and a relay address."

@@ -26,8 +26,8 @@ handover.WHY = {
   [12] = "the host is back", [13] = "no answer", [14] = "you are not the host", [15] = "they cannot host",
   [16] = "away or not connected", [17] = "they left", [18] = "it took too long",
 }
--- What judging an offer takes at most, in steps, and for each byte of room settings that nobody has read yet.
-handover.COST, handover.COST_EACH = 2500, 1
+-- What judging an offer takes at most, in steps, besides reading the room's settings when nobody has yet (room:unread).
+handover.COST = 2500
 -- A game whose loop has not run for this long takes no host's decision before the loop runs again.
 handover.STALE_MS = 5000
 
@@ -199,7 +199,7 @@ function handover:answer(now)
   self.ran = now or self:ask("clock")
   if not room:joined() then self.offer, self.nonce = nil, nil return 0 end
   if offer then
-    work = handover.COST + (room.settings_read and 0 or handover.COST_EACH * #room.settings_text)
+    work = handover.COST + (room:unread() or 0)
     local answer, why, ctx = handover.judge(self:facts(), offer.ctx)
     if self.send({ type = "HostAnswer", epoch = offer.epoch, offer = offer.offer, answer = answer, why = why, ctx = ctx }) then
       self.offer = nil
