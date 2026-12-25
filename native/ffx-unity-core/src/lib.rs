@@ -92,6 +92,7 @@ mod voice_cue; // lane B510 (voice-line-missing): a line whose window closes bef
 mod orbit_camera; // lane B380 (airship-navmap): ambient polar camera orbits at x1 speed independent of game speed
 mod cutscene_skip; // lane B344 (cutscene-skip-fast): the skip's Confirm, one press per two game updates
 mod overdrive; // lane B28 (battle-polish)
+mod overdrive_sync; // lane mp-overdrive (API 64): an Overdrive's mini-game in a shared battle
 mod parts; // lane B22 (baaj-models)
 mod primers; // lane B297 (minimap-fixes): the Al Bhed primers placed in the rooms
 mod jecht_spheres; // lane B436 (jecht-sphere-map): the Jecht Spheres placed in the rooms
