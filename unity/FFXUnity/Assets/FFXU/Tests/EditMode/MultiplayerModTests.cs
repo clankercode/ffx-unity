@@ -982,11 +982,10 @@ function hear(id, payload) return announce:heard(room.members[id], payload) end
         }
 
         /// <summary>On a real panel of the player's size (1600 by 900 at 1280x720 and 1920x1080): the list with a notice fits
-        /// whole, no scrollbar comes, nothing moves when the notice does, and it is in sight (visual review 5).</summary>
-        [TestCase(0)]
-        [TestCase(2)]
-        [TestCase(64)]
-        public void ANoticeIsSeenAndMovesNothing(int rooms)
+        /// whole, no scrollbar comes, nothing moves when the notice does, and it is in sight (visual review 5). So it is whichever
+        /// kind of room is picked to be made: rooms of shared battles have more to choose (review 1 of mp-plugin-integrate).</summary>
+        [Test]
+        public void ANoticeIsSeenAndMovesNothing([Values(0, 2, 3, 64)] int rooms, [Values("wander", "coop", "fiends")] string kind)
         {
             using var l = new Lobby(_dir);
             using var panel = new BattleMenuListFitTests.LayoutHost();
@@ -1016,7 +1015,7 @@ function hear(id, payload) return announce:heard(room.members[id], payload) end
             void Fits(string what)
             {
                 var body = views.RootOfForTest(l.Window).Q<ScrollView>("mod-body-scroll");
-                TestContext.Out.WriteLine($"{rooms} rooms, {what}: {body.contentContainer.layout.height:F0} of {body.contentViewport.layout.height:F0}, window {body.parent.layout.height:F0}");
+                TestContext.Out.WriteLine($"{rooms} rooms, {kind}, {what}: {body.contentContainer.layout.height:F0} of {body.contentViewport.layout.height:F0}, window {body.parent.layout.height:F0}");
                 Assert.That(body.contentContainer.layout.height, Is.LessThanOrEqualTo(body.contentViewport.layout.height + 0.5f), what);
                 Assert.That(body.verticalScroller.resolvedStyle.display, Is.EqualTo(DisplayStyle.None), what);
             }
@@ -1027,6 +1026,9 @@ function hear(id, payload) return announce:heard(room.members[id], payload) end
             Draw();
             Draw(); // the long list is read over several frames
             if (rooms > 0) Assert.That(l.Item("rooms").Cards.Count, Is.EqualTo(rooms));
+            l.Pick("mode", kind);
+            Draw();
+            Assert.That(l.Item("mode").Tabs.Single(x => x.Active).Id, Is.EqualTo(kind));
             Fits("no notice");
             string before = Places();
             l.Type("code", "B1");
