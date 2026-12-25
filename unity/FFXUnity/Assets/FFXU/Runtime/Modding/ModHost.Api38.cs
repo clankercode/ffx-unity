@@ -35,6 +35,7 @@ namespace FFXU.Modding
             if (m.Manifest.Api >= 60) Api60Field(m, field); // lane B600 (mp-figures)
             if (m.Manifest.Api >= 63) Api63Field(m, field); // lane B614: warp
             if (m.Manifest.Api >= 68) Api68Field(m, field); // lane mp-fiends-host: the walkable floor
+            if (m.Manifest.Api >= 69) Api69Field(m, field); // lane mp-scene-actors
             ffxu.Set("field", ReadOnly(m, field, "ffxu.field"));
         }
 

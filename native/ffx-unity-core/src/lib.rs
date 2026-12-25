@@ -82,6 +82,7 @@ mod minigame; // lane B163 (small-fixes): the game's timed mini-games, for game 
 mod mix; // lane B421 (mix-tracker): Rikku's Mix recipe table, live Mix observer, and item inventory snapshot
 mod lightning; // lane B248 (thunder-plains): the Thunder Plains' lightning dodges
 mod player_gait; // lane B599 (mp-field-read): the player character's own motion speed
+mod scene_actors; // lane mp-scene-actors: field characters lent to a mod, the leader hidden
 mod magic_urn; // lane B516 (magic-urn-helper): the live pick of the Magic Urn battles (m202/m255 shared storage)
 mod ronso; // lane B270 (ronso-hint): Kimahri's Ronso Rages and enemy Lancet learn commands
 mod rwtt; // lane B354 (ground-effects): Render World To Texture camera state observer

@@ -39,7 +39,7 @@ tables, multi-line strings or `[[arrays of tables]]`.
 id = "hello-ffxu"        # required: lowercase letters, digits, - and _ (64 at most), and the folder's name
 name = "Hello FFXU"      # required: shown on the Mods page
 version = "1.0.0"        # required: any text
-api = 1                  # required: the mod API it needs (this FFXU runs 46; a higher number is refused)
+api = 1                  # required: the mod API it needs (this FFXU runs 68; a higher number is refused)
 author = "FFXU"          # optional (API 40): who made it, shown as "by FFXU" on the mod's card
 authors = ["A", "B"]     # optional: several names (a list, as in ffx-rust's mod.toml; a plain string is refused)
 description = "..."      # optional: one-line description shown on the mod's card in Settings › Mods
@@ -134,7 +134,7 @@ Everything is in the global table `ffxu`, which is read-only, as are its tables.
 
 | Name | Since | What it does |
 | --- | --- | --- |
-| `ffxu.api` | 1 | the API version this FFXU runs (65) |
+| `ffxu.api` | 1 | the API version this FFXU runs (69) |
 | `ffxu.id`, `ffxu.name`, `ffxu.version` | 1 | the mod's own, from `mod.toml` |
 | `ffxu.authors` | 40 | read-only array of the mod's author names, from `author` / `authors` in `mod.toml` (empty when none) |
 | `ffxu.log(...)` | 1 | a line in the player log, `[mod <id>] text` (arguments joined by tabs) |
@@ -269,14 +269,14 @@ rest and scrolls (mouse wheel, scrollbar, gamepad Right Stick Y), and brings a n
 follows the list is shown whole while it asks for no more than 55% of that screen; a taller rest is cut there, the
 window's body scrolls for it, and the list keeps its share (45%). The pad's stick scrolls a list that has at least as
 much to show as the window's body, and the body otherwise. In a window of a fixed `height` UI Toolkit's own squeeze
-gives a list that room; in one whose body scrolls (`max_height`, a resizable window) the host does, against the
-window's `max_height` rather than the window as it stands, so a list grows back when the layer grows. A list that
-fits is as tall as its rows, 80 px at the least. A `cards` list is given that room too (lane B537), and in a window
-of a height of its own it takes all of it under a few cards: its box ends where the panel's does, at every size the
-player drags the window to (`max_height`, where a mod gives one, stays its cap), and what follows it never takes the
-room of three of its cards. The words of a row wrap inside the list, at its spaces (a word too
-long for the row breaks and goes on), and the row is as tall as its lines: a long label is never cut at the list's
-edge. A button's own label wraps the same way inside the button.
+gives a list that room; in one whose body scrolls (`max_height`, a resizable window, from API 66 a `height` too) the
+host does, against the window's `max_height` rather than the window as it stands, so a list grows back when the layer
+grows. A list that fits is as tall as its rows, 80 px at the least. A `cards` list is given that room too (lane B537),
+and in a window of a height of its own it takes all of it under a few cards: its box ends where the panel's does, at
+every size the player drags the window to (`max_height`, where a mod gives one, stays its cap), and what follows it
+never takes the room of three of its cards. The words of a row wrap inside the list, at its spaces (a word too long for
+the row breaks and goes on), and the row is as tall as its lines: a long label is never cut at the list's edge. A
+button's own label wraps the same way inside the button.
 
 Every window hides under the Esc menu and FFXU's PC menu, in movies, and while the map, the developer panel, a save
 screen or the name entry is up. Windows sit over the HUD and under every FFXU screen. In battle, a window with
@@ -4292,6 +4292,185 @@ say()
 ffxu.on("place_changed", say)
 ```
 
+## API version 66
+
+`api = 66` in `mod.toml` (lane ui-api66-wire). It changes how a mod's windows are read and drawn, and adds controls the
+player works. A mod at `api = 65` or lower keeps every rule, field and colour it had: to move one, raise its `api` and
+read this section, since a spec with a mistake in it is now an error.
+
+### A whole window, checked first
+
+`ffxu.ui.window(id, spec)` checks the whole spec before it changes anything. A mistake is an error that names the
+window, the item and the field, and leaves the window as it was:
+
+```
+window 'party', item 'hp' (#3): 'bold' must be true or false
+```
+
+- Every field takes its own type: `bold = 1` and `size = "15"` are errors. Text fields take numbers too.
+- A field nothing reads is told once in the log (`unknown field 'colour'`) and is no error. So is a picked row that is
+  not there, and rows past a cap; the item's last line then says how many are missing.
+- An item's `id` may be used once in a window. Items that hold something the player changes need one: `checkbox`,
+  `choice`, `number`, `text_input`, and any item with `selected` or a labelled section with `collapsed`.
+- A window has at most 48 items at its top level, and 160 with those in sections, lines and columns.
+- A gap in a table of rows or items (`{ "a", nil, "c" }`) is an error: Lua stops counting there.
+
+`ffxu.ui.window(id, stamp, build)` runs `build()` for the spec only when `stamp`, a text or a number, is another than
+the last one. Join everything the window shows into the stamp. The window is built again after `ffxu.ui.close`, after a
+draw without a stamp, and after a `build()` that failed.
+
+### Who has the last word: the ask rule
+
+A `value`, `selected` or `collapsed` in a spec is an *ask*, kept by the item's `id`:
+
+| What happens | What is shown |
+| --- | --- |
+| The same ask as last time | what the player made of it |
+| Another ask | the ask |
+| The field is left out | what is there |
+| `ffxu.ui.set` | what it says, always |
+
+So a mod may draw its window again at any time without undoing the player's change. To refuse a change, call
+`ffxu.ui.set` with the old value: repeating the old value in the spec does nothing. A window that is closed forgets all
+of it.
+
+### Controls
+
+| Item | Fields | Handler |
+| --- | --- | --- |
+| `{"checkbox", label, id =}` | `value` (true or false) | `on_change(value, id)` |
+| `{"choice", label, id =, options =}` | `options`: texts, or `{ id =, label =, disabled = }`; `value`: an option's id (a text is its own id) | `on_change(option_id, id)` |
+| `{"number", label, id =}` | `value`, `min`, `max`, `step` (1), `slider`, `format` | `on_change(n, id)` |
+
+- **Checkbox.** A click anywhere on its row turns it.
+- **Choice.** The box opens the options under it, in the window; `‹` and `›` step without opening, past disabled options
+  and round. Picking what is picked already is no change.
+- **Number.** `−` and `+` step, and repeat while held at the menus' own speed. `slider = true` adds a track and needs
+  `min` and `max`. `on_change` comes once, when the player lets go, and not when the number is what it was. `format` is
+  Lua's own for one number, as `"%d%%"` or `"%.1f s"`. With `min` equal to `max` the number is shown without its
+  buttons.
+- **Narrow windows and columns.** A choice or a number with too little room beside its label stands under it. With less
+  still a number's track goes (its buttons and value stay), and so do a choice's `‹` and `›` (its box still opens). In
+  the narrowest a number's `+` and `−` stand over and under its value.
+- **Keyboard and pad.** While the mouse is in use and the pointer is on a control, the player's Confirm presses it (a
+  checkbox, a choice, an open choice's option) and Left and Right step it (a choice, a number; held, a number repeats).
+  Its label and its value are parts of it. A mouse that was not moved, pressed or scrolled for 2.5 s is not in use.
+  Neither the game nor FFXU gets that press. The control has a gold frame meanwhile. Over the Esc menu and beside the
+  password screen the keys stay that screen's, and the mouse alone works a control. There is no cursor that walks from
+  item to item yet, so a control is always reached with the pointer.
+
+### Items that hold items
+
+| Item | Holds | Fields |
+| --- | --- | --- |
+| `{"section", label, items =}` | items and lines | `collapsed`, `hint`, `color`, `max_height`, `stick_to_end`, `width`, `grow`, `on_toggle(collapsed, id)` |
+| `{"line", items =}` | single items, side by side | `align` (`"left"`, `"center"`, `"right"`) |
+| `{"columns", items =}` | sections, side by side | none of its own |
+
+A press on a section's head folds what it holds, and the host keeps the fold. A section without a label has no head: a
+plain group. With `max_height` it scrolls, and with `stick_to_end = true` as well it stays at its end while the player
+is there (a chat). In columns a section has its `width`, or a share of the rest by its `grow`. Controls in one section
+share a label column, so they line up.
+
+`disabled = true` on any item dims it and stops its handler; on an item that holds others it covers them all. `help` on
+any item is a short text shown beside it while the pointer is on it, disabled or not.
+
+### The items that were there
+
+- Handlers get the item's id last, nil when it has none: `on_click(id)` for a button, `on_click(tab_id, id)` for tabs,
+  `on_select(row, row_id, id)` for lists, cards and tables, `on_click(node_id, id)` for a chart, `on_change(text, id)`
+  and `on_submit(text, id)` for a text field. `ffxu.ui.settings` keeps its `on_change(key, value)`.
+- **Rows** of a `list` may be `{ id =, label =, disabled = }`; cards and a table's rows take `id` and `disabled`.
+  `selected` is a row's number or its id. A pick by id goes with its row when the rows change.
+- **Tabs**: with `selected = tab_id` the host moves the highlight. A mod that marks its tabs with `active` still does
+  so itself. `style = "chips"` draws them smaller and rounder.
+- **Text**: up to 1,000 characters; `role` is `"heading"`, `"note"`, `"good"`, `"warn"` or `"muted"`; `wrap = false`
+  keeps it on one line that ends in an ellipsis.
+- **Button**: `role` is `"primary"` or `"danger"`. **Text field**: a label as its second value.
+- **Table**: `on_select`; a column's `grow` is its share of the width the others leave. Cells past the columns are told
+  once in the log.
+- **Chart**: a node without an `h` is as tall as its words need in its `w` (26 at the least).
+- **Window**: `preset = "tool"` turns on `draggable`, `collapsible`, `closable` and `remember`, each of which the spec may
+  still set to false; `layer = "under"` or `"over"` puts it under or over the battle's HUD; `remember` no longer needs
+  `draggable`; `keys = { J = fn }` names keys that are the window's while the pointer is on it and the mouse is in use:
+  the game does not get them, and `on_key` gets the others. A window with a `height` scrolls what does not fit in it.
+
+### Both looks
+
+A window is drawn in the colours of the look the player has, Remastered or Classic, and changes with F7. A colour by name
+(`gold`, `muted`, ...) is the look's own; a hex colour is what it says. No text is smaller than 14 units, about 11 pixels
+at 720p. A mod sets no padding, corner or font.
+
+### `ffxu.ui.set`, wider
+
+```lua
+ffxu.ui.set("w", "size", 120)                                  -- the item's value
+ffxu.ui.set("w", "rules", { "one", "two" })                    -- its rows
+ffxu.ui.set("w", "go", { label = "Wait", disabled = true })    -- some of its fields, by the spec's names
+ffxu.ui.set("w", { hp = true, size = 100, side = "left" })     -- several items, one UI call
+```
+
+A table with a first element, or an empty one, means rows. The plain value of a list, cards or tabs is the picked row, a
+section's is its fold (or, a text, its label). It returns true, or nil and why; then nothing changed, in none of several
+items. `items` cannot be set: draw the window again.
+
+### `ffxu.ui.confirm(spec)`: a question
+
+`{ title =, text =, ok =, cancel =, danger =, on_ok =, on_cancel = }`; `title` and `on_ok` are needed. FFXU draws the
+box over everything of the mods', holds the game's input, and starts on Cancel. It opens only inside a handler the
+player caused (a click, a change, a key, a menu row), one at a time, and not from an `on_cancel`: else it returns nil
+and why. It goes without an answer when its mod stops or something covers the screen. A text field the player was
+typing in has the keys again after it, unless the handler gives them to another (`ffxu.ui.focus`).
+
+### `ffxu.clipboard.set(text)`: copy
+
+Puts a text on the player's clipboard, also only inside a handler the player caused. True, or nil and why. There is no
+way to read the clipboard.
+
+### Example: a settings window
+
+```lua
+-- mod.toml: api = 66, keep_store = true
+local ui, store = ffxu.ui, ffxu.store
+local DEFAULTS = { hp = true, size = 100, side = "left" }
+store.opts = store.opts or { hp = true, size = 100, side = "left" }
+local opts = store.opts
+
+local function keep(value, id) opts[id] = value end -- one handler serves every control
+
+local function reset()
+  ui.confirm({ title = "Back to the defaults?", ok = "Reset", danger = true, on_ok = function()
+    for id, value in pairs(DEFAULTS) do opts[id] = value end
+    ui.set("options", DEFAULTS) -- three items, one UI call
+  end })
+end
+
+local function show()
+  ui.window("options", {
+    title = "Label options", width = 380, show = "field", preset = "tool",
+    items = {
+      { "section", "Labels", id = "labels", items = {
+        { "checkbox", "Show HP", id = "hp", value = opts.hp, on_change = keep },
+        { "number", "Size", id = "size", value = opts.size, min = 50, max = 200, step = 5, slider = true,
+          format = "%d%%", on_change = keep },
+        { "choice", "Side", id = "side", value = opts.side, on_change = keep,
+          options = { { id = "left", label = "Left" }, { id = "right", label = "Right" } } },
+      } },
+      { "line", align = "right", items = {
+        { "button", "Defaults", id = "reset", role = "danger", on_click = reset, help = "Asks first." } } },
+    },
+  })
+end
+ffxu.menu.action("options", "Label options", show)
+```
+
+### Not there yet
+
+The [×] still closes a window for good (`on_close` may keep a flag, so that the next draw does not bring it back). There
+is no `ui.get` and no `ui.open`; `ui.scroll` takes cards and a number of units only. A table's head scrolls with its
+rows. A press on a window does not bring it to the front, and a window without `max_height` may be taller than the
+screen.
+
 ## API version 67
 
 `api = 67` in `mod.toml` (lanes menu-instant-select and menu-instant-select-lists; 66 is another lane's). Everything before stays; a mod at `api = 66`
@@ -4502,6 +4681,115 @@ ffxu.on("update", function()
 end)
 ```
 
+## API version 69
+
+`api = 69` in `mod.toml` (lane mp-scene-actors). Everything before stays; a mod at `api = 68` or
+lower does not see these calls. No permission is needed: they change who is seen where in this room, for as long as the
+mod holds them. Nothing of it is written to a save, and the scripts of the room do not notice (below).
+
+A mod may **borrow** characters of the room, **pose** them, and **hide the player's own character**: to show here what a
+friend's game shows (its people at their marks, playing their motions), or to walk about as somebody of the room.
+
+| Call | What it does |
+| --- | --- |
+| `ffxu.field.borrow_actor(slot, id)` | Borrows the character in `slot` whose model number is `id`: both as [`ffxu.field.actors()`](#api-version-59) gives them. `true`, or `false, why`. Costs 32. |
+| `ffxu.field.pose_actor(slot, pose)` | The pose it has from the game's next update on, until the next pose. `true`, or `false, why`: a refused pose changes nothing. Costs 24. |
+| `ffxu.field.release_actor(slot)` | Gives it back. `true`, or `false, why`. Costs 8. |
+| `ffxu.field.release_all_actors()` | Gives back all this mod borrowed; the leader stays as he is. Always `true`. Costs 8. |
+| `ffxu.field.set_leader_hidden(hidden)` | `true`: the player's own character, and what he carries, is not drawn. He still walks, and doors, talks and encounters find him. `false` shows him again and is never refused. `true`, or `false, why`. Costs 8. |
+| `ffxu.field.borrowed_actors()` | A new read-only array of what is borrowed now, by whichever mod (below). Costs 16, and 40 a row. |
+
+| Field of `pose` | What it is |
+| --- | --- |
+| `x`, `y`, `z`, `yaw` | Needed. Place and facing, in the coordinates and radians of `ffxu.state.leader`: at most 100,000 from 0 on each axis, and 4 pi. |
+| `motion` | The motion to play, `character * 65536 + number`, as `actors()` gives it. A motion this room has not loaded is not played: the character keeps the one it has, and `no_motion` says so. |
+| `gait` | 0 to 200, as `ffxu.state.leader.gait`: the character's own stand, walk or run for that speed, wherever `motion` is not given or not loaded. -1 is as if it was not given. |
+| `frame` | Where in the motion it is, in frames. Set once for each pose, and only when it lies inside what plays; between poses the motion goes on by itself. |
+| `clip_start`, `clip_end` | Both or neither, in frames: only this part of the motion plays, from `clip_start` to just before `clip_end`. It starts at `clip_start` when the motion or the part is another one than in the last pose, and goes on when both are the same. An end past the motion's own is its end; a part with none of its frames is the whole motion. Left out: the whole motion as the game plays it. Without a `motion` it is a part of the one the character has; a `gait` always plays whole. |
+| `loops` | Rounds left to play, 0 for ever, up to 32,767. Set once for each pose. After the last one the character stands still on the last whole frame: with 1 a clip plays once and holds, also when it is posed again and again. Not given: a part plays for ever, a whole motion as it is made. |
+| `hidden` | `true` hides it, `false` shows it, also when its script hides it. Not given: as its script has it. |
+
+| Field of `borrowed_actors()` | What it is |
+| --- | --- |
+| `[i].slot`, `[i].id` | Who. |
+| `[i].held` | The game has handed it over. Until then (an update at most) it was only asked for. |
+| `[i].posed`, `[i].no_motion` | It was posed; the motion last asked for is not loaded here. |
+| `leader_hidden` | The player's own character is hidden. |
+| `mine` | This mod is the one that holds them. |
+| `ended` | Why everything last went back from this mod without being asked: `"room_change"`, `"battle"`, `"control"`, `"no_field"` or `"silence"`. `nil` while it holds something, and before. |
+
+**One mod at a time.** While a mod holds a character or hides the leader, the others are refused, with its name in the
+reason. At most 48 characters.
+
+**Who can be borrowed**: the party's models, people and monsters (`actors()` lists no others) that stand by themselves.
+Refused: a slot with somebody else in it than `id`, the player's own character, one that another carries, and one the game
+animates outside its motions. `true` means it was asked: if it went away in that very moment the row is gone from
+`borrowed_actors()` in the next update.
+
+**While it is borrowed** the character's script goes on, but it neither moves nor turns the character, and what it plays is
+not seen. From the first pose with a motion on, the script's own motion stands still at the frame it was at. A script that
+waits for its motion to end therefore waits, and does not run ahead. Nobody bumps into the character, it stands on no ground
+(`y` is taken as it is), and it cannot be talked to. A pose is not smoothed: send one each `update` for a smooth walk. A slot
+can be given to another character later: match on `slot` and `id`.
+
+**Giving back** puts the character where its script wants it by then, which is where it stood unless the script moved it.
+Its own motion goes on where it stood still: the same frame, the same part of the motion, the same rounds left. If the script
+started another one meanwhile, that one plays.
+
+**The hidden leader** is still followed by FFXU's own cameras (Third person, First person), and WASD still walks him there.
+
+**Everything goes back by itself**, and the leader is seen again:
+
+- when the mod stops: an error, a reload, switched off, unloaded, over its budget;
+- at a room change, and at a battle, before either begins;
+- when the player loses the control: a scene, a talk, a movie, and the game's own menus. Borrow again once
+  `ffxu.state.scene.free` is true;
+- after 10 seconds in which FFXU itself did not answer the game.
+
+A refusal while it cannot be done says why: no field room, a battle, a room change, no control.
+
+### Example: walk as somebody of the room
+
+```lua
+-- mod.toml: api = 69. A key that lets you walk as the nearest person of the room, and stop again.
+ffxu.keys.bind("walk_as", "Digit8", "Walk as somebody here")
+local slot
+
+local function stop()
+  ffxu.field.release_all_actors()
+  ffxu.field.set_leader_hidden(false)
+  slot = nil
+end
+
+local function nearest(me)
+  local best, best_d
+  for _, a in ipairs(ffxu.field.actors()) do
+    local d = (a.x - me.x) ^ 2 + (a.z - me.z) ^ 2
+    if not a.player and not a.hidden and d < 40 ^ 2 and (not best or d < best_d) then best, best_d = a, d end
+  end
+  return best
+end
+
+ffxu.on("key", function(name)
+  if name ~= "walk_as" then return end
+  if slot then return stop() end
+  local me = ffxu.state.leader
+  local who = me.x and nearest(me)
+  if not who then return ffxu.log("nobody is near") end
+  local ok, why = ffxu.field.borrow_actor(who.slot, who.id)
+  if not ok then return ffxu.log(why) end
+  slot = who.slot
+  ffxu.field.set_leader_hidden(true)
+end)
+
+ffxu.on("update", function()
+  local me = ffxu.state.leader
+  if not slot or not me.x then return end
+  local ok = ffxu.field.pose_actor(slot, { x = me.x, y = me.y, z = me.z, yaw = me.yaw, gait = me.gait })
+  if not ok then stop() end                -- a door, a battle or a talk took everything back
+end)
+```
+
 ## Live reload
 
 A file watcher notes a change to any file in a mod's folder (the player's and the bundled one); a poll of each mod folder every 2 s stands behind it,
@@ -4556,6 +4844,12 @@ end)
   `ffxu.game_menu.state` for each menu, its first entry 1, every kind named here, `select`/`trigger` asking for the right
   row, every refusal before the game is asked, an unchanged menu read without making anything, and the three examples
   above run as written.
+- EditMode `ModdingTests` (`ModdingApi66WindowTests.cs`, `ModdingApi66ControlsTests.cs`, `ModdingApi66AskTests.cs`, API
+  66, lane ui-api66-wire): a bad spec changes nothing; the ask rule for each kind that has one; every form of `ui.set` and
+  its refusals; the stamp; each control with the mouse, the keys and the pad, and that the game gets none of those
+  presses; sections, lines and columns laid out; every part's colour in both looks and after F7; an idle frame with every
+  kind allocates nothing; an API 65 window as it was; the question and the clipboard; the example above, read out of this
+  file and run. `ModUiSchemaTests`, `ModUiThemeTests`, `ModUiConfirmTests` and `ModClipboardGateTests` test the parts alone.
 - EditMode `ModdingTests` (`ModPlaceTests.cs`, API 65, lane B609): `state.place` for an index, 0, -1 and one past the
   dictionary, absent at API 64, in step with `map_name` through changes, an unnamed place and a new text language;
   an equal reading asks for no name and allocates nothing; `place_changed` once a change, its arguments' order, nil for
