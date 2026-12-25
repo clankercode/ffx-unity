@@ -37,9 +37,9 @@ What is sent, in a Wander room only and while the link is up:
 
 - **No capability is advertised**: both capability bytes of every Pose are 0. Its tail about the Possess mode claims
   nothing: slot 0xFF, key 0.
-- What is shown: a member in our room, as a figure with their name and colour. One who is in a battle, loading or without
-  a character, or in another room, is hidden, and so is one whose link is lost or who is away: their card says which, and
-  not "here", until they are back. Figures move by the relay's clock and are smoothed by FFXU. While our own link is being
+- What is shown: a member in our room, as a figure with their name and colour (a dark colour is raised until the name can be
+  read, there and in the chat). One who is in a battle, loading or without a character, or in another room, is hidden, and
+  so is one whose link is lost or who is away: their card says which, and not "here", until they are back. Figures move by the relay's clock and are smoothed by FFXU. While our own link is being
   resumed nobody is drawn.
 - The members' cards show the name of each one's place, cut to 60 letters, and "here" for those in our room. Of somebody
   who was in the relay's room before us and stands elsewhere, the name is known only once they change rooms: "Elsewhere"
@@ -55,6 +55,42 @@ What is sent, in a Wander room only and while the link is up:
   31 and 34 ms in two, for which no cause is known. The mod itself makes garbage, more with more players walking. What a
   collection costs in a player was not measured.
 
+## Chat
+
+**Off until you turn it on**: Settings › Mods › Multiplayer, "Chat". It starts with the next Connect, and needs a relay
+that chats; with any other there is no chat window and nothing of chat is sent. Turning it off ends it at once: the relay
+is told that you hear nothing and take no direct messages, and the window and the lines over the heads go. Turned on
+again on the same connection, it goes on at once.
+
+- **The window** stands at the bottom left and can be moved. Press **/** (or L, N or B, when another mod has it; the window
+  names the key) or "Write" to write. The / you press stands in the field already, so `/block Yuna` can be typed right on: a
+  line that begins with a slash is a command and is never said to anybody. To say something, take the slash out, or open the
+  field with "Write". Enter sends; an empty line, or a slash alone, closes the field. Enter does not open
+  it, since it is the game's own Confirm. After Esc the field stays there without the keys. Esc › Mods ›
+  Multiplayer, "Show the chat window", hides it and brings it back. In battles, cutscenes and talks the window is away and
+  the key does nothing; a line you had begun is there when you open the field again.
+- **Where a line goes**: Party (your room), Region (everybody in the same region of Spira who listens), World (the whole
+  relay), DM (one player).
+- **Your region** goes by the game's own place, the one its save screens name. Another region counts once you have been in
+  it for 3 seconds, which is the relay's rule for every client. Battles and loads do not count, but what came before them
+  does. The same goes for a place of no
+  region: after 3 seconds you hear no region, and the Region tab says so until you are in one again. A battle keeps the
+  region you were in.
+- A line has up to 200 characters. One that the relay refuses is explained in the window and goes back into the field.
+- **Over the heads**: what a member says in Party or Region stands in place of their name for 6 seconds, in quotation marks
+  and cut to 24 letters with them. Your own lines are in the window only.
+- **What you hear**, in Settings › Mods: World chat, Region chat, and direct messages from nobody (as it comes), your
+  room or anyone. Until you open them, somebody you write to cannot answer you with one.
+- **Who** lists the players; `/who yu` those whose names start so. Pick one to write to them or to block them.
+  `/dm Name text` writes to somebody at once. A DM partner is shown as online, offline or reconnecting.
+- **Block** (or `/block Name` for a name you have met, `/unblock Name`) hides all that a name says, what it said before too, and tells the relay to
+  drop its DMs. It goes by the whole name: "Yuna#2" is not "Yuna".
+- **When more is said than can be read** (a full room that talks without a pause at 10 frames a second, or a game that stood
+  still), at most 256 lines wait. Those that find no room are let go, and their scope says "Earlier messages were missed."
+  once for them. The answer to your own line is never let go.
+- **What is kept**: older lines come from the relay, which keeps some of World and Region; DMs have no history. FFXU keeps
+  200 lines a scope while it runs and **writes no chat to disk, only the names you blocked**.
+
 ## Playing with the desktop mod's players: the rules this mod keeps
 
 - It creates and joins **Wander** rooms only. Co-op, Fiend Master and Hunt rooms are listed in grey; a line under the list
@@ -69,14 +105,15 @@ What is sent, in a Wander room only and while the link is up:
   host may turn it into one. (`lib/ffxu_announce.lua` also has the later rule, for a version that can share battles: leave
   after 5 seconds if a member who was there has not announced FFXU. Nothing starts that wait yet.)
 - What others send is bounded a frame, so that no flood brings a frame to the 20,000 steps the mod may be stopped
-  after (at most 17,854 in the tests: floods in rooms of 8 and of 16, a whole room walking through a door
+  after (at most 17,980 in the tests: floods in rooms of 8 and of 16, with chat and without, a whole room walking through a door
   together, and a full room left and joined again). Of what waits to be read, only a member's newest update, link state
   and announce count, and only the room's newest settings and table of pings: a game that stood still for two minutes
   comes back to its room.
 - **One** member sending all the relay allows (300 messages and 1 MiB a second) does not fill the link's inbox at 10
   frames a second or more, not even while the others walk (tested for 55 s, 8 members at 20 Poses a second each and 16
-  at 15). **Several at once can**: the link then closes with "inbox full", and the player is out of the room. So can
-  one at under 10 frames a second. This version cannot remove a member, even as the host.
+  at 15) or say all the relay lets them (15 Poses each). **Several at once can**: the link then closes with "inbox full",
+  and the player is out of the room. So can one at under 10 frames a second, and one at 10 in a room of 16 while this
+  player sends a long `/dm` every few seconds. This version cannot remove a member, even as the host.
 - In a room, a message over 8 KiB is dropped unread and counted; outside one, over 128 KiB (some 900 long-named rooms).
 - During a flood the window is drawn once a second instead of five times.
 - The relay does not say which message it dropped for its rate ("too fast"). When it says so within 3 seconds of the
@@ -84,13 +121,15 @@ What is sent, in a Wander room only and while the link is up:
 
 ## Not there yet
 
-Shared battles, chat, marks, watching a room as a spectator, and removing members
+Shared battles, marks, watching a room as a spectator, and removing members
 or changing a room's settings as its host.
 
 ## Files
 
 `main.lua` joins the parts and pumps the link; `lib/proto.lua` the messages, `lib/room.lua` the room, `lib/handover.lua`
 who hosts, `lib/ffxu_announce.lua` channel 0xF0, `lib/pose.lua` where a player is, `lib/avatars.lua` the figures,
-`lib/place.lua` the places' names, `lib/lobby.lua` the window. Tests: EditMode `MultiplayerModTests` and
-`MultiplayerPresenceTests` (`tools/tests/net_relay_tests.sh MultiplayerMod` adds two players in a room of a real relay;
+`lib/place.lua` the places' names, `lib/lobby.lua` the window; `lib/chat.lua` the chat's messages and what was said,
+`lib/chat_ui.lua` its window, `lib/ink.lua` colours one can read, `lib/regions.lua` the regions of Spira. Tests: EditMode `MultiplayerModTests`,
+`MultiplayerPresenceTests` and `MultiplayerChatTests` (`FFXU_TEST_CHAT_VECTORS` names the relay's `docs/chat-vectors.json`;
+`tools/tests/net_relay_tests.sh MultiplayerMod` adds two players in a room of a real relay;
 `FFXU_TEST_PRESENCE_VECTORS` names the relay's `docs/presence-vectors.json`).
