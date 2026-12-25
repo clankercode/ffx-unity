@@ -531,12 +531,13 @@ local SCAN, PICK, PICK_EACH, PICK_SHOWN, DRAW, ERASE, FIGHT, CHANGE = 120, 420, 
 local BEGIN, OFFER = 150, 45
 -- ASK: whether there is a floor. FOUGHT: one looked up that we have fought.
 local ASK, FOUGHT = 150, 20
--- What a tick may take when its caller does not say. It is also the least that some frame must give it now and then: settings
--- of 4 KiB are unpacked and read in one go (room:unread() says 5,396 at most), and so is a zone (`owed` asks for it).
+-- The most a tick may take, and the least that some frame must give it now and then: settings of 4 KiB are unpacked and read
+-- in one go (room:unread() says 5,396 at most), and so is a zone (`owed` asks for it). USUAL: when its caller does not say.
 fiends.WORK = 6300
+local USUAL = 5500
 -- Then what was taken in since the last tick counts too, all over FEW, but so much is always left, and what is done at once and found no
 -- room gets it after so many ticks at the latest.
-local LEAST, PATIENCE, FEW = 1500, 3, 12
+local LEAST, PATIENCE, FEW = 1500, 3, 30
 
 -- So many formations of a room are looked at, over all its groups.
 local MOST_LOOKED = 32
@@ -1316,7 +1317,7 @@ end
 -- next room of players, not the mod, and the game has its random battles back.
 function visible:tick(now, state, most)
   if not most then
-    most = math.min(math.max(fiends.WORK - OFFER * (self.taken - FEW), LEAST), fiends.WORK)
+    most = math.min(math.max(USUAL - OFFER * (self.taken - FEW), LEAST), USUAL)
     local needs = self.big > 0 and math.min(TICK + self.big, fiends.WORK) or 0
     self.behind = needs > most and self.behind + 1 or 0
     if self.behind > PATIENCE then most, self.behind = needs, 0 end
