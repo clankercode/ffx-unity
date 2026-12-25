@@ -933,6 +933,8 @@ end
                 p.Do("PROBE = function() " + body + " end");
                 p.Host.Fire(ModEvent.Key, "probe");
                 Assert.That(p.Mod.Running, Is.True, p.Mod.Error);
+                // over the free steps the 4 ms of a key's call would decide, and with them how busy the machine is
+                Assert.That(p.Mod.Budget.Steps, Is.LessThan(Most), "too much for one call: " + body);
                 return p.Mod.Budget.Steps;
             }
             return Run(code) - Run("");
@@ -942,8 +944,9 @@ end
         [Test]
         public void NothingCostsMoreThanItIsCountedFor()
         {
+            const int people = 24; // (48 who turn are more than the free steps of one call)
             using var p = new Player(_dir, sides: true) { Echo = true };
-            for (int i = 1; i <= 48; i++) p.Game.People[i] = 0x2000 + i;
+            for (int i = 1; i <= people; i++) p.Game.People[i] = 0x2000 + i;
             p.Join("{}", 7, Enumerable.Range(20, 14).Select(i => new FakeRelay.Member((uint)i, "P" + i)).ToArray());
             p.Say(p.From(7, 1, Pose(30, caps: 0x42, caps2: 0x31), 1));
             List<string> prices = new List<string>(), over = new List<string>();
@@ -953,14 +956,14 @@ end
                 if ((double)steps / n > each) over.Add(name);
             }
             double Price(string name) => double.Parse(p.Lua("X.PRICES." + name));
-            p.Do("for i = 1, 48 do ffxu.field.borrow_actor(i, 0x2000 + i) X.people:go(i, { x = 0, y = 0, z = 0, yaw = 0, t = 0, motion = 5, hidden = false, frame = 3, clip_start = 1, clip_end = 9, loops = 1 }) end");
-            p.Do("function GO(t) for i = 1, 48 do X.people:go(i, { x = 9, y = 0, z = t % 7, yaw = 1, t = t, motion = 5, hidden = false, frame = 3, clip_start = 1, clip_end = 9, loops = 1 }) end end X.people:tick(1e6) GO(100)");
+            p.Do("for i = 1, " + people + " do ffxu.field.borrow_actor(i, 0x2000 + i) X.people:go(i, { x = 0, y = 0, z = 0, yaw = 0, t = 0, motion = 5, hidden = false, frame = 3, clip_start = 1, clip_end = 9, loops = 1 }) end");
+            p.Do("function GO(t) for i = 1, " + people + " do X.people:go(i, { x = 9, y = 0, z = t % 7, yaw = 1, t = t, motion = 5, hidden = false, frame = 3, clip_start = 1, clip_end = 9, loops = 1 }) end end X.people:tick(1e6) GO(100)");
             p.State.Update++;
             p.Now += 10;
-            Costs("a person who turns", Price("GLIDING") + Price("TURNING"), Steps(p, "X.people:tick(1e6)"), 48);
-            Costs("a person who has been moved on already", Price("PASSING"), Steps(p, "X.people:tick(1e6)"), 48);
+            Costs("a person who turns", Price("GLIDING") + Price("TURNING"), Steps(p, "X.people:tick(1e6)"), people);
+            Costs("a person who has been moved on already", Price("PASSING"), Steps(p, "X.people:tick(1e6)"), people);
             p.State.Update++;
-            Costs("a person moved on", Price("GLIDING"), Steps(p, "X.people:tick(1e6)"), 48);
+            Costs("a person moved on", Price("GLIDING"), Steps(p, "X.people:tick(1e6)"), people);
             p.Do("H = {} for i = 1, 14 do H[19 + i] = AVATARS.last[7] end");
             Costs("a pose passed on", Price("HEARING"), Steps(p, "for id, q in pairs(H) do X.heard[id] = q X.possess:heard(id, q) end"), 14);
             p.Do("X.hunt.hunter = 7");

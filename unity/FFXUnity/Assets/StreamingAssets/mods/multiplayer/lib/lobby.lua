@@ -12,6 +12,10 @@ local WINDOW = "lobby"
 -- who is in one.
 lobby.coop, lobby.fiends = false, false
 lobby.TAG = " [FFXU]"
+-- How high the list of rooms is while each kind is picked to be made, where the kinds have a row: at 1280x720 the window is to
+-- fit whole, with a notice and all. Under Co-op a line of text and the row of the turns take 54, under Fiend Master, whose text
+-- has two lines, 72.
+local LIST_HIGH = { [Room.WANDER] = 156, [Room.COOP] = 102, [Room.FIENDS] = 84 }
 -- The relay's limit for a room's name.
 local NAME_MOST = 32
 -- The relay's palette (its document, 7.4), RRGGBBAA, with a name for the button, and a lighter shade for the name where the
@@ -223,8 +227,7 @@ function lobby:list_items(items)
   heading(items, "Rooms")
   if #self.cards == 0 then items[#items + 1] = { "text", "No open rooms.", color = "muted" }
   else
-    -- (shorter where the kinds of rooms need a line: at 1280x720 the window is to fit whole, with a notice and all)
-    items[#items + 1] = { "cards", self.cards, id = "rooms", max_height = lobby.coop and 156 or 220, selected = self.selected or 0,
+    items[#items + 1] = { "cards", self.cards, id = "rooms", max_height = lobby.coop and LIST_HIGH[form.mode] or 220, selected = self.selected or 0,
       on_select = function(i) self:select(i) end }
   end
   for _, r in ipairs(app.rooms) do

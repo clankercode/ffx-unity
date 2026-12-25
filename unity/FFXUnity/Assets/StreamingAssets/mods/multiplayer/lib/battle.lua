@@ -71,6 +71,8 @@ local READING_BYTE, SENDING_BYTE = 0.2, 0.2
 -- To judge a message, by its kind, and to take in an event of the game's: any other, and those that take more.
 local JUDGING, JUDGE = 500, { seat = 4100, start = 4200, go = 1000, left = 1100, flood = 1300, host = 1100, dropped = 1100,
   ["end"] = 1100, command = 750, score = 1500 }
+-- (and to ask whether a score that there is no room for is to wait)
+local HOLDING = 270
 -- (a battle of ours that begins: with eight players in a full room)
 local TAKING, TAKE = 1900, { starting = 9600 }
 -- Where Overdrives are shared too (lib/overdrive.lua), besides: seats that move, a menu point, a Start that goes to the game; and
@@ -597,7 +599,8 @@ end
 function battle:judging(said)
   local kind, b = said[2].kind, self.now
   local cost = JUDGE[kind] or JUDGING
-  if kind == "seat" then cost = cost + (b and b.choices * CHOICE_EACH or 0) + (self.od and SCORED.seat or 0) end
+  if kind == "seat" then cost = cost + (b and b.choices * CHOICE_EACH or 0) + (self.od and SCORED.seat or 0)
+  elseif kind == "score" and self.od and self.od:full(said[1]) then cost = cost + HOLDING end
   return cost
 end
 function battle:taking(e)
@@ -1209,7 +1212,7 @@ end
 
 -- How an Overdrive went that another player played. (Whether it counts goes by who commands the character: lib/overdrive.lua.)
 function hear.score(self, b, from, m)
-  if self.od and b.go then self.od:on_wire(from, m.body) end
+  if self.od and b.go and not self.od:full(from) then self.od:on_wire(from, m.body) end -- (else it cannot count: tick() asked)
 end
 
 -- A member who is still on the way cries out.
@@ -1628,6 +1631,11 @@ function battle:tick(now, work, most)
     if not said or work + self:judging(said) > rest then break end
     -- (what a player chose before their seat moved goes to the game before it does)
     if said[2].kind == "seat" and self.now and self.now.near[1] then break end
+    -- (after a link's long silence many scores of one player come at once: those there is no room for now stay in the row)
+    if said[2].kind == "score" and self.od and self.od:full(said[1]) and self.od:may_count(said[1], said[2].body) then
+      work = work + HOLDING
+      break
+    end
     work = work + self:judging(said)
     self:first(true)
     self:judge(said[1], said[2])
