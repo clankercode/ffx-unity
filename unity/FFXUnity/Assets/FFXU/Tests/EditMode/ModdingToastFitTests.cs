@@ -583,25 +583,176 @@ namespace FFXU.Tests
                     "Story (Tidus)", "Yuna", "Yuna: wedding dress", "Yuna: FFX-2 Gunner", "Auron", "Wakka", "Lulu", "Kimahri",
                     "Rikku", "Rikku: FFX-2 Thief",
                 },
+                // what ended walking as somebody (lib/possess.lua: every reason step_out is given)
+                [("multiplayer", "Multiplayer: you are yourself again. ")] = new[]
+                    { "They had something else to do.", "Somebody else walks as them now.", "Somebody talks with them." },
+                // why nobody can be walked as (lib/possess.lua: what step_in, nearest, not_now and unfit answer)
+                [("multiplayer", "Multiplayer: ")] = new[]
+                {
+                    "You are in no room.", "Not now.", "Nobody is near enough.", "Somebody else walks as them already.",
+                    "Nobody can walk as them.", "They are not to be seen.", "They play a part in a scene.", "They are busy.",
+                    "The game does not hide your own character.",
+                },
+                // the fiend a hunter carries (lib/extras.lua): without a name (the widest), and two long ones
+                [("multiplayer", "Multiplayer: you bring ")] = new[]
+                    { "whatever lives here.", "Master Tonberry.", "Great Malboro." },
+                // the keys lib/marks.lua got: its first choice, its second, one of the two, and the player's own from
+                // settings.toml, by their Input System names up to the longest
+                [("multiplayer", "Multiplayer keys: ")] = new[]
+                {
+                    "ping [,], waypoint [;]", "ping [9], waypoint [0]", "waypoint [0]",
+                    "ping [NumpadMultiply], waypoint [NumpadDivide]",
+                },
+            };
+
+        /// <summary>A player's name as wide as the lobby's field takes one (24 letters, lib/lobby.lua).</summary>
+        private const string WideName = "WWWWWWWWWWWWWWWWWWWWWWWW";
+
+        /// <summary>
+        /// The toasts whose whole text comes in a variable: by the file and the variable's name, what it can hold. A call
+        /// with any other variable is a problem, and a second one with a variable listed here changes the pinned count.
+        /// What this cannot see is a new text given to a variable: whoever adds one to these sources adds it here.
+        /// </summary>
+        private static readonly Dictionary<(string File, string Variable), string[]> NamedVariableToasts =
+            new Dictionary<(string, string), string[]>
+            {
+                // lib/handover.lua's news() is toasted only when it made us the host, and says one thing then
+                [("multiplayer/main.lua", "news")] = new[] { "You host the room now." },
+                // What lib/battle.lua says, but for what FFXU has told already ("This battle is yours alone: ...", "You play
+                // on alone: ..."). A reason of FFXU's own stands for all of its kind; a name is a short one or the widest.
+                [("multiplayer/main.lua", "text")] = new[]
+                {
+                    // look_around: who or what keeps the room from sharing battles (lib/battle_proto.lua's bars; arm's refusal)
+                    "Battles are not shared: Yuna does not play FFXU.",
+                    "Battles are not shared: Yuna's FFXU cannot share battles.",
+                    "Battles are not shared: Yuna's FFXU has no fiend seats.",
+                    "Battles are not shared: Yuna's FFXU cannot share Overdrives.",
+                    "Battles are not shared: your FFXU cannot share Overdrives.",
+                    "Battles are not shared: your game has not read its battle data yet.",
+                    "Battles are not shared: Yuna's game has not read its battle data yet.",
+                    "Battles are not shared: Yuna's game data is not the same as yours.",
+                    "Battles are not shared: the mod Smarter Autobattle plays the auto-battle.",
+                    "Battles are not shared: " + WideName + " does not play FFXU.",
+                    // read_start, apply, alone: a battle of the host's that is not played here
+                    "No shared battle: it is another battle's.",
+                    "No shared battle: it has rules this version does not play.",
+                    "No shared battle: it lacks the rules that keep the games equal.",
+                    "No shared battle: this game does not play by the rules 0x02.",
+                    "No shared battle: a player commands monsters.",
+                    "No shared battle: its Overdrives cannot be shared: the game is not running.",
+                    "No shared battle: a shared battle runs.",
+                    "No shared battle: too late: it came too late.",
+                    "No shared battle: the host left.",
+                    "No shared battle: the host left the battle.",
+                    "No shared battle: the host's game sends too much.",
+                    "No shared battle: your game is too far behind the others.",
+                    "No shared battle: FFXU shares no battles any more.",
+                    "No shared battle: the host is gone.",
+                    "No shared battle: you are out of the room.",
+                    "No shared battle: you left the shared battle.",
+                    "No shared battle: too much waits to be sent or read.",
+                    "No shared battle: Yuna ended the shared battle.",
+                    "No shared battle: " + WideName + " ended the shared battle.",
+                    // departed, host_deadlines: a player is out of it (the reasons are lib/battle_proto.lua's WHY)
+                    "Yuna left.", "Yuna left: the host plays for them.",
+                    "Yuna left the battle: the host plays for them.",
+                    "Yuna was not in the field: the host plays for them.",
+                    "Yuna came too late: the host plays for them.",
+                    "Yuna lost the battle's end: the host plays for them.",
+                    "Yuna could not load it: the host plays for them.",
+                    "Yuna never heard the host's go: the host plays for them.",
+                    "Yuna waited too long for the host: the host plays for them.",
+                    "Yuna cannot play it: the host plays for them.",
+                    "Yuna sends too much: the host plays for them.",
+                    "Yuna does not answer.", "Yuna does not answer: the host plays for them.",
+                    WideName + " does not answer: the host plays for them.",
+                    // hear.seat: who plays for whom now
+                    "You were too late: you watch.", "You were too late: the host plays for you, and you watch.",
+                    "The fiends act on their own now.", "Yuna plays Tidus's fiends now.",
+                    WideName + " plays " + WideName + "'s fiends now.",
+                    // the rest: our own time, our own save, and games that are not the same any more
+                    "Your time is up: your character acts on instinct.", "Your time is up: your fiend acts on instinct.",
+                    "Your own save is back.", "Your own save is back, with 250 gil won.",
+                    "Your own save is back, with 999999999 gil won.",
+                    "The host's game sends too much.", "Your game is too far behind the others.",
+                    "Out of step since turn 4: the games no longer show the same battle. The host's result counts.",
+                    "The games ended this battle differently: the host's result counts.",
+                },
             };
 
         /// <summary>
         /// The bundled toast texts that are cut, with how the row shows them. Each reads well enough to stay as it is:
         /// the first's reason shows whole beside the start of the mod's name; the second cannot be said in this FFXU (its
-        /// reason is the host's for a runtime without primer data, and <c>ModRuntime</c> has them).
+        /// reason is the host's for a runtime without primer data, and <c>ModRuntime</c> has them). Multiplayer's start with what
+        /// happened, and a long reason or name after it is cut: what a shared battle said is whole in the mod's window and in
+        /// the log, and the Mods page's output box has the last toast whole (<see cref="ModHost.ToastOutput"/>).
         /// </summary>
         private static readonly Dictionary<string, string> CutAndListed = new Dictionary<string, string>(StringComparer.Ordinal)
         {
             ["Grant AP & Spheres: not in battle (results pay AP)"] = "Grant AP &…: not in battle (results pay AP)",
             ["Primer Helper: primer data is not available in this FFXU"] = "Primer…: primer data is not available…",
+            ["Multiplayer: you are yourself again. They had something else to do."] =
+                "Multiplayer: you are yourself again. They…",
+            ["Multiplayer: you are yourself again. Somebody else walks as them now."] =
+                "Multiplayer: you are yourself again.…",
+            ["Multiplayer: you are yourself again. Somebody talks with them."] = "Multiplayer: you are yourself again.…",
+            ["Multiplayer: Somebody else walks as them already."] = "Multiplayer: Somebody else walks as…",
+            ["Multiplayer: The game does not hide your own character."] = "Multiplayer: The game does not hide your…",
+            ["Multiplayer keys: ping [NumpadMultiply], waypoint [NumpadDivide]"] =
+                "Multiplayer keys: ping [NumpadMultiply],…",
+            ["Battles are not shared: Yuna does not play FFXU."] = "Battles are not shared: Yuna does not…",
+            ["Battles are not shared: Yuna's FFXU cannot share battles."] = "Battles are not shared: Yuna's FFXU…",
+            ["Battles are not shared: Yuna's FFXU has no fiend seats."] = "Battles are not shared: Yuna's FFXU has…",
+            ["Battles are not shared: Yuna's FFXU cannot share Overdrives."] = "Battles are not shared: Yuna's FFXU…",
+            ["Battles are not shared: your FFXU cannot share Overdrives."] = "Battles are not shared: your FFXU cannot…",
+            ["Battles are not shared: your game has not read its battle data yet."] =
+                "Battles are not shared: your game has not…",
+            ["Battles are not shared: Yuna's game has not read its battle data yet."] =
+                "Battles are not shared: Yuna's game has…",
+            ["Battles are not shared: Yuna's game data is not the same as yours."] =
+                "Battles are not shared: Yuna's game data…",
+            ["Battles are not shared: the mod Smarter Autobattle plays the auto-battle."] =
+                "Battles are not shared: the mod Smarter…",
+            ["Battles are not shared: " + WideName + " does not play FFXU."] = "Battles are not shared: WWWWWWWW…",
+            ["No shared battle: it has rules this version does not play."] = "No shared battle: it has rules this version…",
+            ["No shared battle: it lacks the rules that keep the games equal."] =
+                "No shared battle: it lacks the rules that…",
+            ["No shared battle: this game does not play by the rules 0x02."] = "No shared battle: this game does not play…",
+            ["No shared battle: a player commands monsters."] = "No shared battle: a player commands…",
+            ["No shared battle: its Overdrives cannot be shared: the game is not running."] =
+                "No shared battle: its Overdrives cannot…",
+            ["No shared battle: the host's game sends too much."] = "No shared battle: the host's game sends…",
+            ["No shared battle: your game is too far behind the others."] = "No shared battle: your game is too far…",
+            ["No shared battle: FFXU shares no battles any more."] = "No shared battle: FFXU shares no battles…",
+            ["No shared battle: too much waits to be sent or read."] = "No shared battle: too much waits to be…",
+            ["No shared battle: Yuna ended the shared battle."] = "No shared battle: Yuna ended the shared…",
+            ["No shared battle: " + WideName + " ended the shared battle."] = "No shared battle: WWWWWWWWWW…",
+            ["Yuna was not in the field: the host plays for them."] = "Yuna was not in the field: the host plays…",
+            ["Yuna lost the battle's end: the host plays for them."] = "Yuna lost the battle's end: the host plays…",
+            ["Yuna could not load it: the host plays for them."] = "Yuna could not load it: the host plays for…",
+            ["Yuna never heard the host's go: the host plays for them."] = "Yuna never heard the host's go: the host…",
+            ["Yuna waited too long for the host: the host plays for them."] = "Yuna waited too long for the host: the…",
+            ["Yuna sends too much: the host plays for them."] = "Yuna sends too much: the host plays for…",
+            ["Yuna does not answer: the host plays for them."] = "Yuna does not answer: the host plays for…",
+            [WideName + " does not answer: the host plays for them."] = "WWWWWWWWWWWWWWWWW…",
+            ["You were too late: the host plays for you, and you watch."] = "You were too late: the host plays for you,…",
+            [WideName + " plays " + WideName + "'s fiends now."] = "WWWWWWWWWWWWWWWWW…",
+            ["Your time is up: your character acts on instinct."] = "Your time is up: your character acts on…",
+            ["Your own save is back, with 999999999 gil won."] = "Your own save is back, with 999999999…",
+            ["Out of step since turn 4: the games no longer show the same battle. The host's result counts."] =
+                "Out of step since turn 4: the games no…",
+            ["The games ended this battle differently: the host's result counts."] =
+                "The games ended this battle differently:…",
         };
 
         private static readonly Regex ToastCall = new Regex(@"ffxu\.ui\.toast\s*\(", RegexOptions.CultureInvariant);
+        private static readonly Regex VariableAlone = new Regex(@"^\s*(?<name>[A-Za-z_]\w*)\s*\)", RegexOptions.CultureInvariant);
         private static readonly Regex TomlName = new Regex(@"^name\s*=\s*""(?<name>[^""]*)""", RegexOptions.Multiline | RegexOptions.CultureInvariant);
 
         /// <summary>
         /// Every <c>ffxu.ui.toast</c> call in the bundled mods' Lua, as (mod id, text): a literal as it is written, and for
-        /// one built at run time each text <see cref="DynamicToasts"/> knows it can say. A call this test cannot read goes to
+        /// one built at run time each text <see cref="DynamicToasts"/> knows it can say, or <see cref="NamedVariableToasts"/>
+        /// when all of it is in a variable. A call this test cannot read goes to
         /// <paramref name="problems"/>, so a new one is asked about.
         /// </summary>
         private static List<(string Mod, string Text, string Where)> BundledToasts(List<string> problems)
@@ -611,26 +762,37 @@ namespace FFXU.Tests
             Assert.That(Directory.Exists(mods), Is.True, "the bundled mods (StreamingAssets/mods)");
             foreach (string file in Directory.GetFiles(mods, "*.lua", SearchOption.AllDirectories))
             {
-                string rel = Path.GetRelativePath(mods, file);
-                string mod = rel.Split(Path.DirectorySeparatorChar)[0];
-                string[] lines = File.ReadAllLines(file);
-                for (int n = 0; n < lines.Length; n++)
-                {
-                    foreach (Match call in ToastCall.Matches(lines[n]))
-                    {
-                        string where = $"{rel}:{n + 1}";
-                        string rest = lines[n].Substring(call.Index + call.Length);
-                        if (!LuaString(rest, out string literal, out int used))
-                        { problems.Add($"{where}: a toast call this test cannot read: {lines[n].Trim()}"); continue; }
-                        string after = rest.Substring(used).TrimStart();
-                        if (after.StartsWith(")", StringComparison.Ordinal)) { list.Add((mod, literal, where)); continue; }
-                        if (!DynamicToasts.TryGetValue((mod, literal), out string[] tails))
-                        { problems.Add($"{where}: a toast this test does not know the words of: {lines[n].Trim()}"); continue; }
-                        foreach (string tail in tails) list.Add((mod, literal + tail, where));
-                    }
-                }
+                string rel = Path.GetRelativePath(mods, file).Replace(Path.DirectorySeparatorChar, '/');
+                ReadToasts(rel, File.ReadAllLines(file), list, problems);
             }
             return list;
+        }
+
+        /// <summary>The toasts of one Lua file, <paramref name="rel"/> under the mods' folder, into <paramref name="list"/>.</summary>
+        private static void ReadToasts(string rel, string[] lines, List<(string Mod, string Text, string Where)> list, List<string> problems)
+        {
+            string mod = rel.Split('/')[0];
+            for (int n = 0; n < lines.Length; n++)
+            {
+                foreach (Match call in ToastCall.Matches(lines[n]))
+                {
+                    string where = $"{rel}:{n + 1}";
+                    string rest = lines[n].Substring(call.Index + call.Length);
+                    Match variable = VariableAlone.Match(rest);
+                    if (variable.Success && NamedVariableToasts.TryGetValue((rel, variable.Groups["name"].Value), out string[] said))
+                    {
+                        foreach (string text in said) list.Add((mod, text, where));
+                        continue;
+                    }
+                    if (!LuaString(rest, out string literal, out int used))
+                    { problems.Add($"{where}: a toast call this test cannot read: {lines[n].Trim()}"); continue; }
+                    string after = rest.Substring(used).TrimStart();
+                    if (after.StartsWith(")", StringComparison.Ordinal)) { list.Add((mod, literal, where)); continue; }
+                    if (!DynamicToasts.TryGetValue((mod, literal), out string[] tails))
+                    { problems.Add($"{where}: a toast this test does not know the words of: {lines[n].Trim()}"); continue; }
+                    foreach (string tail in tails) list.Add((mod, literal + tail, where));
+                }
+            }
         }
 
         /// <summary>The Lua short string ("…" or '…') that <paramref name="s"/> starts with, after spaces, with its escapes
@@ -686,6 +848,26 @@ namespace FFXU.Tests
         }
 
         /// <summary>
+        /// A toast whose text is in a variable is read only where this test knows what the variable holds: the same name in
+        /// another file, another name in the same file, and an expression that starts with a known name are each a problem.
+        /// </summary>
+        [Test]
+        public void AToastOfAVariableThisTestDoesNotKnowIsAProblem()
+        {
+            var list = new List<(string Mod, string Text, string Where)>();
+            var problems = new List<string>();
+            ReadToasts("multiplayer/main.lua", new[] { "if elected then ffxu.ui.toast(news) end" }, list, problems);
+            Assert.That(problems, Is.Empty);
+            Assert.That(list, Is.EqualTo(new[] { ("multiplayer", "You host the room now.", "multiplayer/main.lua:1") }));
+            list.Clear();
+            ReadToasts("multiplayer/main.lua", new[] { "ffxu.ui.toast(other)", "ffxu.ui.toast(news .. why)", "ffxu.ui.toast(news())" }, list, problems);
+            ReadToasts("multiplayer/lib/marks.lua", new[] { "ffxu.ui.toast(news)" }, list, problems);
+            Assert.That(list, Is.Empty);
+            Assert.That(problems.Select(p => p.Substring(0, p.IndexOf(": ", StringComparison.Ordinal))), Is.EqualTo(new[]
+                { "multiplayer/main.lua:1", "multiplayer/main.lua:2", "multiplayer/main.lua:3", "multiplayer/lib/marks.lua:1" }));
+        }
+
+        /// <summary>
         /// B370's follow-up (a), the bundled mods: every toast their Lua can raise shows whole on the pickup feed's row,
         /// as the feed's own font draws it (a mod's toast is drawn regular), or is one this test has listed with how it
         /// reads when cut (<see cref="CutAndListed"/>), and that reading fits the row. A text cut any other way fails
@@ -730,7 +912,9 @@ namespace FFXU.Tests
                 }
             }
             TestContext.Out.WriteLine($"{texts} toast texts, {cut} cut, {listed} listed");
-            Assert.That(texts, Is.EqualTo(80), "the bundled toast texts this test reads (80 since lane B611's no-auto-life toast for a shared battle)");
+            // 80 since lane B611's no-auto-life toast for a shared battle; 157 since the multiplayer mod is bundled (build 298):
+            // 77 texts of its six ffxu.ui.toast calls, four that start with a literal and two that say a variable
+            Assert.That(texts, Is.EqualTo(157), "the bundled toast texts this test reads (157 since the multiplayer mod's six calls)");
             Assert.That(problems, Is.Empty);
         }
 

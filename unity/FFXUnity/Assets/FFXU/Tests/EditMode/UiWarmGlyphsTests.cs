@@ -99,6 +99,29 @@ namespace FFXU.Tests
             Assert.That(missing['♦'], Is.EqualTo("sample/main.lua:5"));
         }
 
+        /// <summary>
+        /// Build 298: the multiplayer mod's tables of what it strips from others' names and chat hold control characters,
+        /// zero-width and text-direction marks and line separators. They draw nothing, so there is no glyph to warm; a
+        /// symbol that is drawn is still caught beside them, written as an escape or as itself.
+        /// </summary>
+        [Test]
+        public void LuaModScanIgnoresCharactersThatDrawNothingAndStillCatchesSymbolsBesideThem()
+        {
+            string source = string.Join("\n", new[]
+            {
+                "local SHOWN = { [\"\\u{80}\"] = \" \", [\"\\u{9F}\"] = \" \", [\"\\u{2028}\"] = \" \", [\"\\u{2029}\"] = \" \" }",
+                "local GONE = \"\\u{200B}\\u{200D}\\u{202E}\\u{2060}\\u{2069}\\u{FEFF}\"",
+                "local raw = \"a\u0085b\u200Bc\u2028d\uFEFFe\"",
+                "local drawn = \"\\u{200B}\\u{A7}\\u{FEFF}\"",
+                "local drawn_raw = \"\u200B♦\u2028\"",
+            });
+            var missing = new SortedDictionary<char, string>();
+            ScanLuaSource(source, "sample/strip.lua", missing);
+            Assert.That(missing.Keys.Select(c => $"U+{(int)c:X4}"), Is.EquivalentTo(new[] { "U+00A7", "U+2666" }));
+            Assert.That(missing['§'], Is.EqualTo("sample/strip.lua:4"));
+            Assert.That(missing['♦'], Is.EqualTo("sample/strip.lua:5"));
+        }
+
         [Test]
         public void FallbackGlyphsAreNotAlsoLatoGlyphs()
         {
@@ -364,12 +387,17 @@ namespace FFXU.Tests
 
         private static void RecordChar(char c, string location, SortedDictionary<char, string> missing)
         {
-            if (c >= 0x80 && !IsCjk(c) && PauseView.WarmGlyphs.IndexOf(c) < 0 && PauseView.FallbackGlyphs.IndexOf(c) < 0
+            if (c >= 0x80 && !IsCjk(c) && !DrawsNothing(c) && PauseView.WarmGlyphs.IndexOf(c) < 0 && PauseView.FallbackGlyphs.IndexOf(c) < 0
                 && !missing.ContainsKey(c))
             {
                 missing[c] = location;
             }
         }
+
+        // Control characters, zero-width and text-direction marks, line and paragraph separators: no font has a glyph to warm.
+        private static bool DrawsNothing(char c) =>
+            char.IsControl(c) || CharUnicodeInfo.GetUnicodeCategory(c) is UnicodeCategory.Format
+                or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator;
 
         // Japanese/Korean/Chinese text and full-width forms come from the CJK fallback fonts loaded per language.
         private static bool IsCjk(char c) =>
