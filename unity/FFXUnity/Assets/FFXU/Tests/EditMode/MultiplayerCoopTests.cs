@@ -2729,5 +2729,41 @@ ffxu = setmetatable({ battle_sync = calls }, { __index = ffxu })
             t.Until(() => t.Players.All(p => p.Game.Over || !p.Game.Shared), "it ends");
             t.Same();
         }
+
+        // ---- review 4 ----
+
+        /// <summary>
+        /// The flood of long messages that are no Start, and one word of the relay that somebody else hosts now, a second after it began.
+        /// While that word waits, a Start may come from anybody, but who floods stays unheard: the word is read, no link closes, and
+        /// the shared battle ends for everybody (E1).
+        /// </summary>
+        [Test]
+        public void AWordOnWhoHostsLetsNobodyBackInWhoFloods([Values("player", "host")] string who, [Values(10, 12, 15)] int fps)
+        {
+            const int seconds = 60, size = 3440;
+            using var t = new Table_(_dir, 3, "{\"turn_timeout_s\":10}", before: p => p.Game.Turns = 100000);
+            foreach (var p in t.Players) p.Game.TurnFrames = fps;
+            t.Fight();
+            Quiet(t);
+            uint from = who == "host" ? 9u : 7u;
+            var others = t.Players.Where(p => p.Id != from).ToList();
+            var payload = new byte[size - 27];
+            payload[0] = 5;
+            var allowed = new Allowance();
+            int n = 0, most = 0;
+            for (int f = 0; f < seconds * fps; f++)
+            {
+                if (f == fps) t.ToAll(FakeRelay.HostChanged(who == "host" ? 7u : 12u));
+                for (; allowed.Take(size); n++) t.Relay(from, 0, 3, payload);
+                allowed.Pass(1.0 / fps);
+                t.Frame(1000.0 / fps);
+                foreach (var p in t.Players) Assert.That(p.Link.Over, Is.False, $"{p.Name}: the link closed after {f / fps} s, {n} messages");
+                if (f >= seconds * fps / 2) most = Math.Max(most, others.Max(p => p.Link.Stats().Waiting));
+            }
+            InBudget(t, $"{size} bytes that are no Start from the {who}, {fps} fps, and another host after 1 s: {n} messages, waiting {most} at most in the second half");
+            Assert.That(most, Is.LessThan(200), "what waits does not grow");
+            foreach (var p in others) Assert.That(p.Services.Logs.Count(x => x.Contains("sends too much on the battle channel")), Is.EqualTo(1), p.Name + " hears no more of it:\n" + p.Log);
+            foreach (var p in t.Players) Assert.That(p.Game.Shared, Is.False, p.Name + " has read who hosts now");
+        }
     }
 }

@@ -365,8 +365,8 @@ function battle:lets_in(id, body, start, a, b, c)
   return true
 end
 
--- Is a member heard now?
-function battle:hears(id) return not self.ear.ids or self.ear.ids[id] == true end
+-- Is a member heard now? (Who was too loud is not, also while another host is on the way.)
+function battle:hears(id) return not self.deaf[id] and (not self.ear.ids or self.ear.ids[id] == true) end
 
 -- A long message on the battle channel, from somebody who is heard: a Start, whatever its size, or something to be dropped. It
 -- is looked at once here, since a look costs by its length. The Start stays aside, and what waits in its place in the queue is
