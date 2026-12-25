@@ -104,7 +104,7 @@ namespace FFXU.Modding
         private DynValue FieldWarp(Mod m, CallbackArguments a)
         {
             double room = WarpNumber(a, 0, null), entrance = WarpNumber(a, 1, 0);
-            string refused = EncountersRefusal(m) ?? WarpBusy();
+            string refused = EncountersRefusal(m) ?? PlayerBusy();
             if (refused != null) return Answer(refused);
             if (!(room >= 0 && room < RoomCount) || Math.Floor(room) != room) return Answer(NoSuchRoom);
             if (!(entrance >= 0 && entrance <= byte.MaxValue) || Math.Floor(entrance) != entrance) return Answer("there is no such entrance");
@@ -116,8 +116,8 @@ namespace FFXU.Modding
                 : missing is { } value && (a.Count <= at || a[at].IsNil()) ? value
                 : throw new ScriptRuntimeException("ffxu.field.warp: takes a room number and an entrance number");
 
-        /// <summary>What the player is in the middle of, or null when free to act.</summary>
-        private string WarpBusy()
+        /// <summary>What the player is in the middle of, or null when free to act (<c>field.warp</c>, <c>battle_sync.begin</c>).</summary>
+        private string PlayerBusy()
         {
             int bits = _state.SceneBits;
             const string nobody = "there is no player character";
