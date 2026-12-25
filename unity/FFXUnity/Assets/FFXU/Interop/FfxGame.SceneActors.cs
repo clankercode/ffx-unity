@@ -15,7 +15,8 @@ namespace FFXU.Interop
         Hide = 1,
         Show = 2,
         Frame = 4,
-        /// <summary>The frame and the loops count only while exactly this clip plays.</summary>
+        /// <summary>Only the part of the motion from <see cref="ActorPose.ClipStart"/> to <see cref="ActorPose.ClipEnd"/>
+        /// plays.</summary>
         Clip = 8,
         Loops = 16,
         Gait = 32,
@@ -31,9 +32,9 @@ namespace FFXU.Interop
         public float Yaw;
         /// <summary><c>character &lt;&lt; 16 | number</c>; 0 keeps the one it has.</summary>
         public uint Motion;
-        /// <summary>8.8 fixed; the clip's end is one past its last value.</summary>
+        /// <summary>8.8 fixed; the part's end is one past its last value.</summary>
         public int Frame, ClipStart, ClipEnd;
-        /// <summary>Rounds left, 0 for ever.</summary>
+        /// <summary>Rounds left, 0 for ever. After the last one it stands on the last whole frame.</summary>
         public int Loops;
         /// <summary>Its own stand, walk or run for this motion speed, where the motion is 0 or not loaded.</summary>
         public float Gait;
@@ -73,14 +74,31 @@ namespace FFXU.Interop
         Silence = 5,
     }
 
+    /// <summary>The player's own character (<c>FFXU_SCENE_LEADER_*</c>).</summary>
+    [Flags]
+    public enum SceneLeaderFlags : uint
+    {
+        None = 0,
+        /// <summary>He is to be hidden.</summary>
+        Asked = 1,
+        /// <summary>He is hidden now, and the game itself would show him.</summary>
+        ByUs = 2,
+    }
+
     /// <summary>Where things stand: <c>ffxu_scene_actors</c> (16 bytes).</summary>
     [StructLayout(LayoutKind.Sequential)]
     public struct SceneActorsState
     {
-        public uint Count, LeaderHidden;
+        public uint Count;
+        public SceneLeaderFlags Leader;
         public SceneActorsEnd Ended;
         /// <summary>How often everything went back by itself.</summary>
         public uint Ends;
+
+        /// <summary>A mod wants the player's own character hidden.</summary>
+        public readonly bool LeaderHidden => (Leader & SceneLeaderFlags.Asked) != 0;
+        /// <summary>He is not drawn, and only because of that: the game would show him.</summary>
+        public readonly bool LeaderHiddenByUs => (Leader & SceneLeaderFlags.ByUs) != 0;
     }
 
     /// <summary>
@@ -137,6 +155,10 @@ namespace FFXU.Interop
 
         /// <summary>Why no call can be made at all, or null.</summary>
         private string? SceneActorsMissing => _game == IntPtr.Zero ? "the game is not running" : _noSceneActors ? NoSceneActors : null;
+
+        /// <summary>The player's own character is not drawn now, and only because a mod hides him (API 69): the game itself
+        /// would show him. No allocation.</summary>
+        public bool IsLeaderHiddenByMod => ((ISceneActors)this).Read(null).LeaderHiddenByUs;
 
         private string? SceneAnswer(int done) => done != 0 ? null : LastError;
 

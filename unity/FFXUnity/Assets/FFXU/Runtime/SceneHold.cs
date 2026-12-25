@@ -24,6 +24,7 @@ namespace FFXU.Runtime
     /// been drawn for <see cref="SeenUpdates"/> updates in a row the room can't become held again, so a leader culled by
     /// FFXU's own cameras or a menu briefly refused never takes the player's control away. A shorter draw (the walker on
     /// the room's first update, before the script hides it) doesn't count; a leader drawn now always ends a hold.
+    /// Lane mp-scene-actors: one who is not drawn only because a mod hides him counts as drawn (<see cref="LeaderVeil"/>).
     /// </summary>
     internal static class SceneHold
     {
@@ -169,8 +170,9 @@ namespace FFXU.Runtime
             return changed;
         }
 
-        /// <summary>Takes this frame's snapshot and the game's save availability (once a frame, before input is read).</summary>
-        internal static void Tick(Snapshot? s, int saveAvailability)
+        /// <summary>Takes this frame's snapshot, the game's save availability and whether a mod hides the leader
+        /// (<see cref="LeaderVeil.Tick"/>), once a frame, before input is read.</summary>
+        internal static void Tick(Snapshot? s, int saveAvailability, bool leaderHiddenByMod = false)
         {
             if (s == null) { Clear(); return; }
             var w = s.World;
@@ -187,7 +189,7 @@ namespace FFXU.Runtime
                 _drawnRun = 0;
                 _roomFirst = s.Update;
             }
-            bool drawn = !w.MapChange && LeaderDrawn(s.Actors);
+            bool drawn = !w.MapChange && (LeaderDrawn(s.Actors) || leaderHiddenByMod && LeaderVeil.LeaderStands(s.Actors));
             // updates in a row, not frames: many frames show one update (a fast display, a held or paused game)
             if (!drawn) _drawnRun = 0;
             else if (_drawnRun == 0 || s.Update != _drawnLast) _drawnRun++;
