@@ -23,7 +23,8 @@ local ChatUi = require("lib.chat_ui")
 -- only. Every look at a string costs by its length, so a body over LIST_BODY is dropped unread, and in a room one over
 -- ROOM_BODY: nothing this version reads is near it (a list of 900 long-named rooms; 4 KiB of settings). Relays nothing
 -- here reads are counted from their first bytes and never decoded.
-local TAKE, TAKE_WORK, READ, WORK, DRAWING, DRAWING_EACH, BUSY = 64, 15500, 8, 15500, 4000, 350, 8000
+-- (TAKE_WORK is a little under WORK, since the last message taken goes over it.)
+local TAKE, TAKE_WORK, READ, WORK, DRAWING, DRAWING_EACH, BUSY = 64, 15300, 8, 15500, 4000, 350, 8000
 local LIST_BODY, ROOM_BODY = 128 * 1024, 8 * 1024
 -- Last come the newest poses, as many as the count has room for up to MOST_WORK, whoever waits longest first, and one
 -- place's name if it still fits. What finds no room in a few frames running gets it: the next frame takes less from the
@@ -211,7 +212,12 @@ function on.member_left(member, why)
   ffxu.log(member.name .. " " .. why)
 end
 function on.pending(why) app.notice = why end
-function on.settled() app.notice = nil end
+function on.settled()
+  local news, elected = handover:news()
+  app.notice = news
+  if news then ffxu.log(news) end
+  if elected then ffxu.ui.toast(news) end -- the window may well be closed
+end
 
 function on.announce(member, payload)
   if announce:heard(member, payload) then ffxu.log(member.name .. " plays FFXU") end
@@ -220,7 +226,12 @@ end
 room = Room.new{ decode = from_json, encode = to_json, on = function(event, a, b)
   if not on[event] or on[event](a, b) ~= false then lobby:changed() end
 end }
-handover = Handover.new(room, send)
+-- The host's role: offered to us, we take it in a room we mean to stay in. (Who adds the shared battles puts battle_capable,
+-- fiend_capable and in_battle into handover.game: lib/handover.lua says what each is.)
+handover = Handover.new(room, send, {
+  able = function() return not leaving and Announce.plays(room.mode, Room.WANDER) end,
+  link_up = function() return app.up() end, clock = ffxu.clock.ms,
+})
 announce = Announce.new(room, send, ffxu.clock.ms, leave)
 room:open(Pose.CHANNEL, Pose.KIND, Pose.MOST)
 sender = Pose.sender(room, send)
@@ -586,33 +597,34 @@ ffxu.on("frame", function()
     behind = put_off + owed > 0 and behind + 1 or 0
     local less = behind >= PATIENCE and math.min(put_off + owed, TAKE_WORK) or 0
     if less > 0 then behind = 0 end
+    -- (what the last frame read is answered now, so that its cost comes off what this one takes)
+    work = handover:answer(now)
     local unswept = next(talk.unswept)
     if talk.uncounted then
-      work = COUNTING
+      work = work + COUNTING
       talk:count_blocks(BLOCKS_A_FRAME)
     elseif unswept then
-      work = SWEEPING
+      work = work + SWEEPING
       talk:sweep(talk.unswept[chat_ui.scope] and chat_ui.scope or unswept)
     elseif talk.granted and chat_ui.jobs[1] then
-      work = WRITING
+      work = work + WRITING
       chat_ui:work()
       chats = chats and not next(talk.unswept) -- the line blocked somebody: the next frame sweeps, then it is drawn
     elseif list_body or list then
-      work = LISTING + (list_body and #list_body / 16 or 0)
+      work = work + LISTING + (list_body and #list_body / 16 or 0)
       read_rooms()
     elseif talk.listing then
-      work = CHAT_LISTING
+      work = work + CHAT_LISTING
       local why = talk:read_rows(CHAT_ROWS)
       if why then ffxu.log("a chat message that does not read: " .. why) end
     elseif talk.found and chat_ui:carding() then
-      work = CHAT_LISTING
+      work = work + CHAT_LISTING
       chat_ui:make_cards(CHAT_ROWS)
     end
     local most = TAKE_WORK - spare - chatting / 2
     if less > 0 then most = math.min(most, MOST_WORK - spare - fixed - less - LAST_TAKEN) end -- (what waited has its room then)
     if live < WAITING and last - first < LONGEST then work = take_messages(work, most) end
     work = read_messages(work, WORK - spare - less - chatting, MOST_WORK - spare - fixed)
-    handover:answer()
     announce:tick()
     pay_leave()
     busy = work + chatting > BUSY -- (so with chat a frame that joins a room never draws the window too)
