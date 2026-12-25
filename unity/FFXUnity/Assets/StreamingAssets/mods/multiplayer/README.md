@@ -57,17 +57,19 @@ What is sent, in a Wander room only and while the link is up:
 
 ## Playing with the desktop mod's players: the rules this mod keeps
 
-- It creates and joins **Wander** rooms only. Co-op, Fiend Master and Hunt rooms are listed in grey; a line under the list
-  says that they need a later version of the mod.
-- It claims no Pose capability, in the Hello or anywhere else.
-- It drops channels 3, 9 and 10 (battles, duels, blitzball duels) unread and sends nothing on them.
+- It creates and joins **Wander** rooms, and where FFXU can share battles **Co-op** and **Fiend Master** rooms (below). Hunt
+  rooms are listed in grey; a line under the list says that they need a later version of the mod.
+- It claims no Pose capability but one, Fiend Master, and that only in a room of shared battles where all play FFXU (below).
+- It drops channels 9 and 10 (duels, blitzball duels) unread and sends nothing on them, nor on channel 3 (battles) out of a room
+  of shared battles.
 - FFXU's own channel is 0xF0: each FFXU member sends one sticky announce there after joining ("FFXU", u8 version, u8 n and
-  n feature names, u8 length and a data hash; no features and no hash yet). Other clients ignore it.
+  n feature names, u8 length and a data hash: what this FFXU can share, and the digest of its battle data). Other clients
+  ignore it.
 - It answers every host offer "decline, unable" (why 3). It answers the relay's probes while it hosts, from the game's
   own frames only, so a game that hangs looks like one.
-- A room that is not a Wander room is left **at once**, before the announce: a code can lead into one, and a Wander room's
-  host may turn it into one. (`lib/ffxu_announce.lua` also has the later rule, for a version that can share battles: leave
-  after 5 seconds if a member who was there has not announced FFXU. Nothing starts that wait yet.)
+- A room of a mode this FFXU cannot play is left **at once**, before the announce: a code can lead into one, and a host may turn
+  a room into one. A room of shared battles is left after 5 seconds when a member who was there has not announced FFXU
+  (`lib/ffxu_announce.lua`).
 - What others send is bounded a frame, so that no flood brings a frame to the 20,000 steps the mod may be stopped
   after (at most 17,854 in the tests: floods in rooms of 8 and of 16, a whole room walking through a door
   together, and a full room left and joined again). Of what waits to be read, only a member's newest update, link state
@@ -97,6 +99,14 @@ room plays FFXU with the same battle data, or nothing is shared and the room is 
   game does not take: a fiend never holds a battle up.
 - **When its player goes** (leaves, is removed, falls silent) the fiends go to another who plays fiends, or else act on their
   own. What the player chose before that is still played, in every game.
+- **Overdrives** (`lib/overdrive.lua`, mod API 64), where `ffxu.battle_sync` says `overdrives`: only who commands the character
+  plays the mini-game, and every other game waits for that score. Nobody else's counts, the host's neither; taking turns it is
+  the player whose command it was. All games in the room can do it or no battle is shared. FFXU has to hold the Overdrives before
+  a battle begins, so a host asks for them while it waits for one; when it did not hold them the battle is the host's alone.
+  However a shared battle ends, the mod lets go of them: FFXU does not do that by itself.
+- **Rally** (`lib/rally.lua`, members who walk in later) is **not there**: FFXU refuses a Start with latecomers. The guest's side is
+  written and tested over a made-up FFXU, behind `rally` in `supported()`, which no FFXU says. The host never plans latecomers, the
+  mod claims nothing of it, and a party that falls while somebody is on the way has no answer yet.
 - **Long messages**: only a Start is longer than 8 KiB. From the host's Go to its End none can count, so one that long is not
   even looked at then: a look costs by the length, and 33 KiB of them at the relay's limit took more than a slow game has.
 - Where fiend seats and both parity rules are there, our Pose claims Fiend Master (bit 0x10 of its last byte), and nothing else.
@@ -109,6 +119,8 @@ Chat, marks, watching a room as a spectator, and removing members or changing a 
 
 `main.lua` joins the parts and pumps the link; `lib/proto.lua` the messages, `lib/room.lua` the room, `lib/handover.lua`
 who hosts, `lib/ffxu_announce.lua` channel 0xF0, `lib/pose.lua` where a player is, `lib/avatars.lua` the figures,
-`lib/place.lua` the places' names, `lib/lobby.lua` the window. Tests: EditMode `MultiplayerModTests` and
+`lib/place.lua` the places' names, `lib/lobby.lua` the window. The shared battles: `lib/battle.lua` the rules, `lib/battle_proto.lua` their
+messages, `lib/seats.lua` and `lib/turns.lua` who commands whom and when, `lib/fiend_master.lua` and `lib/fiend_ui.lua` the
+fiends' players, `lib/battle_hud.lua` the battle's window, `lib/overdrive.lua` and `lib/rally.lua` as above. Tests: EditMode `MultiplayerModTests` and
 `MultiplayerPresenceTests` (`tools/tests/net_relay_tests.sh MultiplayerMod` adds two players in a room of a real relay;
 `FFXU_TEST_PRESENCE_VECTORS` names the relay's `docs/presence-vectors.json`).

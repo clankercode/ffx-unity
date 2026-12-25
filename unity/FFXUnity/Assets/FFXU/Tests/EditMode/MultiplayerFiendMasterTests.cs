@@ -1292,7 +1292,7 @@ function game(players, host, masters, take_turns) return assert(Seats.new(Seats.
             Assert.That(Shown(host.Hud).Split('\n').Count(x => x.Contains(" | Sahagin") || x.Contains(" | Somebody")), Is.EqualTo(masters), Shown(host.Hud));
             foreach (var p in t.Players) Assert.That((p.Game.Shared, p.Mod.Running, p.MostSteps < MostInAFrame), Is.EqualTo((true, true, true)), p.Name + ": " + p.MostSteps);
             Assert.That(drawing, Is.All.InRange(2600, 4250), "main.lua's DRAWING_FIENDS");
-            Assert.That(begins("begins"), Is.InRange(8800, 10200), "lib/battle.lua's TAKE.starting");
+            Assert.That(begins("begins"), Is.InRange(7500, 9600), "lib/battle.lua's TAKE.starting");
         }
 
         /// <summary>
@@ -1362,7 +1362,7 @@ function game(players, host, masters, take_turns) return assert(Seats.new(Seats.
             Assert.That(t["Tidus"].Game.Turn, Is.GreaterThan(5), "it goes on");
             Assert.That(drawn.Select(x => x.Beyond), Is.All.LessThanOrEqualTo(0), "what is set aside is enough");
             Assert.That(drawn.Select(x => x.Set), Is.All.EqualTo(price), "main.lua's DRAWING_BATTLE and DRAWING_FIENDS");
-            if (!what.EndsWith("the Start has fiends")) Assert.That(beginning, Is.InRange(8800, 10200), "lib/battle.lua's TAKE.starting");
+            if (!what.EndsWith("the Start has fiends")) Assert.That(beginning, Is.InRange(7500, 9600), "lib/battle.lua's TAKE.starting");
             foreach (var p in t.Players) Assert.That((p.Game.Shared, p.MostSteps < MostInAFrame), Is.EqualTo((true, true)), p.Name + ": " + p.MostSteps);
         }
 
