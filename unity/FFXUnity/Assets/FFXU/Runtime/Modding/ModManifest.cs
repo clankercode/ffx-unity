@@ -33,6 +33,7 @@ namespace FFXU.Modding
         // 60 B600 mp-figures (ffxu.field.figure), 61 mp-battle-api, 62 mp-world-marks, 63 mp-encounters, 64 mp-overdrive,
         // 65 B609 mp-place (ffxu.state.place, place_changed). Tests pin CurrentApi with >=, so lanes
         // may land out of order; on a merge CurrentApi is the larger side.
+        // 61 B611 (mp-battle-api: ffxu.battle_sync, battles shared with other players' games; shared_battle = true in mod.toml),
         // 62 B602 (mp-world-marks: ffxu.map_markers' player, ping and waypoint icons, heading, over_fog, ttl; ffxu.world).
         // 63 B614 (mp-encounters: shared_battle in mod.toml, ffxu.encounters, encounter_roll, ffxu.field.warp).
         // 66: ui-api66 (a window's spec checked whole, the ask rule, checkbox, choice, number, line, columns and sections that hold
@@ -59,9 +60,10 @@ namespace FFXU.Modding
         /// <summary>API 56 (lane B595): the mod asks for the network (<c>ffxu.net</c>). It gets it only while
         /// Settings › Mods › "Allow network mods" is on.</summary>
         public bool Net;
-        /// <summary>API 63 (lane B614): the mod asks to steer the game's battles together with other players
-        /// (<c>ffxu.encounters</c>, <c>ffxu.field.warp</c>; API 61's battles). Only with <see cref="Net"/>, and it gets
-        /// them only while Settings › Mods › "Allow network mods" is on.</summary>
+        /// <summary>API 61 (lane B611) and API 63 (lane B614): the mod asks to share battles with other players' games
+        /// (<c>ffxu.battle_sync</c>, where a guest plays on the host's save) and to steer the game's battles together with
+        /// them (<c>ffxu.encounters</c>, <c>ffxu.field.warp</c>). Only with <see cref="Net"/>, and it gets them only while
+        /// Settings › Mods › "Allow network mods" is on.</summary>
         public bool SharedBattle;
         public Dictionary<string, object> Settings = new Dictionary<string, object>(StringComparer.Ordinal);
 

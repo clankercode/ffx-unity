@@ -128,6 +128,10 @@ namespace FFXU.Interop
             Pending = 8,
             Game = 9,
             Replaced = 10,
+            /// <summary>The player's own save is not kept: <see cref="FfxGame.SaveBorrowed"/> has to be true first.</summary>
+            NotBorrowed = 11,
+            /// <summary>The player is in a talk, a cutscene or an event's effect (<see cref="BeginBattleSync"/> only).</summary>
+            NoControl = 12,
         }
 
         /// <summary>Why a command was not queued: <c>FFXU_BATTLE_COMMAND_*</c>.</summary>
@@ -245,7 +249,8 @@ namespace FFXU.Interop
         /// <summary>
         /// Starts the battle <paramref name="start"/> describes at the next frame boundary, on the host's save block
         /// (<see cref="BattleSyncBlock"/> bytes; null plays on the live one). The live block is written over and not kept
-        /// here: borrow it first. An accepted start can still fail, which a Refused event tells. The battle then waits,
+        /// here, so without a borrow (<see cref="RequestSaveBorrow"/>, then wait for <see cref="SaveBorrowed"/>) the
+        /// battle is refused at that boundary. An accepted start can still fail, which a Refused event tells. The battle then waits,
         /// loaded, for <see cref="GoBattleSync"/>.
         /// </summary>
         public BattleSyncRefusal DriveBattle(in BattleSyncStart start, byte[]? block, BattleSyncKeep keep = BattleSyncKeep.None)
