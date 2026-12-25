@@ -40,7 +40,8 @@ namespace FFXU.Modding
         // items, ffxu.ui.confirm, ffxu.clipboard.set, both looks).
         // 67 menu-instant-select (ffxu.game_menu: the game's own menu that is up).
         // 68 mp-fiends-host (ffxu.field.floor, floor_nearest, floor_step; fiends for ffxu.field.figure).
-        public const int CurrentApi = 68;
+        // 69 mp-scene-actors (ffxu.field.borrow_actor, pose_actor, set_leader_hidden).
+        public const int CurrentApi = 69;
         public const string FileName = "mod.toml", DefaultEntry = "main.lua";
         private static readonly Regex IdPattern = new Regex("^[a-z0-9][a-z0-9_-]{0,63}$", RegexOptions.CultureInvariant);
 
