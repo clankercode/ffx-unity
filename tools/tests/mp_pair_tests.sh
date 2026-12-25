@@ -114,8 +114,11 @@ canned "$d"; judged 0 'PASS' bot "$d" yes
 sed -i /figure/d "$d/A.mod.log"; judged 1 "FAIL: first missing step: PairA shows PairBot's figure" bot "$d" yes
 judged 0 'PASS (without figures' bot "$d" no
 canned "$d"; echo '{"type":"Relayed","channel":1,"from":1,"payload_hex":"'"$(pose 133 2 0)"'"}' >> "$d/bot.jsonl"
-sed -i 's/^{"type":"Rel{/{/' "$d/bot.jsonl"; judged 1 'FAIL: first missing step: caps and caps2 are 0 in every Pose (caps 2, caps2 0)' bot "$d" yes
-canned "$d"; sed -i "s/$(pose 133 0 0)/$(pose 133 0 64)/" "$d/bot.jsonl"; judged 1 'FAIL: first missing step: caps and caps2' bot "$d" yes
+sed -i 's/^{"type":"Rel{/{/' "$d/bot.jsonl"; judged 1 'FAIL: first missing step: the Poses claim visible fiends at most (caps 2, caps2 0)' bot "$d" yes
+canned "$d"; sed -i "s/$(pose 133 0 0)/$(pose 133 0 32)/" "$d/bot.jsonl"; judged 0 PASS bot "$d" yes
+for caps2 in 1 2 16 33 64; do
+    canned "$d"; sed -i "s/$(pose 133 0 0)/$(pose 133 0 $caps2)/" "$d/bot.jsonl"; judged 1 'FAIL: first missing step: the Poses claim' bot "$d" yes
+done
 canned "$d"; sed -i "s/$(pose 133 0 0)/$(pose 9 0 0)/" "$d/bot.jsonl"; judged 1 'FAIL: first missing step: the Poses name the room' bot "$d" yes
 canned "$d"; sed -i "s/$(pose 133 0 0)/0102/" "$d/bot.jsonl"; judged 1 "FAIL: first missing step: PairA's Poses reach PairBot (0 whole, 3 not)" bot "$d" yes
 canned "$d"; sed -i 's/"from":1/"from":2/' "$d/bot.jsonl"; judged 1 "FAIL: first missing step: PairA's Poses reach" bot "$d" yes

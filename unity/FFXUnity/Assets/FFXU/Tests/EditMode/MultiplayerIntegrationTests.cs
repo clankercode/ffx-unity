@@ -135,8 +135,7 @@ function said() local s = table.concat(asked, ' ') asked = {} return s end
                     Link?.Pump();
                     Host.BeginFrame();
                     Host.PollNet();
-                    Host.Fire(ModEvent.Frame, 0.016);
-                    MostSteps = Math.Max(MostSteps, Mod.Budget.Steps);
+                    MostSteps = Math.Max(MostSteps, ModFrames.Fire(Host, Mod));
                     Assert.That(Mod.Running, Is.True, Mod.Error);
                 }
             }

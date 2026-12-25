@@ -491,8 +491,7 @@ end
                     if (!_live) Link?.Pump();
                     Host.BeginFrame();
                     Host.PollNet();
-                    Host.Fire(ModEvent.Frame, 0.016);
-                    Steps = Mod.Budget.Steps;
+                    Steps = ModFrames.Fire(Host, Mod);
                     MostSteps = Math.Max(MostSteps, Steps);
                     Assert.That(Mod.Running, Is.True, Mod.Error);
                 }

@@ -85,7 +85,9 @@ function room.new(opts)
   self.announced = {} -- how many announces of each member's stay have been let through, by id
   self.opened = {} -- the channels of room:open, by number
   self.ordered = {} -- the channels of room:listen, by number
-  self.longest = room.ANNOUNCE_MOST -- no relay longer than this is read, on any channel but those of room:listen
+  self.routed = {} -- the channels of room:route, by number
+  self.limits = { [room.ANNOUNCE] = room.ANNOUNCE_MOST } -- by channel: no relay longer than this is read on it
+  self.longest = room.ANNOUNCE_MOST -- the largest of those: nothing longer is read on any channel but those of room:listen
   self.kept = {} -- the players of whom something waits on an opened channel, or did in this stay, by id
   self.ending = {} -- the players whose MemberLeft has come and was not read yet, by id
   self.version = 0 -- another number whenever a member comes, goes, has another record, or is cut off or back (member.gone)
@@ -98,7 +100,22 @@ end
 function room:open(channel, kind, most)
   -- (from[player id]: the newest body, not read yet; any: there may be some; at: whose turn it is)
   self.opened[channel] = { kind = kind, most = most, from = {}, any = false, at = 0 }
-  self.longest = math.max(self.longest, most)
+  self.limits[channel], self.longest = most, math.max(self.longest, most)
+end
+
+-- Opens a channel whose messages a part of the mod keeps itself, to read them in a frame handler of its own: to send on, and
+-- take(from, body) gets each whole Relayed of `most` bytes at most as it comes, our own too, whatever is in it. It is called
+-- while messages are taken from the link, before anything that waits is read, so it may only put the body away: every message
+-- of a flood pays for it (main.lua counts ROUTED). So the sender may be no member yet (their MemberJoined waits), or be on the
+-- way out (`ending`: it is of their next stay), and the replay may not be over. Nothing comes while a RoomJoined waits: a body
+-- is never another room's than that of the last RoomJoined that was read.
+-- A channel is opened, listened to or routed, never two of these. Again: another `most`. take nil: it is closed.
+function room:route(channel, most, take)
+  self.opened[channel] = nil
+  self.routed[channel] = take and { most = most, take = take } or nil
+  self.limits[channel] = take and most or nil
+  self.longest = 0
+  for _, limit in pairs(self.limits) do self.longest = math.max(self.longest, limit) end
 end
 
 -- What comes on an opened channel is to wait on two others instead (opened too, with numbers no message can name): on
@@ -297,26 +314,28 @@ function take.Relayed(self, m)
   self.ignored = self.ignored + 1
 end
 
-room.KEPT, room.HEARD, room.WEIGHED = 1, 2, 3
-local KEPT, HEARD, WEIGHED = room.KEPT, room.HEARD, room.WEIGHED
+room.KEPT, room.HEARD, room.WEIGHED, room.ROUTED = 1, 2, 3, 4
+local KEPT, HEARD, WEIGHED, ROUTED = room.KEPT, room.HEARD, room.WEIGHED, room.ROUTED
 
--- A MemberLeft of `size` bytes has come: what waits of the member on the opened channels goes, true when there was any. (Who
--- leaves and comes back all the time has mostly sent nothing in between.)
+-- A MemberLeft of `size` bytes has come: what waits of the member on the opened channels goes; answers how many channels were
+-- looked at, nil when nothing waited. (Who leaves and comes back all the time has mostly sent nothing in between.)
 function room:lets_go(id, size)
   -- (one of another length will not read, so it ends no stay: nothing may wait for it)
   self.announced[id], self.ending[id] = nil, size == LEAVING or nil
   if not self.kept[id] then return nil end
   self.kept[id] = nil
-  for _, open in pairs(self.opened) do open.from[id] = nil end
-  return true
+  local n = 0
+  for _, open in pairs(self.opened) do open.from[id], n = nil, n + 1 end
+  return n
 end
 
 -- Looks at the first bytes of a body as it comes, in the order they come. True and its type for one that nothing here
 -- reads, which is counted and never decoded: a room of eight sends some hundred poses a second, and a member may send
--- what it likes; a third value says what it took to find out (KEPT, HEARD, WEIGHED; nil: the least). A body on an opened
--- channel is kept, as by room:keep. Of FFXU's own channel a few short relays a member and stay get through, whatever is in
--- them. Else false, its type, and the u32 after it: the player's id in every message about one member (none for one on a
--- channel read in order). Fourth: look()'s second value; of a MemberLeft, that something of the member was let go here.
+-- what it likes; a third value says what it took to find out (KEPT, HEARD, WEIGHED, ROUTED; nil: the least). A body on an
+-- opened channel is kept, as by room:keep, and one on a routed channel handed over. Of FFXU's own channel a few short relays
+-- a member and stay get through, whatever is in them. Else false, its type, and the u32 after it: the player's id in every
+-- message about one member (none for one on a channel read in order). Fourth: look()'s second value; of a MemberLeft, that
+-- something of the member was let go here.
 -- The rest: its first six bytes, from who has them already, since every look at a long body costs by its length.
 function room:skim(body, kind, a, b, c, d, channel)
   -- type u8, then a player's id u32 (Relayed, MemberLeft), then the channel u8 (Relayed); unicode() gives a 255 as it is
@@ -325,6 +344,11 @@ function room:skim(body, kind, a, b, c, d, channel)
   if kind == RELAYED and channel ~= ANNOUNCE then
     local open = self.opened[channel]
     if open then return true, kind, self:keep(open, body, a, b, c, d) and KEPT or nil end
+    local route = self.routed[channel]
+    if route then
+      if #body <= route.most then route.take(id, body) else self.ignored = self.ignored + 1 end
+      return true, kind, ROUTED
+    end
     if DROPPED[channel] then
       -- (only these are ever listened to, so that no other channel's flood pays for the question)
       local by = self.ordered[channel]
@@ -380,10 +404,10 @@ function room:lost(why)
 end
 
 -- A relay message to send, or nil and why: this version sends on its own channel and the opened ones alone (room:open,
--- room:listen).
+-- room:listen, room:route).
 function room:relay(channel, target, flags, payload)
   if not self.code then return nil, "not in a room" end
-  if not (room.SENT[channel] or self.opened[channel] or self.ordered[channel]) then
+  if not (room.SENT[channel] or self.opened[channel] or self.ordered[channel] or self.routed[channel]) then
     return nil, "this version sends nothing on channel " .. channel
   end
   return { type = "Relay", channel = channel, target = target, flags = flags, payload = payload }

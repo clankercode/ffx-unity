@@ -664,8 +664,7 @@ function hear(id, payload) return announce:heard(room.members[id], payload) end
                     Now += ms;
                     Pump();
                     Host.PollNet();
-                    Host.Fire(ModEvent.Frame, 0.016);
-                    MostSteps = Math.Max(MostSteps, Mod.Budget.Steps);
+                    MostSteps = Math.Max(MostSteps, ModFrames.Fire(Host, Mod));
                     Host.ResumeTasks();
                     Assert.That(Mod.Running, Is.True, Mod.Error);
                 }
@@ -728,8 +727,8 @@ function hear(id, payload) return announce:heard(room.members[id], payload) end
         {
             get
             {
-                var b = new List<byte> { 0x46, 0x46, 0x58, 0x55, 1, 5 };
-                foreach (string name in new[] { "coop", "parity1", "parity2", "hash_no_cues", "fiend_seats" })
+                var b = new List<byte> { 0x46, 0x46, 0x58, 0x55, 1, 6 };
+                foreach (string name in new[] { "coop", "parity1", "parity2", "hash_no_cues", "fiend_seats", "overdrives" })
                 {
                     b.Add((byte)name.Length); b.Add(0);
                     b.AddRange(System.Text.Encoding.ASCII.GetBytes(name));
@@ -1720,9 +1719,9 @@ function hear(id, payload) return announce:heard(room.members[id], payload) end
                     l.Now += 16;
                     l.Host.PollNet();
                     clock.Restart();
-                    l.Host.Fire(ModEvent.Frame, 0.016);
+                    long steps = ModFrames.Fire(l.Host, l.Mod);
                     double ms = clock.Elapsed.TotalMilliseconds;
-                    most = Math.Max(most, l.Mod.Budget.Steps);
+                    most = Math.Max(most, steps);
                     times.Add(ms);
                     l.Host.ResumeTasks();
                     Assert.That(l.Mod.Running, Is.True, l.Mod.Error);

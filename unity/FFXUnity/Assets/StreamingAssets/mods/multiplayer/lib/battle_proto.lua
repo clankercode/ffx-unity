@@ -12,11 +12,15 @@ proto.CHANNEL = 3
 proto.START_MOST = 34 * 1024
 -- The longest of all the others.
 proto.MOST = 86
+-- An Overdrive's result, Limit and Reel: kind and length. What is in them is lib/overdrive.lua's.
+proto.SCORES = { [22] = 11, [302] = 12 }
 -- A command's block, and the actor slots: party and aeons, then the monsters.
 proto.BLOCK = 72
 proto.PARTY_LAST, proto.MONSTER_FIRST, proto.MONSTER_LAST = 0x11, 0x14, 0x1B
 -- Start flags and rules, those this version plays. A Start with any other is refused whole.
 proto.TAKE_TURNS = 32
+-- (and those of Rally, lib/rally.lua: members who come later, and their cry. Only where FFXU says that it can do them)
+proto.RALLY, proto.RALLY_CALL = 64, 4
 proto.FLAGS = 1 + 2 + 4 + 8 + 16 + proto.TAKE_TURNS
 proto.PARITY1, proto.PARITY2, proto.NO_GAME_OVER, proto.HASH_NO_CUES = 1, 2, 0x40, 0x80
 proto.RULES = proto.PARITY1 + proto.PARITY2 + proto.NO_GAME_OVER + proto.HASH_NO_CUES
@@ -65,7 +69,12 @@ function proto.decode(payload)
     if groups > 3 then return nil, "command: " .. groups .. " groups" end
     m.plain = m.gil == 0 and m.block == instinct(m.actor)
     return m
-  elseif size >= 300 and size <= proto.START_MOST then
+  elseif proto.SCORES[size] then
+    local r = bytes.reader(payload)
+    if r:u8() == proto.SCORES[size] then return { kind = "score", battle = r:u32(), body = payload } end
+    if size ~= 302 then return nil, "unknown" end -- (a Start may have as many bytes)
+  end
+  if size >= 300 and size <= proto.START_MOST then
     local r = bytes.reader(payload)
     if r:u8() ~= START then return nil, "unknown" end
     return { kind = "start", battle = r:u32(), label = r:u32(), flags = r:u8(), body = payload }
@@ -123,29 +132,36 @@ local function our_digest(can)
 end
 
 -- What goes out on channel 0xF0 from now on (lib/ffxu_announce.lua). `can` is proto.able's; nil: nothing can be shared.
--- The names of what this version does not play (overdrives, duels...) are never said, whatever FFXU can do.
-function proto.advertise(announce, can)
+-- The names of what this version does not play (rally, duels...) are never said, whatever FFXU can do. overdrives: they are
+-- shared.
+function proto.advertise(announce, can, overdrives)
   announce.FEATURES, announce.DATA_HASH, announce.FIENDS = {}, "", false
   if not can then return end
   local features = { "coop", "parity1", "parity2" }
   if can.hash_no_cues then features[#features + 1] = "hash_no_cues" end
   if can.fiend_seats then features[#features + 1] = "fiend_seats" end
+  if overdrives then features[#features + 1] = "overdrives" end
   announce.FEATURES, announce.FIENDS = features, can.fiend_seats == true
   announce.DATA_HASH = digest(can)
 end
 
 -- Why a member keeps the whole room from sharing battles, or nil. Everybody counts, who watches too. fiends: players
--- command fiends in this room, which every game has to be able to play.
-function proto.bars(can, member, fiends)
+-- command fiends in this room, which every game has to be able to play. overdrives: our game shares them. All do or none does:
+-- one that plays another's Overdrive by itself has another battle from there on.
+function proto.bars(can, member, fiends, overdrives)
   local said = member.ffxu
   if not said then return member.name .. " does not play FFXU" end
   local f = said.features
   if not (f.coop and f.parity1 and f.parity2) then return member.name .. "'s FFXU cannot share battles" end
   if fiends and not f.fiend_seats then return member.name .. "'s FFXU has no fiend seats" end
+  if (f.overdrives == true) ~= (overdrives == true) then
+    return (overdrives and member.name .. "'s FFXU" or "your FFXU") .. " cannot share Overdrives"
+  end
   local ours = our_digest(can)
   if ours == "" then return "your game has not read its battle data yet" end
   if said.data_hash == "" then return member.name .. "'s game has not read its battle data yet" end
   if said.data_hash ~= ours then return member.name .. "'s game data is not the same as yours" end
+  said.fits, said.fits_fiends = can, fiends == true or nil
 end
 
 return proto

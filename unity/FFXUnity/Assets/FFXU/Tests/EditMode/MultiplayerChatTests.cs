@@ -517,8 +517,7 @@ namespace FFXU.Tests
                 }
                 Host.BeginFrame(); // as the player does: the count of UI calls starts again
                 Host.PollNet();
-                Host.Fire(ModEvent.Frame, 0.016);
-                MostSteps = Math.Max(MostSteps, Mod.Budget.Steps);
+                MostSteps = Math.Max(MostSteps, ModFrames.Fire(Host, Mod));
                 Assert.That(Mod.Running, Is.True, Mod.Error);
             }
 

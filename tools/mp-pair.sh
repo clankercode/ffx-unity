@@ -208,6 +208,7 @@ verdict() {
 import json, os, re, struct, sys
 mode, folder, figures = sys.argv[1:4]
 A, B, BOT = "PairA", "PairB", "PairBot"
+FIENDS = 0x20 # caps2: visible fiends, the one thing the mod may claim in a Wander room
 KIND, ROOM = {"coop": ("1", "Co-op"), "fiends": ("2", "Fiend Master")}.get(mode, ("4", "Wander"))
 
 def text(name):
@@ -299,7 +300,7 @@ for line in text("bot.jsonl").splitlines():
             short += 1
             continue
         poses.append(struct.unpack_from("<H5f", p, 5))
-        if p[35] or p[39]:
+        if p[35] or p[39] & ~FIENDS: # duels and blitzball duels no FFXU can play, and fiend seats are for rooms of shared battles
             capped.append((p[35], p[39]))
 room = said(a, r"at room=(\d+)")
 right = [p for p in poses if room and p[0] == int(room.group(1))]
@@ -307,7 +308,7 @@ steps += [
     (BOT + " joined the room", bool(joined), "code %s" % joined if joined else ""),
     (A + "'s Poses reach " + BOT, len(poses) >= 3, "%d whole, %d not" % (len(poses), short)),
     ("every Pose is whole", not short, "%d not" % short if short else ""),
-    ("caps and caps2 are 0 in every Pose", not capped, "caps %d, caps2 %d" % capped[0] if capped else ""),
+    ("the Poses claim visible fiends at most", not capped, "caps %d, caps2 %d" % capped[0] if capped else ""),
     ("the Poses name the room " + A + " is in", len(right) >= 3, "%d of %d" % (len(right), len(poses))),
     (A + " has " + BOT + " in its room", bool(said(a, "with .*" + BOT + r"\b")), ""),
 ]

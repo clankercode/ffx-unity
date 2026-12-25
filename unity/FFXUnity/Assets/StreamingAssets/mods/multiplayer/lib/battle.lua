@@ -44,9 +44,14 @@ local JAMMED_LOOK_MS, JAMMED_DEADLINES_MS = 1000, 400
 -- it is the host's to decide, like all else: it takes the seats of a player who sends more. A host who does has no guests any
 -- more, and is heard again after DEAF_MS.
 local SAID, START, DEAF_MS = 160, 32, 8000
+-- (and a long message that is neither a Start nor a score counts for this many: no game sends one, and to find that out costs
+-- two looks at it)
+local ODD = 8
 -- A message whole, as the relay hands it on: 27 bytes, then the payload; the least a Start has. The relay's clock is a u64 of
 -- milliseconds from the 16th byte on: its second to fourth are looked at.
 local HEAD, CLOCK, SMALLEST_START = 27, 17, 300
+-- (the one score that is as long: lib/overdrive.lua's Reel)
+local REEL, REEL_BYTES = 12, 302
 -- At most this many messages wait to go out, or to be judged; commands of one player for one turn (every Switch in it is one
 -- more); and for the battle behind the one we are in, of the host and of another player.
 local MOST_OUT, MOST_IN, MOST_A_TURN, MOST_ROW_HOST, MOST_ROW = 128, 1024, 16, 8, 2
@@ -65,9 +70,12 @@ local IDLE, LOOKING, LOOKING_EACH, POLLING, SENDING, DEADLINES = 550, 1100, 120,
 local READING_BYTE, SENDING_BYTE = 0.2, 0.2
 -- To judge a message, by its kind, and to take in an event of the game's: any other, and those that take more.
 local JUDGING, JUDGE = 500, { seat = 4100, start = 4200, go = 1000, left = 1100, flood = 1300, host = 1100, dropped = 1100,
-  ["end"] = 1100, command = 750 }
+  ["end"] = 1100, command = 750, score = 1500 }
 -- (a battle of ours that begins: with eight players in a full room)
-local TAKING, TAKE = 1900, { starting = 10200 }
+local TAKING, TAKE = 1900, { starting = 9600 }
+-- Where Overdrives are shared too (lib/overdrive.lua), besides: seats that move, a menu point, a Start that goes to the game; and
+-- by itself, once a battle of ours has begun (send_start).
+local SCORED = { seat = 1900, menu = 1700, apply = 1500, start = 1600 }
 -- To hand the game a command whose turn is near; to ask it what a fiend of ours can do; and besides the deadlines, to give one
 -- player's seats away (the host's, one a frame), and to have a fiend of ours act on instinct.
 local PLAYING, ASKING, GIVING, ACTING = 700, 1100, 1500, 800
@@ -90,16 +98,19 @@ local MOST = 12000
 -- more than a frame in a room has.
 local OVER = 600
 
--- o.room: a lib/room.lua room. o.sync: ffxu.battle_sync, or nil. o.send(message): true when the link took it. o.clock():
--- milliseconds that only go up. o.up(): is the relay heard, now? o.say(text, told): tells the player; `told`: FFXU has done
--- it already, over the game. o.log(text). o.renew(): what this game can share is another now, and the room is to hear it.
--- o.pulse(id): any value that is another whenever something new came of a member. o.changed(room): something the battle's
--- window shows is another now; `room`: whether the room shares battles at all. o.names(): who is in the battle, as
--- { [actor slot] = name }.
+-- o.room: a lib/room.lua room. o.sync: ffxu.battle_sync, or nil. o.overdrives: ffxu.overdrive_sync, or nil.
+-- o.send(message): true when the link took it. o.clock(): milliseconds that only go up. o.up(): is the relay heard, now?
+-- o.say(text, told): tells the player; `told`: FFXU has done it already, over the game. o.log(text). o.renew(): what this game can
+-- share is another now, and the room is to hear it. o.pulse(id): any value that is another whenever something new came of a
+-- member. o.changed(room): something the battle's window shows is another now; `room`: whether the room shares battles at all.
+-- o.names(): who is in the battle, as { [actor slot] = name }. o.refused(why): the game was asked for a battle
+-- (ffxu.battle_sync.begin) and does not begin it. o.hold(): from now on we hold ffxu.battle_sync, whoever of the mod had it
+-- before.
 function battle.new(o)
-  local self = setmetatable({ room = o.room, sync = o.sync, send = o.send, now_ms = o.clock, up = o.up, say = o.say, log = o.log,
+  local self = setmetatable({ room = o.room, sync = o.sync, overdrive_sync = o.overdrives or nil, send = o.send,
+    now_ms = o.clock, up = o.up, say = o.say, log = o.log,
     pulse = o.pulse or function() end, changed = o.changed or function() end, renew = o.renew or function() end,
-    names = o.names or function() return {} end, counter = 0, host_waits = 0, asides = 0, modes = {} }, battle)
+    refused = o.refused or function() end, hold = o.hold or function() end, names = o.names or function() return {} end, counter = 0, host_waits = 0, asides = 0, modes = {} }, battle)
   -- (modes: those of the rooms whose battles this game can share)
   -- (host_waits: how many words on who hosts are not read yet, whatever the room's mode; asides: how many Starts were ever set
   -- aside, so that no two have the same number)
@@ -131,7 +142,25 @@ function battle:check(announce)
   local can, why = Proto.able(self.sync)
   self.announce, self.can, self.cannot = announce, can, why
   self.modes = { [battle.COOP] = can ~= nil or nil, [battle.FIENDS] = can and can.fiend_seats == true or nil }
-  Proto.advertise(announce, self.can)
+  -- (an Overdrive's score is made while it plays: with this only who commands the character plays it. Loaded when it is needed)
+  if can and can.overdrives == true and self.overdrive_sync then
+    self.od = self.od or require("lib.overdrive").new{ overdrive_sync = self.overdrive_sync, log = self.log,
+      changed = function() self.changed() end,
+      send = function(message) -- (in one row with the commands: a score never goes out before the command it is of)
+        self:post(message, #message.payload)
+        return true
+      end }
+  elseif self.od then
+    self.od:reset()
+    self.od = nil
+  end
+  -- Rally (lib/rally.lua): members who walk into the battle later, and their cry. No FFXU says that it can do either (mod API 61
+  -- refuses such a Start whole), so nothing of it is ever used so far, and nobody is told that we could.
+  self.rally = can and can.rally == true and self.sync.bring_in and require("lib.rally") or nil
+  self.cries = self.rally ~= nil and can.rally_call == true and self.sync.party ~= nil and self.sync.cheer ~= nil
+  self.sizes = { [HEAD + 13] = true, [HEAD + Proto.MOST] = true, [HEAD + Proto.MOST + 1] = self.cries or nil }
+  if self.od then for size in pairs(Proto.SCORES) do self.sizes[HEAD + size] = true end end
+  Proto.advertise(announce, self.can, self.od ~= nil)
   return self.cannot
 end
 
@@ -172,6 +201,7 @@ end
 
 function battle:close()
   self.room:listen(Proto.CHANNEL, nil)
+  if self.od then self.od:reset() end
   if self.held then
     if self.armed then self.sync.arm(nil) end
     self.sync.release()
@@ -204,13 +234,19 @@ function battle:role()
   if room.replaying then return nil end
   if room.pending then return nil, "The host is changing." end
   if room.host == 0 then return nil, "The room has no host: battles are not shared." end
-  local cues = self.can.hash_no_cues
+  local can, fiends = self.can, room.mode == battle.FIENDS
+  local cues = can.hash_no_cues
   for _, id in ipairs(room.order) do
     if id ~= room.me then
       local m = room.members[id]
-      local bar = Proto.bars(self.can, m, room.mode == battle.FIENDS)
-      if bar then return nil, "Battles are not shared: " .. bar .. ".", true end
-      cues = cues and m.ffxu.features.hash_no_cues
+      local said = m.ffxu
+      -- (who fits is asked once for what they announced and what we can do: a full room is looked at four times a second)
+      if not said or said.fits ~= can or fiends and not said.fits_fiends then
+        local bar = Proto.bars(can, m, fiends, self.od ~= nil)
+        if bar then return nil, "Battles are not shared: " .. bar .. ".", true end
+        said = m.ffxu
+      end
+      cues = cues and said.features.hash_no_cues
     end
   end
   self.no_cues = cues == true -- every game here can leave the cues out of its hash
@@ -267,6 +303,7 @@ function battle:look_around()
     if role and not self.held then
       ok, no = self.sync.acquire()
       self.held = ok == true
+      if ok then self.hold() end
     end
     if ok and self.held then ok, no = self.sync.arm(role, rules) end
     if ok then
@@ -278,6 +315,8 @@ function battle:look_around()
       self.held, self.armed, self.rules = false, nil, 0
     end
   end
+  -- (a host's battle has begun before we hear of it, and FFXU holds only the Overdrives of those that begin while it is asked to)
+  if self.od then self.od:standby(self.armed == "host") end
   if why ~= self.why then
     self.why, self.why_ms = why, barred and self.ms or nil
     self.changed(true)
@@ -298,6 +337,14 @@ end
 
 function battle:tell(target, m)
   local payload, why = Proto.encode(m)
+  local b = self.now
+  if payload and b and b.calls and m.kind == "command" then -- (a cry that waits goes with our next command)
+    local caller = b.calls:carry(m.actor)
+    if caller then
+      payload = self.rally.add_caller(payload, caller)
+      b.calls:apply(caller)
+    end
+  end
   local message = payload and self.room:relay(Proto.CHANNEL, target, 0, payload)
   if message then return self:post(message) end
   self.log("a battle message was not sent: " .. tostring(why or "no room"))
@@ -320,13 +367,13 @@ end
 -- length, while no Start can count: the host is not heard, or it has said Go in the battle that we are in and not End yet. All
 -- games in the battle have both words at the same place of the relay's order: so they leave out the same ones, and nobody's
 -- count (lets_in) is another one here than there.
-local SHORT, NONE = { [HEAD + 13] = true, [HEAD + Proto.MOST] = true }, {}
+local NONE = {}
 function battle:listen()
   local room, b, last = self.room, self.now, self.last
   if not self.ear or not room.members then return end
   self.long = self.host_waits > 0
     or not self.deaf[room.host] and not (self.fighting and (b or self.next or self.coming))
-  self.ear.sizes = (b or self.next or self.starts > 0 or last and not last.done) and SHORT or NONE
+  self.ear.sizes = (b or self.next or self.starts > 0 or last and not last.done) and self.sizes or NONE
   if self.host_waits > 0 then self.ear.ids = nil return end
   local ids = {}
   if self.starts > 0 or self.next or b and not b.go then
@@ -359,8 +406,8 @@ end
 
 -- Looks at a message of the battle channel as it comes (lib/room.lua's listen(), which has looked at its length and at who
 -- may say something): true when it may wait to be read; then also whether it was asked anew who is heard. For a long one
--- (set_aside) the bytes of the relay's clock come along: a look at it costs by its length.
-function battle:lets_in(id, body, start, a, b, c)
+-- (set_aside) the bytes of the relay's clock come along, since a look at it costs by its length, and for how many it counts.
+function battle:lets_in(id, body, start, a, b, c, counts)
   if id == self.room.me then -- (our own word comes back: we act on it only then, and count anew where the others do)
     local go = id == self.room.host and #body == HEAD + 13 and body:unicode(HEAD + 1) == 3
     if go then
@@ -377,7 +424,7 @@ function battle:lets_in(id, body, start, a, b, c)
     said = { window = window, n = 0 }
     self.said[id] = said
   end
-  said.n = said.n + (start and START or 1)
+  said.n = said.n + (start and START or counts or 1)
   if said.n > SAID then
     self.deaf[id] = self.now_ms()
     self:listen()
@@ -408,10 +455,14 @@ function battle:hears(id) return not self.deaf[id] and (not self.ear.ids or self
 -- heard.)
 battle.LONGEST, battle.CHANNEL = HEAD + Proto.START_MOST, Proto.CHANNEL
 function battle:set_aside(body, from)
+  -- (dear for what it is, so it asks in the order of what comes most: a flood brings forty of these a frame)
   local h = { body:unicode(1, HEAD + 10) }
-  if h[HEAD + 1] ~= 1 or #body < HEAD + SMALLEST_START then
-    -- (it counts like any other message: it costs more than most, and who sends many is soon not heard any more)
-    local _, longer = self:lets_in(from, body, false, h[CLOCK], h[CLOCK + 1], h[CLOCK + 2])
+  local kind = h[HEAD + 1]
+  if kind ~= 1 or #body < HEAD + SMALLEST_START then
+    -- (the score of Wakka's reels is as long as the least of Starts, and counts like any short message)
+    local reel = kind == REEL and #body == HEAD + REEL_BYTES
+    local good, longer = self:lets_in(from, body, false, h[CLOCK], h[CLOCK + 1], h[CLOCK + 2], reel and 1 or ODD)
+    if good and reel and self.ear.sizes[#body] then return body end
     return nil, longer
   end
   local function u32(at) return h[at] + h[at + 1] * 0x100 + h[at + 2] * 0x10000 + h[at + 3] * 0x1000000 end
@@ -482,7 +533,14 @@ function battle:heard(member, payload)
     local n = r:u32()
     m.n, m.whole, self.aside[n] = n, self.aside[n], nil
     if not m.whole then m = nil end
-  else m = Proto.decode(payload) end
+  elseif self.cries and #payload == 13 and payload:unicode() == 14 then
+    m = { kind = "call", battle = bytes.reader(payload:sub(2, 5)):u32(), body = payload }
+  else
+    local caller
+    if self.cries and #payload == Proto.MOST + 1 then payload, caller = self.rally.take_caller(payload, true) end
+    m = Proto.decode(payload)
+    if m then m.caller = caller end
+  end
   if not m then return end
   self.alive[member.id] = self.ms
   self:put(member.id, m)
@@ -508,6 +566,7 @@ function battle:judge(from, m)
   if m.kind == "host" then
     if now and now.host ~= from or next and next.host ~= from then self:alone("the host is gone") end
   elseif m.kind == "left" then
+    if now and now.calls then now.calls:on_left(from) end
     if now then self:departed(now, from) end -- (of the next battle's players read_start() asks who is still here)
   elseif m.kind == "flood" then self:flooded(from)
   else
@@ -537,10 +596,12 @@ end
 -- What to judge a message will cost, and to take an event in. (A Seat looks through what waits for the monsters: chosen.)
 function battle:judging(said)
   local kind, b = said[2].kind, self.now
-  return (JUDGE[kind] or JUDGING) + (kind == "seat" and b and b.choices * CHOICE_EACH or 0)
+  local cost = JUDGE[kind] or JUDGING
+  if kind == "seat" then cost = cost + (b and b.choices * CHOICE_EACH or 0) + (self.od and SCORED.seat or 0) end
+  return cost
 end
 function battle:taking(e)
-  local cost, b = TAKE[e.kind] or TAKING, self.now
+  local cost, b = (TAKE[e.kind] or TAKING) + (self.od and SCORED[e.kind] or 0), self.now
   if b and (e.kind == "turn" or e.kind == "menu" or e.kind == "loaded") then
     local from = e.turn or b.turn
     for turn = from, from + NEAR do if b.held[turn] then cost = cost + #b.held[turn] * HELD_EACH end end
@@ -607,6 +668,17 @@ function battle:seat_game(b, up)
   self.sync.set_seats(b.here)
 end
 
+-- Whose Overdrives are whose, for FFXU: before a guest's game begins the battle, and once a host's has. True, or false and why
+-- they are not shared here: then the battle is not either, since the others would wait for scores that never come, or we.
+function battle:score(b)
+  if not self.od then return true end
+  return self.od:on_battle_start(b.id, self.room.me, b.seats, b.seats.take_turns, b.host)
+end
+
+-- A battle is over here, or shared no more, however that came: FFXU is to let go of its Overdrives, which it does not by itself.
+-- (A host that stands by asks for those of its next one.)
+function battle:scored() if self.od then self.od:on_battle_end(true) end end
+
 -- Our own game, the host's, has begun a battle and holds it: the others are told all they need to play the same one.
 function battle:begins()
   local room, seats, body, id = self.room, nil, nil, nil
@@ -638,10 +710,28 @@ function battle:begins()
   self.now = b
   self:listen()
   self:seat_game(b)
-  self:context(id)
-  self:post(room:relay(Proto.CHANNEL, OTHERS, 0, body), #body)
-  self.log(string.format("battle %08x: shared with %d", id, #others))
+  b.unsent = { body, #others }
   self.changed()
+end
+
+-- The Start of our battle goes out, once FFXU has said that its Overdrives are shared: in a step of its own, since a slow game in
+-- a full room has no frame for both. Nothing else is said of the battle before.
+function battle:send_start(b)
+  local body, others = b.unsent[1], b.unsent[2]
+  b.unsent = nil
+  local ok, no = self:score(b)
+  if not ok then
+    local why = "its Overdrives cannot be shared: " .. tostring(no)
+    self.now = nil
+    self:scored()
+    self:listen()
+    self.sync.abort(why)
+    self.say("This battle is yours alone: " .. why .. ".", true)
+    return self.changed()
+  end
+  self:context(b.id)
+  self:post(self.room:relay(Proto.CHANNEL, OTHERS, 0, body), #body)
+  self.log(string.format("battle %08x: shared with %d", b.id, others))
 end
 
 -- One of the Starts that were let in is dealt with.
@@ -670,7 +760,12 @@ end
 -- Says that we do not play a battle that never began here. It is forgotten.
 function battle:refuse(b, reason)
   self:tell(EVERYONE, { kind = "dropped", battle = b.id, reason = reason, detail = 0 })
-  if self.next == b then self.next = nil elseif self.now == b then self.now = nil self:follow() end
+  if self.next == b then self.next = nil
+  elseif self.now == b then
+    self.now = nil
+    self:scored()
+    self:follow()
+  end
   self:listen()
 end
 
@@ -682,16 +777,23 @@ function battle:read_start(b)
   local body = r:bytes(r:left())
   b.whole, b.body, self.settled = nil, body, false
   local s, why = self.sync.read_start(body)
-  local seats
+  local seats, plan
   if s then
     local flags, rules = s.flags or 0, s.rules or 0
     if s.battle ~= b.id then why = "it is another battle's"
     elseif s.playable == false then why = s.why or "this game does not play by its rules"
-    elseif bit32.band(flags, bit32.bnot(Proto.FLAGS)) ~= 0 then why = "it has rules this version does not play"
-    elseif bit32.band(rules, bit32.bnot(Proto.RULES)) ~= 0 then why = "it has rules this version does not play"
+    elseif bit32.band(flags, bit32.bnot(Proto.FLAGS + (self.rally and Proto.RALLY or 0))) ~= 0
+      or bit32.band(rules, bit32.bnot(Proto.RULES + (self.cries and Proto.RALLY_CALL or 0))) ~= 0 then
+      why = "it has rules this version does not play"
     elseif bit32.band(rules, Proto.PARITY1 + Proto.PARITY2) ~= Proto.PARITY1 + Proto.PARITY2 then
       why = "it lacks the rules that keep the games equal"
     else seats, why = Seats.new(s.seats, bit32.band(flags, Proto.TAKE_TURNS) ~= 0, self.can.fiend_seats == true) end
+    if seats and bit32.band(flags, Proto.RALLY) ~= 0 then -- (FFXU's reader lets plans through that no host makes)
+      plan = { front = s.front, late = s.late }
+      local ok, bad = self.rally.encode_plan(plan)
+      if self.room.mode ~= battle.COOP then ok, bad = nil, "only Co-op has members who come later" end
+      if not ok then seats, why = nil, bad end
+    end
   end
   if not seats then
     self.log(string.format("battle %08x is not played here: %s", b.id, tostring(why)))
@@ -699,6 +801,15 @@ function battle:read_start(b)
     return self.say("No shared battle: " .. tostring(why) .. ".")
   end
   seat(self, b, seats)
+  if plan then
+    b.arrivals, b.menus = self.rally.arrivals.new{ bring_in = self.sync.bring_in, log = self.log }, 0
+    b.arrivals:begin(plan, seats)
+    if bit32.band(s.rules, Proto.RALLY_CALL) ~= 0 then
+      b.calls, b.callers = self.rally.calls.new{ arrivals = b.arrivals, party = self.sync.party, cheer = self.sync.cheer,
+        log = self.log, send = function(message) self:post(message) return true end }, {}
+      b.calls:begin(b.id, true, plan, seats)
+    end
+  end
   -- (a player who is not here went while the Start was on its way)
   for id in pairs(b.players) do
     if not self.room.members[id] then self:departed(b, id) end
@@ -709,6 +820,11 @@ end
 -- `fault` why not. What it refuses at once is asked again for a while: the last battle may not be over there.
 function battle:apply(b)
   b.again = self.ms + AGAIN_MS
+  local shared, no = self:score(b)
+  if not shared then
+    self:refuse(b, Proto.REFUSED)
+    return self.say("No shared battle: its Overdrives cannot be shared: " .. tostring(no) .. ".")
+  end
   self:seat_game(b) -- the game asks for them first
   local ok, why = self.sync.apply_start(b.body)
   b.busy = not ok and tostring(why) or nil
@@ -768,6 +884,8 @@ function battle:play(b, m, own)
     else ok, why = self.sync.plain(m.turn, m.actor, options) end
   else
     if b.up and b.seats:round(m.actor) then self:seat_game(b) end
+    if self.od and m.from then self.od:on_command(m.actor, m.from) end
+    if m.caller and b.calls and stands_at(b.wait, m) then b.calls:apply(m.caller) end
     -- (a character is ours whose last player chose before the seat came to us)
     ok, why = self.sync.command(m.turn, m.actor, m.block, m.gil, b.here[m.actor] == "local" and OWN or nil)
   end
@@ -783,6 +901,7 @@ function battle:play(b, m, own)
   else
     local k = key(m.turn, m.actor)
     b.given[k] = (b.given[k] or 0) + 1
+    if b.calls and not m.places then b.callers[k] = b.callers[k] or m.caller end -- (it counts when the battle comes to that turn)
   end
   return true
 end
@@ -901,6 +1020,7 @@ function event.starting(self, b, e)
   if self.armed ~= "host" then
     if b and b.applied and e.battle == b.id then
       b.taken, b.taken_ms = true, self.ms
+      self:score(b) -- (a battle of our own may have come between: now FFXU knows which one is meant)
       self.changed()
     end
     return
@@ -920,14 +1040,25 @@ end
 function event.menu(self, b, e)
   local who = b.seats:point(e.turn, e.actor)
   b.turn = math.max(b.turn, e.turn)
+  -- (every menu of the party's counts, the one after a Switch too)
+  if b.arrivals and e.actor <= Proto.PARTY_LAST then
+    b.menus = b.menus + 1
+    b.arrivals:on_turn(b.menus)
+  end
   if b.seats:round(e.actor) then
+    if self.od then self.od:on_turn(who) end
     local m = kept(b, e.turn, e.actor)
+    if m and m.caller and b.calls then b.calls:apply(m.caller) end
     if m and self:play(b, m) then return end
   else
     -- the game has a command for it already, from who had the seat before: it uses that one
     local k = key(e.turn, e.actor)
     if b.given[k] then
       b.given[k] = b.given[k] > 1 and b.given[k] - 1 or nil
+      if b.calls and b.callers[k] then
+        b.calls:apply(b.callers[k])
+        b.callers[k] = nil
+      end
       return
     end
     if who == 0 then
@@ -1010,10 +1141,17 @@ function event.ended(self, b, e)
   self.last = { id = b.id, host = b.host, hash = hash, turn = b.turn, ms = self.ms,
     done = b.host == self.room.me or result == Proto.ABORTED or b.over ~= nil }
   self.now = nil
+  self:scored() -- (FFXU has told all of them: tick())
   self:follow()
   self:listen()
   self.changed()
 end
+
+-- What FFXU has to tell besides once it can do Rally: a character was switched in, an aeon took the party's place or went. Both
+-- have to come before the menu that follows. (And it has to ask, in the step the party falls in, whether somebody is still on the
+-- way: arrivals:should_veto_wipe and rescue. An event comes too late for that, so there is nothing here for it.)
+function event.switched(_, b, e) if b.arrivals then b.arrivals:on_switched_in(e.actor) end end
+function event.aeon(_, b, e) if b.arrivals then b.arrivals:on_aeon(e.out == true) end end
 
 -- A guest's own save is back, with what it won.
 function event.restored(self, _, e)
@@ -1028,6 +1166,7 @@ end
 
 function battle:event(e)
   local kind = e.kind
+  if kind == "refused" then return self.refused(e.why) end
   local f, b = event[kind], self.now
   if not f then return end
   -- what is still told of a battle that is no more ours (a fault follows every abort)
@@ -1063,8 +1202,18 @@ function hear.command(self, b, from, m)
   end
   counts[from] = (counts[from] or 0) + 1
   if counts[from] > MOST_A_TURN then return end
+  m.from = from
+  if m.caller and b.calls then b.calls:carried(m.caller) end
   self:give(b, m, b.seats:round(m.actor) and b.seats:places(from) or nil)
 end
+
+-- How an Overdrive went that another player played. (Whether it counts goes by who commands the character: lib/overdrive.lua.)
+function hear.score(self, b, from, m)
+  if self.od and b.go then self.od:on_wire(from, m.body) end
+end
+
+-- A member who is still on the way cries out.
+function hear.call(_, b, from, m) if b.calls and b.go then b.calls:on_wire(from, m.body) end end
 
 function hear.hash(self, b, from, m)
   -- the host is past the turn we last chose for, so our choice came before anything it says from here on
@@ -1110,6 +1259,8 @@ function hear.seat(self, b, from, m)
   local n, freed = b.seats:move(m.from, m.to)
   b.gone[m.from], b.holds[m.from], b.rows = nil, nil, nil
   if n > freed then b.holds[m.to] = true end
+  if self.od then self.od:on_seats_changed(b.seats, b.host) end
+  if b.arrivals then b.arrivals:on_seat(m.from, m.to) end
   if m.from ~= me then b.ledger:forget(m.from) end
   self:listen()
   if n == 0 then return end
@@ -1195,18 +1346,22 @@ end
 -- (It tells the player so by itself, and why.)
 function battle:alone(why)
   local b = self.now
-  if b and b.host == self.room.me then self:context(nil) end
+  if b and b.host == self.room.me and not b.unsent then self:context(nil) end
   if self.next and self.room:joined() then self:refuse(self.next, Proto.LATE) end
   self.now, self.next = nil, nil
+  self:scored()
   self:listen()
-  if b and b.applied then self.sync.abort(why) end
+  if b and b.applied then
+    self.sync.abort(why)
+    if b.arrivals then b.arrivals:go_alone() end
+  end
   self.say((b and b.taken and "You play on alone: " or "No shared battle: ") .. why .. ".", b ~= nil and b.applied == true)
   self.changed()
 end
 
 -- We leave it, and say so. The host leaves for all.
 function battle:quit(b, reason, why)
-  if self.room:joined() then
+  if self.room:joined() and not b.unsent then
     if b.host == self.room.me then self:tell(OTHERS, { kind = "end", battle = b.id, result = Proto.ABORTED, hash = 0 })
     else self:tell(EVERYONE, { kind = "dropped", battle = b.id, reason = reason, detail = 0 }) end
   end
@@ -1290,12 +1445,13 @@ function battle:view()
     b.rows = b.rows or rows(self, b)
     v.players = b.rows
   end
-  local wait, split = b.wait, b.ledger.split
+  local wait, split, up = b.wait, b.ledger.split, self.od and self.od.waiting_for_overdrive
   if not b.taken then v.text = "Joining the battle..."
   elseif not b.loaded then v.text = "Loading the battle..."
   elseif not b.go then
     local first = b.barrier and b.barrier.missing[1]
     v.text = "Waiting for " .. (first and b.names[first] or "the others") .. "..."
+  elseif up then v.text = up.remote and (b.names[up.owner_id] or "Somebody") .. " plays an Overdrive" or "Your Overdrive"
   elseif wait then
     if wait.actor > Proto.PARTY_LAST and not wait.name then wait.name = self.names()[wait.actor] or "a fiend" end
     v.mine = wait.who == me
@@ -1388,7 +1544,7 @@ end
 
 -- What to read a Start, or to hand it to the game, will cost.
 function battle:start_price(b)
-  if b.seats then return APPLYING + #b.body * READING_BYTE / 2 end
+  if b.seats then return APPLYING + (self.od and SCORED.apply or 0) + #b.body * READING_BYTE / 2 end
   return READING + #b.whole * READING_BYTE
 end
 
@@ -1427,10 +1583,15 @@ function battle:needs(now)
       n = n + self:start_price(b)
     end
     if b.near[1] or b.free then n = n + PLAYING end
+    if b.unsent and self.od then n = n + SCORED.start end
     if b.wait and b.wait.asks then n = n + ASKING end
   end
   if said then n = n + self:judging(said) end
   if self.held then n = n + POLLING end
+  if self.od then
+    self.od_looked = self.od:look()
+    n = n + self.od_looked + self.od:price()
+  end
   if done and not (unread and self.settling) then n = n + self:taking(done) end
   if first then n = n + first.cost end
   if done or said or b and b.near[1] then n = n + OVER end
@@ -1498,8 +1659,26 @@ function battle:tick(now, work, most)
     local cost = self:taking(e)
     if work + cost > most or waits and e.kind == "starting" and self.armed == "host" then break end
     if e.kind == "menu" and self.now and self.now.near[1] then break end -- (is there a command for it?)
+    if e.kind == "ended" and self.od and not self.od:told_all() then break end -- (our last score is for the others)
     work, self.event_at = work + cost, self.event_at + 1
     self:event(e)
+  end
+  local od = self.od
+  if od then work = work + (self.od_looked or 0) end
+  b = self.now
+  if b and b.unsent and work + (od and SCORED.start or 0) <= most then
+    work = work + (od and SCORED.start or 0)
+    self:send_start(b)
+  end
+  if od then
+    local cost = od:price()
+    if cost > 0 and work + cost <= most then
+      work = work + cost
+      od:tick(od.A_FRAME)
+    end
+    b = self.now
+    -- (FFXU let go of them: our game plays the others' from here on, and they would wait for ours)
+    if b and od.off and od.battle == b.id then self:quit(b, Proto.LEFT, "its Overdrives are not shared any more: " .. od.off) end
   end
   b = self.now
   if self.next and self.ms - self.next.since > APPLY_MS then self:refuse(self.next, Proto.LATE) end -- nobody waits longer
@@ -1513,7 +1692,7 @@ function battle:tick(now, work, most)
     end
   end
   b = self.now
-  local price = b and b.seats and not self:first() and self:looks_at_deadlines(now) and self:deadlines_price(b)
+  local price = b and b.seats and not b.unsent and not self:first() and self:looks_at_deadlines(now) and self:deadlines_price(b)
   if price and work + price <= most then
     work, self.deadlines_ms = work + price, now + JAMMED_DEADLINES_MS
     local turn, actor = b.timer:due(self.ms)

@@ -232,8 +232,7 @@ namespace FFXU.Tests
                 }
                 Host.BeginFrame();
                 Host.PollNet();
-                Host.Fire(ModEvent.Frame, 0.016);
-                MostSteps = Math.Max(MostSteps, Mod.Budget.Steps);
+                MostSteps = Math.Max(MostSteps, ModFrames.Fire(Host, Mod));
                 Assert.That(Mod.Running, Is.True, Mod.Error);
             }
 
@@ -695,12 +694,12 @@ during, after = lobby:typing(7999), lobby:typing(8000)
                     p.Host.BeginFrame();
                     int before = GC.CollectionCount(0);
                     clock.Restart();
-                    p.Host.Fire(ModEvent.Frame, 0.016);
+                    long steps = ModFrames.Fire(p.Host, p.Mod);
                     times.Add(clock.Elapsed.TotalMilliseconds);
                     if (GC.CollectionCount(0) != before) collections++;
                     else worstOfTheRest = Math.Max(worstOfTheRest, times[times.Count - 1]);
-                    most = Math.Max(most, p.Mod.Budget.Steps);
-                    all += p.Mod.Budget.Steps;
+                    most = Math.Max(most, steps);
+                    all += steps;
                     Assert.That(p.Mod.Running, Is.True, p.Mod.Error);
                 }
             }
