@@ -17,6 +17,10 @@ namespace FFXU.Tests.EditMode
     /// starved box more than the loop, its threads waiting for one another's time slices. Measured with the editor on
     /// two cores shared with four busy loops: the loop 2.1x slower, a cloth cut settle 4.5x (its ratio 2.1x), a
     /// cloth frame 4.7x (its ratio 1.5x). Limits leave that room.</para>
+    /// <para>Nor a thread that is kept off its processor for part of a block: the loop is a few ms and can fall whole into
+    /// the thread's time slice while the longer work beside it cannot (release 294: a cloth frame at 0.51 against 0.50).
+    /// Work that can run on the calling thread alone is timed with <see cref="LeastCpu"/>, which counts only the time the
+    /// thread ran.</para>
     /// </summary>
     internal static class LoadFreeTiming
     {
@@ -63,7 +67,27 @@ namespace FFXU.Tests.EditMode
         /// Both of the above at once, for a check: each block is made ready by <paramref name="prepare"/> (null for
         /// none), timed beside the machine's reading from <paramref name="machineNow"/>.
         /// </summary>
-        internal static Block Least(Action prepare, Action work, int blocks, Func<double> machineNow)
+        internal static Block Least(Action prepare, Action work, int blocks, Func<double> machineNow) =>
+            Least(prepare, work, blocks, machineNow, WallMs);
+
+        /// <summary>
+        /// As <see cref="Least(Action, int)"/>, with the work and the loop both in this thread's own CPU time: the time
+        /// another job had the processor is in neither. All of the work has to run on the calling thread (a job through its
+        /// <c>Run</c>, not scheduled): what other threads do for it is not counted. Main thread only; where the platform has
+        /// no such clock (not Linux) it is the wall clock.
+        /// </summary>
+        internal static Block LeastCpu(Action work, int blocks = 5) =>
+            Least(null, work, blocks, () => LoopMs(CpuMs), CpuMs);
+
+        private static double WallMs() => Stopwatch.GetTimestamp() * 1000.0 / Stopwatch.Frequency;
+
+        private static double CpuMs()
+        {
+            long ns = FFXU.Runtime.BoxHold.Take().ThreadNs;
+            return ns > 0 ? ns / 1e6 : WallMs();
+        }
+
+        private static Block Least(Action prepare, Action work, int blocks, Func<double> machineNow, Func<double> clock)
         {
             machineNow();
             Block least = new Block(double.MaxValue, 1);
@@ -71,9 +95,9 @@ namespace FFXU.Tests.EditMode
             {
                 prepare?.Invoke();
                 double before = machineNow();
-                var sw = Stopwatch.StartNew();
+                double from = clock();
                 work();
-                double ms = sw.Elapsed.TotalMilliseconds;
+                double ms = clock() - from;
                 double machine = Math.Min(before, machineNow());
                 if (ms / machine < least.Ratio) least = new Block(ms, machine);
             }
@@ -81,11 +105,13 @@ namespace FFXU.Tests.EditMode
         }
 
         /// <summary>The machine's speed now: the ms of the fixed float loop on this thread.</summary>
-        internal static double MachineMs()
+        internal static double MachineMs() => LoopMs(WallMs);
+
+        private static double LoopMs(Func<double> clock)
         {
             var values = ProbeValues;
             double sum = 0;
-            var sw = Stopwatch.StartNew();
+            double from = clock();
             for (int r = 0; r < ProbeRounds; r++)
                 for (int i = 0; i < values.Length; i++)
                 {
@@ -93,7 +119,7 @@ namespace FFXU.Tests.EditMode
                     sum += v * v + Math.Sqrt(v + r);
                 }
             _sink += sum;
-            return sw.Elapsed.TotalMilliseconds;
+            return clock() - from;
         }
 
         private static float[] MakeProbeValues()

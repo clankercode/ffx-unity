@@ -42,6 +42,17 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void CpuTimeLeavesOutWhatTheThreadDidNotRun()
+        {
+            if (UnityEngine.Application.platform != UnityEngine.RuntimePlatform.LinuxEditor)
+                Assert.Ignore("the thread's own clock is read on Linux only");
+            var idle = LoadFreeTiming.LeastCpu(() => Thread.Sleep(250), blocks: 1);
+            Assert.That(idle.WorkMs, Is.LessThan(125), "a thread that is off its processor costs nothing");
+            var busy = LoadFreeTiming.LeastCpu(() => { for (int i = 0; i < 4; i++) LoadFreeTiming.MachineMs(); });
+            Assert.That(busy.Ratio, Is.GreaterThan(2), "four runs of the loop are work, whatever the clock");
+        }
+
+        [Test]
         public void TheMachineLoopMeasuresSomething()
         {
             double loop = LoadFreeTiming.MachineMs();

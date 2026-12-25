@@ -353,6 +353,7 @@ namespace FFXU.Runtime.AirshipMapLooks
                     s.ConfirmKey();
                 }
                 double picked = Now;
+                var steps = AirshipCursorSteps.Now(host.Game);
                 if (flow.Phase != BoardPhase.Driving && flow.Phase != BoardPhase.GameAsks)
                 {
                     Finish(false, $"the board refused the pick of {name} (dest {dest}): phase={flow.Phase} {flow.LastRefusal}");
@@ -361,22 +362,14 @@ namespace FFXU.Runtime.AirshipMapLooks
                 if (flow.TargetDest != dest) { Finish(false, $"the board drives to destination {flow.TargetDest}, the pick was {dest}"); yield break; }
 
                 // the drive: the screen holds still on the pick (a step does nothing), and the game asks about that row.
-                // The row Confirm went in on is the list's read up to the frame the board confirms (the first frame seen
-                // in GameAsks: the board ticks before this test in the same frame). After Confirm the script readies its
-                // question on the same cursor variables, and for a frame or two before the question shows the read is row
-                // 0 of the list's length (board4: "destination 16" after a confirm on row 5), so later reads say nothing.
+                // The row Confirm went in on is the one the game's question is about (its own variable; the list's cursor
+                // never shows it when the selection and the Confirm are one step).
                 double limit = Now + NavMapBoardFlow.DriveBoundSeconds(first.LastRow) + NavMapBoardFlow.AskWaitSeconds + 3.0;
-                NavMapRead listRead = Read();
-                bool lockChecked = false, confirmSeen = false;
+                bool lockChecked = false;
                 while (Now < limit && !(flow.Phase == BoardPhase.GameAsks && Facts().AskShown)
                        && !(flow.Phase != BoardPhase.Driving && flow.Phase != BoardPhase.GameAsks))
                 {
                     yield return null;
-                    if (!confirmSeen && (flow.Phase == BoardPhase.Driving || flow.Phase == BoardPhase.GameAsks))
-                    {
-                        if (Read() is { Active: true } r && r.LastRow == first.LastRow) listRead = r;
-                        confirmSeen = flow.Phase == BoardPhase.GameAsks;
-                    }
                     if (!lockChecked && flow.Phase == BoardPhase.Driving && ours.IsOpen)
                     {
                         lockChecked = true;
@@ -388,14 +381,15 @@ namespace FFXU.Runtime.AirshipMapLooks
                 }
                 if (!(flow.Phase == BoardPhase.GameAsks && Facts().AskShown))
                 {
-                    Finish(false, $"{name} (dest {dest}): the game never asked; phase={flow.Phase} refusal='{flow.LastRefusal}' "
-                        + $"list row={listRead.Row} dest={listRead.DestId}");
+                    Finish(false, $"{name} (dest {dest}): the game never asked; phase={flow.Phase} refusal='{flow.LastRefusal}'");
                     yield break;
                 }
-                if (listRead.DestId != dest) { Finish(false, $"{name}: Confirm went in on destination {listRead.DestId}, the pick was {dest}"); yield break; }
+                double took = Now - picked;
+                string wrong = steps.Wrong(host.Game, row, out string counted);
+                if (wrong.Length > 0) { Finish(false, $"{name} (dest {dest}): {wrong}"); yield break; }
                 if (ours.IsOpen) { Finish(false, "our screen stayed open over the game's question"); yield break; }
-                Say(string.Format(CultureInfo.InvariantCulture, "{0}: {1} (row {2}, dest {3}, {4}) asked after {5:F2}s",
-                    take, name, row, dest, place >= 0 ? "pointer" : "keys", Now - picked));
+                Say(string.Format(CultureInfo.InvariantCulture, "{0}: {1} (row {2}, dest {3}, {4}) asked after {5:F2}s; {6}",
+                    take, name, row, dest, place >= 0 ? "pointer" : "keys", took, counted));
                 asked++;
                 if (!shotAsk)
                 {

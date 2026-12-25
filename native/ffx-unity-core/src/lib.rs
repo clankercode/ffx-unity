@@ -36,11 +36,13 @@ mod file_mods; // lane B134 (enemy-editor): boot-time file mods and live file ov
 mod test_support; // lane B138: game-gated tests print a SKIP line tools/native.sh counts
 mod shatter; // lane B23 (screen-passes)
 mod entry; // lane B512 (battle-entry-effect): the story battles' entry effect
+mod encounter_gate; // lane B614 (mp-encounters): random battles as a mod may steer them
 mod encounters;
 mod esc;
 mod flash;
 mod fmod_trace;
 mod cursor_sound; // lane B476 (menu-cursor-sound): the game's cursor sound, one per move the player makes
+mod menu_select; // lane menu-instant-select: a game menu's cursor put on a row in one step
 mod formation; // lane B117 (formation): Triangle-menu Formation page state
 mod blitz; // lane B154 (blitz-ui): blitzball match state
 mod blitz_scorers; // lane B384 (blitz-top-scorers): league & tournament top scorers

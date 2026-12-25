@@ -100,5 +100,10 @@ int ffxu_c_smoke(void) {
     if (ffxu_save_editor_state(NULL, "party", buf, sizeof buf) != -1) return 45;
     if (ffxu_save_editor_apply(NULL, "{\"op\":\"set_party_join\",\"chr\":0,\"can_join\":true}") != 0) return 46;
     if (ffxu_save_editor_result(NULL, 1, buf, sizeof buf) != -1) return 47;
+    /* lane menu-instant-select: no game, no menu, nothing selected */
+    ffxu_game_menu menu = { 9, 9, 9, 9, 9, 9, 9 };
+    if (sizeof menu != 28 || ffxu_game_menu_state(NULL, &menu) != 0 || menu.kind != FFXU_GAME_MENU_NONE) return 48;
+    if (ffxu_game_menu_select(NULL, FFXU_GAME_MENU_AIRSHIP_LIST, 1, 1) != 0) return 49;
+    if (ffxu_game_menu_select_result(NULL, 1, buf, sizeof buf) != -2) return 50;
     return 0;
 }

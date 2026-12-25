@@ -22,9 +22,14 @@ namespace FFXU.Runtime.AirshipMap
 
         internal static int DestId { get; private set; }
 
+        /// <summary>The screen's list window: its first row and how many it shows; <see cref="Visible"/> 0 when not said.</summary>
+        internal static int Top { get; private set; }
+
+        internal static int Visible { get; private set; }
+
         /// <summary>The screen's cursor is on <paramref name="row"/> of a list of <paramref name="count"/> rows, naming
         /// destination <paramref name="destId"/>. A row or id out of range clears instead (no half-true answer).</summary>
-        internal static void Publish(int row, int count, int destId)
+        internal static void Publish(int row, int count, int destId, int top = 0, int visible = 0)
         {
             if (row < 0 || row >= count || destId < 1 || destId > NavMapDestinations.Count)
             {
@@ -35,12 +40,14 @@ namespace FFXU.Runtime.AirshipMap
             Row = row;
             LastRow = count - 1;
             DestId = destId;
+            Top = Math.Max(0, top);
+            Visible = Math.Max(0, visible);
         }
 
         internal static void Clear()
         {
             Active = false;
-            Row = LastRow = DestId = 0;
+            Row = LastRow = DestId = Top = Visible = 0;
         }
 
         /// <summary>

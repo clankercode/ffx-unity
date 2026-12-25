@@ -1522,6 +1522,22 @@ impl Importer {
             .cloned()
     }
 
+    /// Lane B614: each entrance's map index in map `map`'s own event script ([`maps::entrance_maps`]); empty without
+    /// the event, its script or its table.
+    #[must_use]
+    pub fn room_entrances(&self, map: u16) -> Vec<u16> {
+        let Some(name) = self.event_name(map).map(|n| n.to_ascii_lowercase()) else {
+            return Vec::new();
+        };
+        let Some(area) = name.get(..2) else {
+            return Vec::new();
+        };
+        self.read(&format!("ffx_ps2/ffx/master/jppc/event/obj/{area}/{name}/{name}.ebp"))
+            .ok()
+            .and_then(|b| maps::entrance_maps(&b))
+            .unwrap_or_default()
+    }
+
     /// The maps (and entrances) map `map`'s event script jumps to with
     /// constant arguments ([`exits::exits`]): where the player most likely
     /// goes next. Empty without the event or its script.

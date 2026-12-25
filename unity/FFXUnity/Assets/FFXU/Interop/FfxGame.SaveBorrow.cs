@@ -27,7 +27,9 @@ namespace FFXU.Interop
 
         /// <summary>Asks for <paramref name="block"/> (exactly <see cref="SaveBorrow.BlockSize"/> bytes) as the live
         /// save block from the next frame boundary. The outcome is in <see cref="RequestResults"/> ("save borrow: ..."
-        /// or "err save borrow ..."). False with the reason in <paramref name="error"/> when it was not queued.</summary>
+        /// or "err save borrow ...") and in <see cref="TakeSaveBorrowEvents"/>. Wait for <see cref="SaveBorrowed"/>
+        /// before asking for a battle or a battle party: such a request can overtake this one. False with the reason in
+        /// <paramref name="error"/> when it was not queued.</summary>
         public bool RequestSaveBorrow(byte[]? block, SaveBorrowKeep keep, out string? error)
         {
             error = SaveBorrow.CheckBlock(block);
@@ -43,7 +45,8 @@ namespace FFXU.Interop
             ffxu_save_borrow_commanded(_game, (uint)(characters & 0x7f)) == 1;
 
         /// <summary>Asks for the player's own block back without spoils: at the next boundary, or once a running battle
-        /// is over and every game menu is closed (saves stay refused until then). For a lost connection, or a mod switched off or reloaded.</summary>
+        /// is over and every game menu is closed (saves stay refused until then). For a lost connection, or a mod switched off or reloaded.
+        /// After the battle's end it changes nothing: the block goes back by itself, with what was won.</summary>
         public bool RequestSaveAbort() => ffxu_request_save_abort(_game) == 1;
 
         /// <summary>As <see cref="RequestSaveAbort"/>, and pays <paramref name="spoils"/> instead of what the native

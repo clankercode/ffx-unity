@@ -209,10 +209,11 @@ namespace FFXU.Tests
             var checkboxBefore = cardBefore.Checkbox;
             var drawerBefore = cardBefore.DrawerClip;
 
-            // Enter rows and move down to Boss bars card (Lua mods -> Allow cheat mods -> Allow network mods -> Boss bars; Mod actions is disabled when count == 0)
+            // Enter rows and move down to Boss bars card (Lua mods -> Allow cheat mods -> Allow network mods -> Multiplayer relay -> Boss bars; Mod actions is disabled when count == 0)
             options.Navigate(false, false, false, true, false); // into rows (Lua mods)
             options.Navigate(false, true, false, false, false); // Allow cheat mods
             options.Navigate(false, true, false, false, false); // Allow network mods
+            options.Navigate(false, true, false, false, false); // Multiplayer relay
             options.Navigate(false, true, false, false, false); // Boss bars card
             Assert.That(options.FocusedModCardForTest, Is.SameAs(cardBefore));
 
@@ -270,6 +271,7 @@ namespace FFXU.Tests
             options.Navigate(false, false, false, true, false); // Lua mods
             options.Navigate(false, true, false, false, false); // Allow cheat mods
             options.Navigate(false, true, false, false, false); // Allow network mods
+            options.Navigate(false, true, false, false, false); // Multiplayer relay
             options.Navigate(false, true, false, false, false);
             Assert.That(options.FocusedModCardForTest, Is.SameAs(card));
 
@@ -360,13 +362,15 @@ namespace FFXU.Tests
             options.SetCategory(OptionsPanel.ModsPageIndex);
             options.Tick(true, 1.0);
 
-            // Enter rows: Lua mods -> Allow cheat mods -> Allow network mods -> Mod A -> Mod B -> Reload all mods (never Mod A's closed settings!)
+            // Enter rows: Lua mods -> Allow cheat mods -> Allow network mods -> Multiplayer relay -> Mod A -> Mod B -> Reload all mods (never Mod A's closed settings!)
             options.Navigate(false, false, false, true, false);
             Assert.That(options.FocusedRowNameForTest, Is.EqualTo("Lua mods"));
             options.Navigate(false, true, false, false, false);
             Assert.That(options.FocusedRowNameForTest, Is.EqualTo("Allow cheat mods"));
             options.Navigate(false, true, false, false, false);
             Assert.That(options.FocusedRowNameForTest, Is.EqualTo("Allow network mods"));
+            options.Navigate(false, true, false, false, false);
+            Assert.That(options.FocusedRowNameForTest, Is.EqualTo("Multiplayer relay"));
             options.Navigate(false, true, false, false, false);
             Assert.That(options.FocusedRowNameForTest, Is.EqualTo("Mod A"));
             options.Navigate(false, true, false, false, false);
@@ -566,6 +570,7 @@ namespace FFXU.Tests
             _view.HandleOpenInput(new PauseView.MenuKeys { Right = true }); // Lua mods
             _view.HandleOpenInput(new PauseView.MenuKeys { Down = true });  // Allow cheat mods
             _view.HandleOpenInput(new PauseView.MenuKeys { Down = true });  // Allow network mods
+            _view.HandleOpenInput(new PauseView.MenuKeys { Down = true });  // Multiplayer relay
             _view.HandleOpenInput(new PauseView.MenuKeys { Down = true });  // Boss bars
             _view.HandleOpenInput(new PauseView.MenuKeys { Right = true }); // expand
             _view.HandleOpenInput(new PauseView.MenuKeys { Down = true });  // hp_visibility
@@ -618,6 +623,7 @@ namespace FFXU.Tests
             options.Navigate(false, false, false, true, false); // Lua mods
             options.Navigate(false, true, false, false, false);  // Allow cheat mods
             options.Navigate(false, true, false, false, false);  // Allow network mods
+            options.Navigate(false, true, false, false, false);  // Multiplayer relay
             options.Navigate(false, true, false, false, false);  // Boss bars
             options.Navigate(false, false, false, true, false);  // expand
             Assert.That(options.ModCardsForTest[0].Expanded, Is.True);

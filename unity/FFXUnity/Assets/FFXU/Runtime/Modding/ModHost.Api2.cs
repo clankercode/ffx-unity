@@ -515,7 +515,7 @@ namespace FFXU.Modding
             if (rows.Type != DataType.Table) throw new ScriptRuntimeException($"{where.Format()}: a list's second value must be a table of rows");
             int n = Math.Min(rows.Table.Length, MaxListRows);
             m.Budget.Charge(n * 4L);
-            bool changed = n != item.Rows.Count;
+            bool changed = n != item.Rows.Count | LeftOut(ref item.Cut, rows.Table.Length - n);
             for (int i = 0; i < n; i++)
             {
                 string row = Clip(rows.Table.Get(i + 1).ToPrintString(), ItemTextLength);
@@ -524,6 +524,15 @@ namespace FFXU.Modding
             }
             if (item.Rows.Count > n) item.Rows.RemoveRange(n, item.Rows.Count - n);
             return changed;
+        }
+
+        /// <summary>Lane B610: notes how many entries a cap left out (<see cref="ModItem.Cut"/>); true when that changed.</summary>
+        private static bool LeftOut(ref int field, int count)
+        {
+            if (count < 0) count = 0;
+            if (field == count) return false;
+            field = count;
+            return true;
         }
 
         /// <summary>The image's full path, inside the mod's folder and a valid .png of at most 1 MiB and 1024×1024 px; else an error.</summary>
@@ -588,7 +597,9 @@ namespace FFXU.Modding
             return SetItemValue(m, windowId, itemId, a[2]) ? DynValue.True : DynValue.False;
         }
 
-        /// <summary>Updates one element by id without allocating on unchanged values (also called directly by allocation tests).</summary>
+        /// <summary>Updates one element by id without allocating on unchanged values (also called directly by allocation tests).
+        /// False when there is no such element, or when the value is none the element can show (lane B610: tabs and cards
+        /// answered true to anything and changed nothing; a word for a list, a table or a chart stopped the mod).</summary>
         public bool SetItemValue(Mod m, string windowId, string itemId, DynValue value)
         {
             var w = Find(m, windowId);
@@ -621,6 +632,7 @@ namespace FFXU.Modding
                             int sel = (int)Clamp(value.Number, 0, MaxListRows);
                             changed = sel != item.Selected; item.Selected = sel;
                         }
+                        else if (value.Type != DataType.Table) return false;
                         else changed = Rows(m, item, value, where);
                         break;
                     case ModItemKind.Image:
@@ -629,15 +641,33 @@ namespace FFXU.Modding
                         if (file != item.Text) { item.ImagePath = ImagePath(m, file, where); item.Text = file; changed = true; }
                         break;
                     }
-                    case ModItemKind.Table: changed = ReadTableRows(m, item, value, where, item.Columns.Count); break;
+                    case ModItemKind.Table:
+                        if (value.Type != DataType.Table) return false;
+                        changed = ReadTableRows(m, item, value, where, item.Columns.Count);
+                        break;
                     case ModItemKind.Flow:
                     {
                         // API 48 (lane B464): a fresh { width, height, nodes, edges, path } graph, as for the window item
-                        var holder = new Table(null);
+                        // (the holder is the script's own: a table of no script refuses a script's table, so every call threw)
+                        if (value.Type != DataType.Table) return false;
+                        var holder = new Table(m.Script);
                         holder.Set(2, value);
-                        changed = ReadFlowItem(m, item, holder, where);
+                        changed = ReadFlowItem(m, item, holder, where, set: true);
                         break;
                     }
+                    case ModItemKind.Tabs:
+                        if (value.Type != DataType.Table) return false;
+                        changed = ReadTabs(m, item, value, where);
+                        break;
+                    case ModItemKind.Cards:
+                        if (value.Type == DataType.Number)
+                        {
+                            int card = (int)Clamp(value.Number, 0, MaxCards);
+                            changed = card != item.Selected; item.Selected = card;
+                        }
+                        else if (value.Type != DataType.Table) return false;
+                        else changed = ReadCards(m, item, value, where); // its max_height and its selected card stay
+                        break;
                     case ModItemKind.TextInput: changed = item.Input != null && SetInputText(m, item.Input, value.ToPrintString()); break;
                     case ModItemKind.Space: { double h = Clamp(value.CastToNumber() ?? 0, 0, 400); changed = item.Number != h; item.Number = h; break; }
                     default: changed = Assign(ref item.Text, Clip(value.ToPrintString(), ItemTextLength)); break;
