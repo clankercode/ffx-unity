@@ -465,6 +465,17 @@ namespace FFXU.Tests
             return what => (int)p.Mod.Script.Globals.Get(what).Number;
         }
 
+        /// <summary>How long several players flood: a row that grows by a few messages a second is full only then.</summary>
+        private const int FloodSeconds = 180;
+
+        /// <summary>The most messages that waited to be judged in this game after a frame, from now on.</summary>
+        private static Func<int> Row(Player p)
+        {
+            p.Mod.Script.DoString("DEEP = 0 local B = require('lib.battle') local tick = B.tick "
+                + "B.tick = function(self, ...) local work = tick(self, ...) DEEP = math.max(DEEP, self.in_last - self.in_first + 1) return work end");
+            return () => (int)p.Mod.Script.Globals.Get("DEEP").Number;
+        }
+
         /// <summary>Eight results of one player and nothing between them: four in the first frame, then as each is checked the next.</summary>
         [Test]
         public void OfManyScoresInARowNoneIsLostAndTheOrderStays()
@@ -500,12 +511,12 @@ namespace FFXU.Tests
             foreach (var p in t.Players) p.Pick = 0x30;
             t.Fight();
             var tidus = t["Tidus"];
-            tidus.Mod.Script.DoString("DEEP = 0 local B = require('lib.battle') local tick = B.tick "
-                + "B.tick = function(self, ...) local work = tick(self, ...) DEEP = math.max(DEEP, self.in_last - self.in_first + 1) return work end");
+            var Deep = Row(tidus);
             tidus.MostSteps = 0;
             ulong window = 0;
             int turn = tidus.Game.Turn;
-            for (int frame = 0; frame < 60 * fps; frame++)
+            // (what a result costs that finds no room and cannot count shows only later: 60 s were not enough, review 1)
+            for (int frame = 0; frame < FloodSeconds * fps; frame++)
             {
                 // (just under what is heard of each in a window of the relay's clock, all at its start)
                 if ((ulong)t.Now >> 13 != window)
@@ -517,18 +528,55 @@ namespace FFXU.Tests
                 t.Frame(1000.0 / fps);
                 Assert.That(tidus.Game.Shared, Is.True, $"out of the battle after {frame / fps} s: {tidus.Game.Aborted}");
             }
-            int deep = (int)tidus.Mod.Script.Globals.Get("DEEP").Number;
-            TestContext.Out.WriteLine($"three who flood with scores: at most {deep} in the row, {tidus.Game.Turn - turn} turns in 60 s, most {tidus.MostSteps} steps");
+            TestContext.Out.WriteLine($"three who flood with scores: at most {Deep()} in the row, {tidus.Game.Turn - turn} turns in {FloodSeconds} s, most {tidus.MostSteps} steps");
             Assert.That(tidus.MostSteps, Is.LessThan(MostInAFrame));
         }
 
         /// <summary>
-        /// A link says nothing for half a minute or longer, and then all of it in one frame. Its player has no turn (Kimahri does
+        /// Two or three players each send, as often as they are heard, every result that can still count: of every character and
+        /// kind of reels, for the eight mini-games to come. Nearly all of them are dropped: each counts once. The host reads on as
+        /// fast as they come and stays in the battle, though every now and then one is kept until there is room for it.
+        /// </summary>
+        [TestCase(10, 2, true, true)]
+        [TestCase(10, 2, true, false)]
+        [TestCase(15, 3, true, false)]
+        public void SomeWhoFloodWithScoresThatMayCountDoNotFillTheRow(int fps, int flooders, bool takeTurns, bool atOnce)
+        {
+            using var t = Room(4, takeTurns ? "{\"take_turns\":true}" : "{}", frames: 2, before: p => (p.Game.Turns, p.Game.TurnFrames) = (100000, fps));
+            foreach (var p in t.Players) p.Pick = 0x30;
+            t.Fight();
+            var tidus = t["Tidus"];
+            var Deep = Row(tidus);
+            foreach (var p in t.Players) p.MostSteps = 0;
+            const int each = 150; // (in a window of the relay's clock: just under what is heard)
+            ulong window = 0;
+            int sent = 0, turn = tidus.Game.Turn;
+            for (int frame = 0; frame < FloodSeconds * fps; frame++)
+            {
+                if ((ulong)t.Now >> 13 != window) (window, sent) = ((ulong)t.Now >> 13, 0);
+                int next = 1 + tidus.Game.Scores.Dealt.Where(d => d.Chr == 2).Select(d => d.Seq).DefaultIfEmpty(0).Max();
+                var all = new List<byte[]>();
+                for (int seq = next; seq < next + 8; seq++)
+                {
+                    foreach (byte chr in new byte[] { 0, 2, 5 }) all.Add(MultiplayerOverdriveTests.Limit(chr, seq, x: seq, battle: First));
+                    for (int reel = 0; reel < 4; reel++) all.Add(MultiplayerOverdriveTests.Reel(seq, MultiplayerOverdriveTests.Spin(reel), time: seq, battle: First));
+                }
+                int due = atOnce ? each : (int)(each * (((ulong)t.Now & 8191) + 1) / 8192);
+                for (; sent < due; sent++) foreach (uint from in new uint[] { 7, 12, 15 }.Take(flooders)) t.Relay(from, 0, 3, all[sent % all.Count]);
+                t.Frame(1000.0 / fps);
+                Assert.That((tidus.Game.Shared, tidus.Mod.Running, tidus.Link.Over), Is.EqualTo((true, true, false)), $"out of the battle after {frame / fps} s: {tidus.Game.Aborted} {tidus.Mod.Error}");
+            }
+            TestContext.Out.WriteLine($"{flooders} who flood with scores that may count, {fps} fps, take turns {takeTurns}, at once {atOnce}: at most {Deep()} in the row, {tidus.Game.Turn - turn} turns in {FloodSeconds} s, most {t.Players.Max(p => p.MostSteps)} steps ({string.Join(" ", t.Players.Select(p => p.MostSteps))})");
+            foreach (var p in t.Players) Assert.That(p.MostSteps, Is.LessThan(MostInAFrame), p.Name);
+        }
+
+        /// <summary>
+        /// A link says nothing for a while, up to a minute, and then all of it in one frame. Its player has no turn (Kimahri does
         /// not fight), so the others played on, and more than four results of one of them wait: lib/overdrive.lua looks at four of
         /// a player's at once. The fifth was lost here and in no other game, and the battle ended in DESYNC (review 1).
         /// </summary>
         [Test]
-        public void ManyScoresThatALinkBringsAtOnceAllCount([Values(30, 55)] int seconds)
+        public void ManyScoresThatALinkBringsAtOnceAllCount([Values(9, 20, 30, 55)] int seconds)
         {
             const double ms = 50;
             using var t = Room(4, frames: 2, before: p => (p.Game.Turns, p.Game.TurnFrames) = (50, seconds * 2 / 3)); // (some 30 turns in that time)
