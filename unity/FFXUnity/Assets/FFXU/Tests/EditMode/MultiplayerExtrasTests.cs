@@ -651,6 +651,28 @@ end
             Assert.That(p.Lua("X.duels.duel and X.duels.duel.id"), Is.EqualTo((theirs + 1).ToString()), "the first ended with them, the second is of their next stay");
         }
 
+        /// <summary>
+        /// The same with the core far behind: it has read up to message 10, the bodies came after 9, 10, 12 and 12, and a leave
+        /// was number 12. Nothing overtakes the core, and a leave stands between what was said before and after it.
+        /// </summary>
+        [Test]
+        public void ABodyWaitsForTheCoreAndALeaveKeepsItsPlace()
+        {
+            using var p = new Player(_dir, sides: true);
+            p.Join();
+            p.Do(@"CAME, READ, SAID = 0, 0, {}
+                PART = { on_wire = function(_, from, payload) SAID[#SAID + 1] = from .. payload end, on_left = function(_, id) SAID[#SAID + 1] = 'left' .. id end }
+                B = X.duel_box B:clear() B.came, B.done = function() return CAME end, function() return READ end B:ready()
+                function PUT(at, from, text) CAME = at B:put(from, ('h'):rep(27) .. text) end
+                PUT(9, 7, 'a') PUT(10, 12, 'b') PUT(12, 12, 'c') PUT(12, 7, 'd')");
+            string Read(int core) { p.Do("SAID, READ = {}, " + core + " B:read(PART, 1e6)"); return p.Lua("table.concat(SAID, ' ')"); }
+            Assert.That(Read(8), Is.Empty);
+            Assert.That(Read(10), Is.EqualTo("7a 12b"));
+            Assert.That(Read(11), Is.Empty, "the leave before them is not read yet");
+            p.Do("READ = 12 B:leaves(12)");
+            Assert.That(Read(12), Is.EqualTo("left12 12c 7d"), "what came behind the leave is of the next stay");
+        }
+
         /// <summary>What is lost of a match's two would part the games, so it ends; nobody else can do that to it.</summary>
         [Test]
         public void AQueueThatIsFullEndsTheMatchAndNeverGrows()
@@ -714,6 +736,24 @@ end
             Assert.That((p.Game.Lent.Count, p.Lua("AVATARS.figures[7].drawn ~= false")), Is.EqualTo((0, "true")));
         }
 
+        /// <summary>In a Hunt the prey may not see where the hunter is: no name, no arrow, no place, nowhere to follow to.</summary>
+        [Test]
+        public void WhosePlaceIsASecretHasNoNameNoArrowAndNoPlace()
+        {
+            using var p = new Player(_dir);
+            p.Join();
+            p.Say(p.From(7, 1, Pose(30), 1));
+            p.Frames(5);
+            string Seen() => p.Lua("AVATARS.figures[7].name .. ' ' .. tostring(AVATARS.figures[7].visible) .. ' ' .. (ROOM and tostring(AVATARS.secret[7]))");
+            Assert.That((Seen(), p.Host.Markers.CountForMod(Id)), Is.EqualTo(("Yuna true nil", 1)));
+            p.Do("AVATARS:apart({}, { [7] = true })");
+            p.Frames(5);
+            Assert.That((Seen(), p.Host.Markers.CountForMod(Id)), Is.EqualTo((" false true", 0)));
+            p.Do("AVATARS:apart({}, {})");
+            p.Frames(5);
+            Assert.That((Seen(), p.Host.Markers.CountForMod(Id)), Is.EqualTo(("Yuna true nil", 1)));
+        }
+
         [Test]
         public void OurKeyWalksAsTheNearestPersonAndBack()
         {
@@ -765,6 +805,23 @@ end
             p.Frames(4);
             Assert.That(p.Sent(), Is.Empty, "the relay has not answered yet");
             Assert.That((p.Game.Asked, p.Game.Lent.Count, p.Game.Battle.Begun.Count), Is.EqualTo((asked, 0, 0)));
+        }
+
+        /// <summary>The relay keeps the last Set for whoever comes later: who hosts takes theirs back before they go.</summary>
+        [Test]
+        public void AHostWhoLeavesTakesTheirFiendsBackFirst()
+        {
+            using var p = new Player(_dir);
+            p.Join(On, host: 9);
+            p.Say(p.From(7, 1, Pose(400), 1));
+            p.Frames(20, 50);
+            Assert.That(p.Lua("X:fiends_walk() and X.fiends.field ~= nil"), Is.EqualTo("true"), "we move them");
+            Assert.That(p.SentOn(4), Is.Not.Empty, "the zone at least is told");
+            p.Do("LEAVE('bye')");
+            p.Frames(3);
+            var said = p.Sent();
+            Assert.That(said.IndexOf("4:01070000"), Is.InRange(0, said.IndexOf("05") - 1), string.Join(" ", said));
+            Assert.That(said.Last(), Is.EqualTo("05"));
         }
 
         [Test]
