@@ -1,4 +1,4 @@
-# FFXU's own Lua mod (docs/modding.md, API 65): multiplayer over an ffx-multiplayer relay. So far the lobby (list, create,
+# FFXU's own Lua mod (docs/modding.md, API 69): multiplayer over an ffx-multiplayer relay. So far the lobby (list, create,
 # join and leave rooms), the other players as figures and arrows in the same room of the game, pings and waypoints, and chat.
 # In a room it sends where the player is, the room's name, the avatar, and the pings and waypoints the player sets. Chat is a
 # setting of its own, off until the player turns it on; with it on the relay also gets the region, the room of the game and
@@ -8,7 +8,7 @@ id = "multiplayer"
 name = "Multiplayer"
 version = "0.1.0"
 author = "FFXU"
-api = 65
+api = 69
 shared_battle = true       # no random battles for a guest, and going to the host's room (API 63)
 enabled = false
 net = true
