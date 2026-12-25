@@ -1,8 +1,8 @@
-ready 28b00486dae531652d3b6338a78c11006d23f499
+ready 7b3dc6a99d8f8f582af8908b8fcb43747ed60d31
 
 # mp-plugin-coop: the Co-op Party core of the multiplayer mod (stage 2, M2)
 
-**The newest part is "After Review 3 (Fix Round 3)" at the end. Its figures replace the ones before it.**
+**The newest part is "After Review 4 (Fix Round 4)" at the end. Its figures replace the ones before it.**
 
 Two to four players share a battle: the host's game sends how it starts, then only commands travel, and each game plays the
 same battle. It works between made-up games in EditMode tests. **No two real games have played a battle yet**, and players
@@ -328,3 +328,49 @@ In review 3's settings probes (3,000 to 4,080 bytes, another mode each time or e
 - What fix round 2 lists as open still is: words on who hosts, C6, commands to one player only, no battle between two real games.
 
 The logs and scripts are in `.scratch/mp-plugin-coop/fix3/`, only in this worktree.
+
+## After Review 4 (Fix Round 4)
+
+E1 is fixed, in one commit, `7b3dc6a99`: one line of `lib/battle.lua` and one new test. No existing test was touched. `mod.toml` is
+unchanged (`api = 60`, `enabled = false`).
+
+| Finding | Cause | Now |
+| --- | --- | --- |
+| E1 | while a word on who hosts waits to be read, everybody is heard, and so was a sender who is muted. Their long messages got the second look again and filled the frame, so the word was hardly ever read | `battle:hears` says no for a muted sender first. The word is read, and the shared battle ends for everybody |
+
+The line is the one review 4 tried. `self.deaf` is always a table: `reset()` makes it, and `new()` calls `reset()`.
+
+### Test
+
+`AWordOnWhoHostsLetsNobodyBackInWhoFloods`: 3,440 bytes that are no Start, at the relay's limits, 3 members, 60 s, with one
+`HostChanged` after 1 s. The first link closed, without the fix:
+
+| Who floods | 10 fps | 12 fps | 15 fps | With the fix |
+| --- | --- | --- | --- | --- |
+| player | 7 s | 11 s | 29 s | open; worst frame 16,332 |
+| host | 8 s | 11 s | 37 s | open; worst frame 16,465 |
+
+All 6 cases failed before the fix and pass with it. In the second half of the minute no message waits. The times are from the
+quick runner outside Unity; the test was not run in Unity without the fix. The steps are the same in both.
+
+### Checks, all on `7b3dc6a99`
+
+| Check | Result |
+| --- | --- |
+| `python3 -I tools/check-privacy.py` | exit 0, clean |
+| `check-test-filter.py --base 8367fbdb4`, with "Multiplayer" and with the full filter | exit 0, `MultiplayerCoopTests` selected |
+| `tools/unity.sh check` | exit 0, `FFXU compile ok` |
+| `tools/tests/net_relay_tests.sh "<full filter>"` | exit 0: **813 total, 813 passed, 0 failed, 0 skipped** |
+| of these | Coop 559 (6 new), Mod 146, Presence 77, the guards 31; the relay tests (tcp, ws) passed |
+| Worst frame of that run | **16,968 steps** (a lobby flood in `MultiplayerModTests`), as before; 16,820 in the Coop tests, 16,465 in the new one |
+
+### Still open
+
+- **8 members at 10 fps still lose links** when the relay says `HostPending` and `HostSettled` during the flood: after 105 s (player) and
+  111 s (host). Review 4 saw the same with this fix, and such a room closes after 95 to 118 s without any word too. I ran 22 cases of its
+  hand-over and stall probes again, outside Unity (3,440 bytes; 3, 4 and 8 members; 10 to 15 fps): the other 20 stay open.
+- From review 4, not run again: a host who mixes mode changes into the flood closes links after 44 s (Wander room of 8, 10 fps), and a
+  pair of words on who hosts in every frame still closes them at 10 fps.
+- What fix rounds 2 and 3 list as open still is.
+
+The logs and scripts are in `.scratch/mp-plugin-coop/fix4/`, only in this worktree.
