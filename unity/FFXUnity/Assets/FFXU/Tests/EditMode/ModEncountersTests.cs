@@ -552,7 +552,7 @@ namespace FFXU.Tests
                 string says = null;
                 foreach (var row in view.Options.RowsForTest(OptionsPanel.ModsPageIndex))
                     if (row.Name == "Allow network mods") says = row.Description;
-                Assert.That(says, Does.Contain("multiplayer relay").And.Contain("stop or hold random battles").And.Contain("move you to another room"));
+                Assert.That(says, Does.Contain("multiplayer relay").And.Contain("start, stop or hold battles").And.Contain("move you to another room"));
             }
             finally
             {

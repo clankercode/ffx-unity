@@ -47,7 +47,7 @@ entry = "main.lua"       # optional, main.lua by default: a .lua file inside the
 enabled = true           # optional, true by default: on until the player switches it
 keep_store = false       # optional (API 2): save ffxu.store beside settings.json, read at the next start
 net = false              # optional (API 56): asks for the multiplayer link (ffxu.net); the player must allow it too
-shared_battle = false    # optional (API 63): asks to steer battles and rooms for players together; needs net = true
+shared_battle = false    # optional (API 61, 63): asks to share and steer battles with other players; needs net = true
 
 [settings]               # optional: the mod's settings and their defaults (ffxu.settings)
 title = "Hello FFXU"
@@ -98,8 +98,9 @@ Changed from plain Lua:
 out: one link to one multiplayer relay, for a mod whose `mod.toml` says `net = true`, while Settings › Mods › **Allow
 network mods** is on (off by default). The player names the relay; a mod cannot give an address or read it. FFXU
 owns the socket, the encryption, the handshake and the session's secret token, and shows the mod only whole messages.
-A mod that also says `shared_battle = true` may switch random battles off, hold one for a moment and take the player to
-another room ([API 63](#api-version-63)), under the same switch.
+A mod that also says `shared_battle = true` may share battles with the other players' games ([API 61](#api-version-61)),
+switch random battles off, hold one for a moment and take the player to another room ([API 63](#api-version-63)), under
+the same switch.
 
 **Time budgets.** Each call into a mod has a budget of real time: loading (the entry script) 100 ms, a `frame`
 handler 2 ms, any other handler 4 ms. A hook counts the interpreter's instructions and reads the clock every 256 of
@@ -814,7 +815,7 @@ reason FFXU and the game can give has its short form; the test `ModdingCheatToas
 
 | Call | What it does |
 | --- | --- |
-| `ffxu.cheats.allowed()` | `true`, or `false, reason` (the same gate as below). |
+| `ffxu.cheats.allowed()` | `true`, or `false, reason` (the same gate as below). While a battle is shared with other players ([API 61](#api-version-61)) no cheat runs, and this says so. |
 | `ffxu.cheats.grant_ap(who, amount[, done])` | Grants AP to `who` (a member index 0 Tidus .. 6 Rikku, or `"all"`: every member who has joined). `amount` is 1 to 99,999,999, or `"next"`: what each member's next sphere level needs. Returns `true` (queued) or `false, reason`. 8 grants a mod may have waiting. |
 | `ffxu.cheats.members()` | The seven members as the save holds them: `{index, name, joined, s_lv, ap, total_ap}`. A read: needs no permission. |
 
@@ -3231,7 +3232,9 @@ every update: turning **Allow cheat mods** on mid-battle applies from the next u
 the only one the option is for), and turning the option's own row off mid-battle stops the clears. Only an
 ask the game itself refused ends the asking for that battle; the host's refusal toast and log line say why
 (the mod adds nothing, since the gate is on). The row's description names the exact switch
-(Settings › Mods › Allow cheat mods).
+(Settings › Mods › Allow cheat mods). In a battle that is shared with other players no cheat runs
+([API 61](#api-version-61)): the one toast says that instead ("No eternal Auto-Life: battle is shared."), and the option
+applies from the update in which the player plays alone again.
 
 ## API version 55
 
@@ -3778,6 +3781,215 @@ ffxu.on("update", function()
           facing = (a + math.pi / 2) % (2 * math.pi), speed = 16 }
 end)
 ```
+
+## API version 61
+
+`api = 61` in `mod.toml` (lane B611, mp-battle-api). Everything in API 1 to 60 stays; a mod at `api = 60` or lower sees
+none of the API 61 additions.
+
+### `ffxu.battle_sync`: one battle in several games
+
+Every game of a shared battle plays the whole battle itself, from the same start: the same random numbers, the host's
+save, the same formation. After that only the players' commands travel. A hash after each turn shows whether the games
+still agree. FFXU starts, holds and restores; the mod decides who plays whom and carries the messages over its
+[`ffxu.net`](#api-version-56) link.
+
+**Who may.** A call that does something needs all of these:
+
+1. `mod.toml` says `net = true` and `shared_battle = true`. The second is a key of its own because a guest plays on the
+   host's save.
+2. The player turned on Settings › Mods › **Allow network mods**.
+3. The mod holds the battle: `acquire()`, which needs the first two only. One mod at a time does.
+
+Without them `acquire`, `arm`, `set_seats`, `apply_start`, `begin`, `go`, `command`, `plain` and `abort` answer
+`false, why`, and `start_message`, `fiend` and `fiend_command`, which answer with a value, `nil, why`. `release` asks
+only whether the mod holds the battle (`false, why`).
+
+`supported`, `read_start`, `status` and `poll` only read, and ask for none of the three: any mod at `api = 61` or
+higher may call them. `read_start` reads the bytes it is given, and tells neither the save nor the random numbers in
+them. `poll` gives a mod that does not hold the battle an empty list.
+
+| Name | What it does |
+| --- | --- |
+| `bs.supported()` | read-only `{ parity1, parity2, hash_no_cues, fiend_seats, overdrives, data_hash }`: what this game can do. `parity1` and `parity2` are the rules 1 and 2 of `arm`: use one only when every player's game has it. `data_hash` is a digest of the commands, items and monster moves in memory, nil before the game has read them. It is worked out once for a running game, and again after a mod was loaded or stopped or changed its files. Two FFXU games with different ones play different battles |
+| `bs.acquire()`, `bs.release()` | take and give back the shared battle. Releasing it ends the sharing |
+| `bs.arm(role [, rules])` | `"host"`: this game's own battles are shared from now on and wait, loaded, for `go`. `"guest"`: `apply_start` may be used. `nil`: nothing is shared any more. `rules` is the host's byte, a sum of 1 (ParityV1: every game begins the battle from the same random numbers), 2 (ParityV2: the monsters choose from random numbers of their own, which nothing on the screen can change; 1 comes with it) and 128 (HashNoCues). Between FFXU games use 3. Needs an open link. A mod that is armed may arm again with another role or other rules, without `nil` in between; the seats stay. A battle of the player's own that waits then, before its `starting` was polled, is let go and played alone. Refused while a battle is shared |
+| `bs.set_seats(t)` | who commands each actor: `t[slot]` is `"local"` (this player), `"remote"` (another one), `"host"` (nobody is left for it, the host decides) or `"ai"` (the game itself, as for a slot left out). Slots: party and aeons 0 to 17, monsters 20 to 27. It may change at any time |
+| `bs.start_message{ battle =, flags =, seats = }` | host, after `starting`: the battle's Start as the protocol has it, or `nil, why`. `battle` is the number the players give it, `flags` the protocol's flag byte without the first strike, `seats[slot]` the player id of each actor. The random numbers and the save come from the game |
+| `bs.read_start(body)` | what a Start says, read-only: `{ battle, label, map, formation, flags, rules, first_strike, seats, playable, why }`, or `nil, why` when it is none. `playable` is false, with `why`, for rules this game does not know |
+| `bs.apply_start(body)` | guest: play it as soon as the game can. The player's own save is put away first; without that no battle starts |
+| `bs.begin(label [, first_strike])` | begin a battle of this game's own, on the player's own save: below |
+| `bs.go(battle)` | let the battle begin, once every game is `loaded`. It may come early. 0: whichever waits |
+| `bs.command(turn, actor, block [, gil [, options]])` | the command for an actor's turn, 72 bytes from another player |
+| `bs.plain(turn, actor [, options])` | the same with the choice left to the game: for a player whose time is up or who left |
+| `bs.fiend(actor)` | what the monster in that slot can do now, for a window to choose from (below), or `nil, why` |
+| `bs.fiend_command(actor, id [, targets])` | the 72-byte block for one of those moves, or `nil, why` |
+| `bs.poll([max])` | what happened, oldest first: a list of up to `max` events (64 at most, the default) |
+| `bs.status()` | `{ owner, role, phase, battle, turn, actor, hash, borrowed, conflict }`. `phase`: `off`, `armed`, `asked`, `loading`, `loaded`, `running`. `conflict`: what `arm` would refuse for |
+| `bs.abort([why])` | the running battle is shared no more and this player plays it on alone. The role and the seats stay for the next one |
+
+`options` is `{ own = true }` for this player's own word (a command for a `local` actor is refused without it, since it
+can only have come from another game) and `{ point = 2 }` for the actor's second menu point in that turn (a Switch out
+and in again makes one). Without `point` it is the first that has no command yet. **The first command for a menu point
+wins**; a second one is refused. A command that comes early waits for its menu point.
+
+### Events
+
+Every event has `kind` and `battle` (0 while a host has not numbered it).
+
+| `kind` | Fields | Meaning |
+| --- | --- | --- |
+| `starting` | `label`, `rules`, `first_strike` (`"party"`, `"fiends"` or nil) | a shared battle starts here. A host sends its Start now |
+| `loaded` | | it is loaded and waits for `go` |
+| `began` | | it began |
+| `turn` | `turn`, `actor`, `hash` | an actor's turn was accepted. Send the hash, and compare |
+| `menu` | `turn`, `actor`, `point`, `seat` | that turn needs a command, from who has the `seat` |
+| `local` | `turn`, `actor`, `point`, `block`, `gil` | this player chose in the game's menu. Send it to the others |
+| `unfit` | `turn`, `actor`, `point`, `why` | the command given for that menu point is none the actor could have been given then. It was not used: the game chose, in every game alike. Nothing is to be sent |
+| `ended` | `result` (`victory`, `escape`, `defeat`, `aborted`, `left`, `unknown`), `turn`, `hash` | the battle is over |
+| `restored` | `exit`, `spoils` (`gil`, `items[id]`, `ap[character]`) | a guest's own save is back, with what it won |
+| `fault` | `why` | the battle is shared no more. The player was told |
+| `refused` | `why` | the battle `begin` had answered `true` for did not begin after all |
+
+A `local` seat for a monster gives a `menu` event and no window, as the game has none for monsters: draw one from
+`bs.fiend`, then give the block to `bs.command` with `{ own = true }` and send it.
+
+**Beginning a battle.** `bs.begin(label, first_strike)` is for a battle that no step of the player's leads to: a fiend
+of the mod's own that touched somebody. `label` is `map * 65536 + formation`, as `ffxu.encounters.zone` gives it
+([API 63](#api-version-63)). `first_strike` is `"party"`, `"fiends"` or nil, where the game rolls for it as in any battle.
+It is a random battle to the game, and `ffxu.encounters.set` and `hold` do not touch it.
+
+- **Armed as `"host"`** the battle is shared as any other of this game's own: `starting` comes, and it waits for `go`.
+- **Armed as `"guest"`** it is this player's alone and no event tells of it, for rooms where everybody fights for
+  themselves.
+- `true` means that the game was asked. It answers `false, why` while nothing is armed, a battle is shared or on its
+  way, or the player is in a battle, a menu, a talk, a cutscene, a room load or a pause: another player's doing may
+  call for a battle at any moment of this one's. So it does for a label the game's tables do not have, and for a host
+  while `arm` would be refused.
+- The game looks once more in the moment the battle would begin. If the player opened a menu or left the room by then,
+  a `refused` event says so. Nothing is tried again.
+
+**What a player who commands a monster can do.** `bs.fiend(actor)` is `{ actor, moves, targets }`. Each of `moves` is
+`{ id, name, mp, usable, scope, targets }`: `scope` is `one`, `group`, `side`, `self` or `none`, and its `targets` are
+the choices, each a list of the slots that would be hit. The outer `targets` are all slots any usable move reaches.
+`fiend_command` takes one of these choices, or one slot of it as a number, and needs none where there is only one.
+
+### What a guest risks, and the ways out
+
+A guest plays on the host's save. FFXU keeps the player's own in memory, refuses every save and every edit meanwhile,
+and puts it back whole after the battle, with the gil, the items and the AP of a win
+([multiplayer-save-borrow.md](multiplayer-save-borrow.md)). None of this needs the mod:
+
+- **The sharing ends**, every seat is the game's again and the player plays the battle on alone, when the mod stops, fails
+  or is reloaded; when its link closes or comes back as another session (a connection that resumes ends nothing); when
+  **Allow network mods** is turned off; when the player picks Esc › Quit… › **Leave the shared battle**; when the mod has
+  not said `go` 60 s after `loaded`; when it leaves 1,024 events unread.
+- **A win stays won.** When the sharing ends after the battle, with its results still open, or the host's next Start comes
+  then, the player's own save is back once they are closed, with what the battle brought. That Start is tried for 12 s, like
+  any other.
+- **A load or the way to the title** leaves the battle, and the player's own save is back before either.
+- **A start that finds no moment** (a menu is open, a room loads) is tried for 12 s and then given up with a `fault`.
+
+**While a battle is shared** the game runs at ×1, nothing pauses it (the Esc menu opens over it), and the speed booster
+and Supercharge are off. What the player had comes back afterwards. `ffxu.autobattle.take_over` and
+`ffxu.data.override_file` are refused from `arm` on, `ffxu.cheats` and `ffxu.equip_marks.set` during the battle: the other
+games would not have the change. `arm` is refused, with its name, while a mod plays the auto-battle or replaces game
+files, or while file mods, the enemy editor's changes or Supercharge are in use. `start_message` and `apply_start` ask
+again, as the player can switch one on later: a host should `abort` then, or the battle waits its 60 s.
+
+**Other players are strangers.** FFXU checks a Start's every length and count, and of a command its length, its actor,
+its entries, the ids and the target slots; the actor must have a seat of another player, and the turn may be at most 64
+ahead. When its menu point comes, the command is held against the running battle: what the actor has, can pay for and can
+aim at. One that does not fit becomes the game's own choice, with an `unfit` event. The mod checks what only it knows: that the sender is the one who has the seat, and that a Start came from the
+host.
+
+**Not here yet:** members who join a running battle, duels, and overdrive input: an overdrive whose score is made while it
+plays (Tidus's timing, the reels) can come out differently in another game. Then the hashes differ, and the mod should
+`abort`.
+
+### Example
+
+A whole co-op battle for two players who are in one room already (joining one is `ffxu.net`'s part). The messages are the
+protocol's own, on its battle channel: Start, Ready, Go, Cmd and Hash. The host plays the party's first member, the guest
+the other two.
+
+<!-- ModBattleSyncApiTests runs this block with two games: keep it whole. -->
+```lua
+-- mod.toml: api = 61, net = true, shared_battle = true, and [settings] host = true on one side, false on the other
+local bs, host = ffxu.battle_sync, ffxu.settings.host
+local link = assert(ffxu.net.connect{ name = host and "Tidus" or "Yuna" })
+local START, READY, GO, CMD, HASH = 1, 2, 3, 4, 5
+local number, hashes = 0, {}
+
+local function send(payload)          -- Relay: channel 3, to everyone in the room, no flags
+  link:send(ffxu.bytes.writer():u8(6):u8(3):u32(0):u8(0):bytes(payload):str())
+end
+local function short(kind, battle, a, b)
+  send(ffxu.bytes.writer():u8(kind):u32(battle):u32(a):u32(b):str())
+end
+
+ffxu.on("net_state", function(state)
+  if state ~= "up" or bs.status().role then return end
+  assert(bs.acquire())
+  local ok, why = bs.arm(host and "host" or "guest", host and 3 or nil)
+  if not ok then ffxu.ui.toast("Not sharing battles: " .. why) return end
+  local mine, theirs = host and "local" or "remote", host and "remote" or "local"
+  bs.set_seats{ [0] = mine, [1] = theirs, [2] = theirs }
+end)
+
+local here = {}                       -- what happens in this game
+function here.starting()
+  hashes = {}
+  if not host then return end
+  number = number + 1
+  send(assert(bs.start_message{ battle = number, flags = 1, seats = { [0] = 1, [1] = 2, [2] = 2 } }))
+end
+function here.loaded(e) if not host then short(READY, e.battle, 0, 0) end end
+function here.turn(e) hashes[e.turn] = e.hash short(HASH, e.battle, e.turn, e.hash) end
+here["local"] = function(e)
+  send(ffxu.bytes.writer():u8(CMD):u32(e.battle):u32(e.turn):u8(e.actor):bytes(e.block):i32(e.gil):str())
+end
+function here.ended(e) ffxu.log("battle " .. e.battle .. ": " .. e.result) end
+function here.restored(e) ffxu.log("my own save is back, and " .. e.spoils.gil .. " gil") end
+function here.fault(e) ffxu.log("shared no more: " .. e.why) end
+
+local there = {}                      -- what the other game says
+there[START] = function(r, body)
+  if host then return end
+  local ok, why = bs.apply_start(body)
+  if not ok then ffxu.log("cannot join this battle: " .. why) end
+end
+there[READY] = function(r) if host then local battle = r:u32() bs.go(battle) short(GO, battle, 0, 0) end end
+there[GO] = function(r) if not host then bs.go(r:u32()) end end
+there[CMD] = function(r)
+  local battle, turn, actor, block, gil = r:u32(), r:u32(), r:u8(), r:bytes(72), r:i32()
+  if r:ok() and battle == bs.status().battle then bs.command(turn, actor, block, gil) end
+end
+there[HASH] = function(r)
+  local battle, turn, hash = r:u32(), r:u32(), r:u32()
+  if hashes[turn] and hashes[turn] ~= hash then bs.abort("the games came apart in turn " .. turn) end
+end
+
+ffxu.on("frame", function()           -- not "update", which waits while a room loads
+  for _, message in ipairs(link:poll()) do
+    local r = ffxu.bytes.reader(message)
+    if r:u8() == 0x89 then            -- Relayed: from, channel, flags, sequence, time, and the payload
+      local from, channel = r:u32(), r:u8()
+      r:skip(17)
+      local body = r:bytes()
+      local act = r:ok() and channel == 3 and there[body:unicode(1)]
+      if act then act(ffxu.bytes.reader(body:sub(2)), body) end
+    end
+  end
+  for _, e in ipairs(bs.poll()) do
+    if here[e.kind] then here[e.kind](e) end
+  end
+end)
+```
+
+A real mod also checks who a message is `from`, puts a limit on every wait (the protocol's are 12 s for a start, 60 s for
+the loads and the player's own time for a turn, after which `bs.plain` goes to all), and compares the hash the other game
+sent first too.
 
 ## API version 62
 
