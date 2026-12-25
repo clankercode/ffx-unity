@@ -33,7 +33,8 @@ testbox=${MP_PAIR_XLEFT:-$root/tools/test-box.sh (not published)} # another prog
 quit_wait=${MP_PAIR_QUIT_WAIT:-30} term_wait=15 # seconds a player gets to quit when asked, and to go after a TERM
 usage() { sed -n '2,29p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 die() { printf 'mp-pair: %s\n' "$*" >&2; exit 2; }
-note() { printf '[%4ds] %s\n' "$SECONDS" "$*" | tee -a "$dir/steps.log"; }
+# Goes to 3, the output main began with: a signal's trap runs with the redirection of what it broke into (the verdict's).
+note() { printf '[%4ds] %s\n' "$SECONDS" "$*" | tee -a "$dir/steps.log" >&3; }
 
 # ---- parts without a player ------------------------------------------------------------------------------------------
 
@@ -345,7 +346,7 @@ reach() {
     for try in 1 2 3; do
         p=$(on "$h" "python3 -I -c 'import socket; s = socket.socket(); s.bind((\"127.0.0.1\", 0)); print(s.getsockname()[1])'") || continue
         ssh -o BatchMode=yes -o ControlMaster=no -o ControlPath=none -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 \
-            -N -R "127.0.0.1:$p:127.0.0.1:$port" "$h" < /dev/null > "$dir/tunnel-$h.log" 2>&1 &
+            -N -R "127.0.0.1:$p:127.0.0.1:$port" "$h" < /dev/null > "$dir/tunnel-$h.log" 2>&1 3>&- &
         tunnel[$h]=$!
         echo "tunnel-$h $!" >> "$dir/pids"
         for _ in $(seq 50); do
@@ -381,7 +382,7 @@ start_player() { # A|B HOST create|join CODE
     # --lua-eval: only for its quit request and the player's own PID; its idle limit ends a player nobody stops
     "$testbox" --host "$h" run --headless --timeout "$timeout" -- "--devsave=$devsave" --language=en --assume-focus \
         --mods "--mods-dir=$mods" --allow-network-mods "--net-relay=$scheme://127.0.0.1:${port_on[$h]}$path" \
-        --lua-eval "--lua-eval-idle=$timeout" < /dev/null > "$dir/$who.run.log" 2>&1 &
+        --lua-eval "--lua-eval-idle=$timeout" < /dev/null > "$dir/$who.run.log" 2>&1 3>&- &
     launcher[$who]=$!
     echo "player-$who $!" >> "$dir/pids"
     note "Pair$who starts on $h (launcher pid $!)"
@@ -542,13 +543,14 @@ start_bot() { # beside PairA, round the place it stands. A room FFXU makes lets 
     "$bin/ffxmp-bot" --server "127.0.0.1:$port" --name PairBot --color 0xffb74dff --presence-sim --room "${at%% *}" --features handover \
         --handover-answer decline \
         "--center=${at#* }" --radius 25 --lap 10 --linger never --hide Pong,PingTable,LinkTable,Ack \
-        < "$dir/bot.in" > "$dir/bot.jsonl" 2> "$dir/bot.log" &
+        < "$dir/bot.in" > "$dir/bot.jsonl" 2> "$dir/bot.log" 3>&- &
     bot=$!
     echo "bot $!" >> "$dir/pids"
     note "PairBot joins $code and walks round ${at#* } in room ${at%% *} (pid $bot)"
 }
 
 main() {
+    exec 3>&1 # (note's; what runs in the background does not get it, or it would keep a reader of ours waiting)
     # not local: the EXIT trap (stop_all) reads them once main is gone
     mode='' host=auto player=$root/.build/player/linux64 sync=1 mod='' devsave=7 url='' timeout=900 shot=0 bin=''
     dir='' why='' figures=no second=0 code='' lines=0 met=0 status=1
@@ -594,7 +596,7 @@ main() {
     note "mp-pair --$mode, logs in $dir"
     if [[ -z $url ]]; then
         port=$(free_port)
-        "$bin/ffx-multiplayer-server" --bind "127.0.0.1:$port" --handover > "$dir/relay.log" 2>&1 &
+        "$bin/ffx-multiplayer-server" --bind "127.0.0.1:$port" --handover > "$dir/relay.log" 2>&1 3>&- &
         relay=$!
         echo "relay $relay" >> "$dir/pids"
         wait_port "$port" "$relay" || { echo "FAIL: the relay did not start ($dir/relay.log)"; exit 1; }

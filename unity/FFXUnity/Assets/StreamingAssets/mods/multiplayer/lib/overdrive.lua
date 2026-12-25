@@ -527,16 +527,17 @@ local TOO_MANY = " sent more than " .. LOOKS .. " Overdrive results at once: som
 -- A Limit or a Reel of the battle channel, `from` as the relay says it: to be given in the relay's order. True when it
 -- counts (or, when many came at once, may count: it waits for the next tick), or false and why not. The first one for a
 -- mini-game does, whoever sends another; it may come before that mini-game begins here. What costs little is asked first: a
--- member may send what it likes.
-function overdrive:on_wire(from, body)
+-- member may send what it likes. only_ask: nothing is taken, and true is that it may count still, whether there is room for it
+-- now or not. (One function for both: another call for each message is more than a flood leaves room for.)
+function overdrive:on_wire(from, body, only_ask)
   local looks = self.looks[from]
   if not looks then return false, "they are not heard" end
-  if looks < 1 then -- it is lost, and that is said once a player and battle
+  if looks > 0 then self.looks[from], self.spent = looks - 1, true
+  elseif not only_ask then -- it is lost, and that is said once a player and battle
     if not self.told[from] then self.log("player " .. from .. TOO_MANY) end
     self.looks[from], self.told[from] = nil, true
     return false, "they sent too many at once"
   end
-  self.looks[from], self.spent = looks - 1, true
   local size = type(body) == "string" and #body
   if size ~= LIMIT_BYTES and size ~= REEL_BYTES then return false, "it is no result" end
   if body:sub(2, 5) ~= self.mark then return false, "it is another battle's" end
@@ -553,6 +554,7 @@ function overdrive:on_wire(from, body)
     return false, "that Overdrive has its result"
   end
   if seq > self.opened[chr] + AHEAD then return false, "that Overdrive is too far ahead" end
+  if only_ask then return true end
   local m = { from = from, body = body, chr = chr, seq = seq, at = at }
   if not self.judged and not self.row[1] then
     self.judged = true
@@ -562,6 +564,13 @@ function overdrive:on_wire(from, body)
   if self.ours[chr] and matters(self, chr, from) then self.stale = true end
   return true
 end
+
+-- Is as much of this player's looked at as may be before the next tick, so that on_wire() would lose one more?
+function overdrive:full(from) return self.looks[from] == 0 end
+
+-- May this one of theirs count still, so that it is worth keeping until there is room? To be asked only while full(). (Who
+-- sends what cannot is not waited for: of what can there are only so many, since AHEAD bounds them and each counts once.)
+function overdrive:may_count(from, body) return (self:on_wire(from, body, true)) end
 
 -- ---- what FFXU tells -------------------------------------------------------------------------------------------------
 

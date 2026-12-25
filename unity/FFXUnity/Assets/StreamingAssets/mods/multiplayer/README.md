@@ -190,16 +190,22 @@ alone, in a room of shared battles the host's is everybody's. Nobody has random 
   a room into one. A room of shared battles is left after 5 seconds when a member who was there has not announced FFXU
   (`lib/ffxu_announce.lua`).
 - What others send is bounded a frame. The mod may be stopped after 20,000 steps in one call, and each of its five frame
-  handlers has that budget for itself. The most that the tests saw: the core 17,900, visible fiends and Hunt 11,200, blitzball
-  duels 16,800, duels 10,300, scenes and Possess 15,000. The tests hold each to 18,000: floods in rooms of 8 and of 16,
-  with chat and without, in and out of battles, a whole room walking through a door together, and a full room left and joined
-  again. Of what waits to be read, only a member's newest update, link state and announce count, and only the room's newest
-  settings and table of pings: a game that stood still for two minutes comes back to its room.
-- **One** member sending all the relay allows (300 messages and 1 MiB a second) does not fill the link's inbox at 10
-  frames a second or more, not even while the others walk (tested for 55 s, 8 members at 20 Poses a second each and 16
-  at 15) or say all the relay lets them (15 Poses each). **Several at once can**: the link then closes with "inbox full",
-  and the player is out of the room. So can one at under 10 frames a second, and one at 10 in a room of 16 while this
-  player sends a long `/dm` every few seconds. This version cannot remove a member, even as the host.
+  handlers has that budget for itself. The most seen: the core 18,800, with everything on at once (chat, marks, the host's role
+  on offer, a room of 16 and a shared battle of Overdrives) and one member flooding it; visible fiends and Hunt 11,200,
+  blitzball duels 16,800, duels 12,500, scenes and Possess 15,100. The tests hold each to 18,000, and the core with everything
+  on to 18,800: floods in rooms of 8 and of 16, with chat and without, in and out of battles, a whole room walking through a
+  door together, and a full room left and joined again. Of what waits to be read, only a member's newest update, link state
+  and announce count, and only the room's newest settings and table of pings: a game that stood still for two minutes comes
+  back to its room.
+- **One** member sending all the relay allows (300 messages and 1 MiB a second) does not fill the link's inbox at 15
+  frames a second or more, also with everything on at once (chat, marks, the host's role on offer, a room of 16 and a shared
+  battle of Overdrives). At 10 it does not either while less is on: not even while the others walk (tested for 55 s, 8 members
+  at 20 Poses a second each and 16 at 15) or say all the relay lets them (15 Poses each). **Below 15 with everything on in a
+  full room it can**: at 10 the battle may not begin, and after some 40 s the link closes with "inbox full" and the player is
+  out of the room. So it can at 10 in a room of 16 while this player sends a long `/dm` every few seconds, at under 10 in any
+  case, and when **several** members do it at once. This version cannot remove a member, even as the host.
+- After a link's long silence all that waited comes at once. Of each player's Overdrive results four are looked at in a frame,
+  and those that can still count wait for the next ones, in their order.
 - In a room, a message over 8 KiB is dropped unread and counted, but for a battle's Start; so is a relay longer than its
   channel's own limit. Outside a room it is one over 128 KiB (some 900 long-named rooms).
 - During a flood the window is drawn once a second instead of five times.
