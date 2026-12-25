@@ -458,7 +458,9 @@ end
 -- Queues a body, and lets go of what it makes idle: the older one of its place, and with a MemberLeft all that waits of its
 -- member. So however much one member sends, at most five messages of it wait: left, joined, announce, update, link.
 -- Who leaves and joins again and again gets the same places again, so the queue does not grow by it either.
+-- Answers how many it let go of, and whether the message has the place of another of its kind.
 local function enqueue(body, kind, id)
+  local idle = 0
   local whose = PLACED[kind]
   if whose == true then whose = id end -- (none: it is cut short, and will not read)
   if whose then
@@ -468,24 +470,27 @@ local function enqueue(body, kind, id)
     local again = at and at >= first
     if kind == GONE then
       for _, i in pairs(of) do
-        if i >= first and queue[i] then queue[i], live = false, live - 1 end
+        if i >= first and queue[i] then queue[i], live, idle = false, live - 1, idle + 1 end
       end
       if not again then places[whose] = { [GONE] = last + 1 } end -- (so the other places are always after this one)
     elseif again then
       if queue[at] then live = live - 1 end
     elseif kind == CAME then places[whose] = { [GONE] = of[GONE], [CAME] = last + 1 } -- what comes after it is read after it
     else of[kind] = last + 1 end
-    if again then queue[at], live = body, live + 1 return end
+    if again then queue[at], live = body, live + 1 return idle, true end
   elseif kind == JOINED or kind == OUT then -- what waits is another room's: nothing takes its place
     places = {}
     if newest then queue[settings_at], newest = newest, nil end
   end
   append(body, kind)
+  return idle
 end
 
 -- Steps, measured in EditMode: to take a message that is dropped, one kept on an opened channel and one that is queued, to
 -- read one, and a list's slice (the last one, which sorts the list too).
-local DROPPING, KEEPING, QUEUEING, SKIPPING, READING_ANY, LISTING = 188, 146, 282, 64, 1500, 7000
+local DROPPING, KEEPING, QUEUEING, SKIPPING, READING_ANY, LISTING = 188, 148, 282, 64, 1500, 7000
+-- (one kept on a channel whose messages are split by their kind: lib/marks.lua's)
+local SPLITTING = 160
 -- Settings that take the place of those that wait, the same ones again, and what a long body costs besides each look at it: that
 -- is a step for every 16 bytes, so there is one look, and a second at one on an opened channel. In a room no relay longer than
 -- room.limits says for its channel is read: of those the first bytes are enough. (These are what the calls really take: 40 too
@@ -496,11 +501,15 @@ local POLLING, LAST_TAKEN = 210, 460
 -- To say in a scope that lines were let go; a chat line that is queued, and one that is let go.
 local SAYING_SO, LINE, NO_LINE = 250, 200, 248
 -- An announce that is queued. (KEPT, as room:skim says it here: one too many.)
-local ANNOUNCED = 340
+local ANNOUNCED = 330
 local LOOKS = { [Room.KEPT] = 180, [Room.ROUTED] = 330 }
--- (a MemberLeft lets go of what waits of its member, in the queue and, when there is any, on the opened channels; and a
+-- (a MemberLeft lets go of what waits of its member, in the queue, each LETTING_EACH, and, when there is any, on the opened
+-- channels; one in the place of another that waits takes less; and a
 -- MemberJoined starts anew what is kept of them)
-local LETTING_GO, EMPTYING, COMING = 316, 130, 308
+local LETTING_GO, LETTING_AGAIN, LETTING_EACH, EMPTYING, COMING = 345, 255, 45, 130, 236
+-- (another record or link state of a member)
+local UPDATING = 206
+local ABOUT_ONE = { [CAME] = true, [UPDATED] = true, [LINK] = true }
 -- (a RoomJoined: 1,350 and 560 a member, of whom each takes 15 bytes at least; no more than for the sixteen a room holds)
 local JOINING, JOINING_BYTE = 1350, 38
 local READING = { [JOINED] = 10500, [RELAYED] = 2500, [TABLE] = 400, [SETTINGS] = 550, [SAID] = 2200 }
@@ -548,16 +557,20 @@ end
 -- Takes a message of another kind, by its first six bytes. Answers what it cost.
 local function take_one(body, kind, a, b, c, d, channel)
   if kind == SAID then return enqueue_line(body) end
+  if ABOUT_ONE[kind] then -- (of these room:skim would only say whose they are)
+    enqueue(body, kind, d and a + b * 0x100 + c * 0x10000 + d * 0x1000000)
+    return kind == CAME and COMING or UPDATING
+  end
   local drop, _, id, more = room:skim(body, kind, a, b, c, d, channel)
   if drop then return LOOKS[id] or DROPPING end
   if kind == LIST then
     list_body = body
     return QUEUEING
   end
-  enqueue(body, kind, id)
+  local idle, again = enqueue(body, kind, id)
   join_waits = kind == JOINED
-  if kind == GONE then return more and LETTING_GO + EMPTYING or LETTING_GO end
-  return kind == CAME and COMING or kind == RELAYED and ANNOUNCED or QUEUEING
+  if kind == GONE then return (again and LETTING_AGAIN or LETTING_GO) + LETTING_EACH * idle + (more and EMPTYING or 0) end
+  return kind == RELAYED and ANNOUNCED or QUEUEING
 end
 
 -- Takes messages from the link up to the work `most_work`; `work` so far, answers the work then. What is left of a poll waits
@@ -585,7 +598,7 @@ local function take_messages(work, most_work)
         local open = kind == RELAYED and opened[channel]
         if open then
           room:keep(open, body, a, b, c, d)
-          work = work + KEEPING
+          work = work + (open.first and SPLITTING or KEEPING)
         elseif kind == SETTINGS then work = work + newest_settings(body, a)
         else
           work = work + take_one(body, kind, a, b, c, d, channel)
