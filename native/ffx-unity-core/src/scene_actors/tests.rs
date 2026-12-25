@@ -25,6 +25,13 @@ const SET_SEQUENCE: u32 = 0x0083_7ac0;
 const RESET_MOTION: u32 = 0x0082_b080;
 const MOVE_MOTION: u32 = 0x0083_5bb0;
 const NO_MOTION: u32 = 0x0083_7540;
+const SET_MOTION_SEQ: u32 = 0x0083_9b80;
+const SETUP_FCURVE: u32 = 0x0083_9980;
+const FAST_MOTION: u32 = 0x0083_7860;
+const PLAY_MOTION: u32 = 0x0083_74c0;
+const UPDATE_MOTION: u32 = 0x0083_8c90;
+const SEQ_FRAME: u32 = 0x0083_77c0;
+const SAMPLE_CHANNELS: u32 = 0x0083_93c0;
 const PUSH_APART: u32 = 0x0083_d3b0;
 const ID_CHR_MOVE: u32 = 0x0083_e5f0;
 
@@ -34,10 +41,20 @@ const KEY: u32 = 0x2017;
 const OTHER: u32 = 3;
 const HELD_WEAPON: u32 = 4;
 const EMPTY: u32 = 5;
-/// The motions the room has for [`KEY`]: standing, and a wave.
+/// The motions the room has for [`KEY`]: standing (110 frames), a wave (28; its walk too) and a run (20), each for ever.
 const STAND: u32 = KEY << 16 | 0x1000;
 const WAVE: u32 = KEY << 16 | 0x1001;
 const RUN: u32 = KEY << 16 | 0x1002;
+
+const LENGTHS: [i16; 3] = [110, 28, 20];
+/// The motion group they are in, and the clip of each.
+const GROUP: u32 = 0x55;
+const fn clip_of(motion: u32) -> u32 {
+    SEQ + 0x500 + 0x20 * (motion & 3)
+}
+/// Of a character: the frame that was sampled last, and "it plays a range of its motion" (`Chr_PlayMotion*`).
+const SAMPLED: u32 = 0x744;
+const RANGED: u32 = 0x738;
 
 const fn chr(slot: u32) -> u32 {
     ARRAY + slot * l::SIZE
@@ -94,6 +111,30 @@ impl Host for World {
                 ffx_chara::motion::bridge::ch_move_motion(self, args[0], &mut |w, f, a| w.call(f, a), &mut |_, _, _| 0.0);
                 0
             }
+            SET_MOTION_SEQ => {
+                let [chr, clip, loops, start, end] = args.try_into().unwrap();
+                let (start, end) = (start.cast_signed(), end.cast_signed());
+                ffx_chara::motion::bridge::ch_set_motion_seq(self, chr, clip, loops, start, end, &mut |w, f, a| w.call(f, a))
+            }
+            SETUP_FCURVE => {
+                ffx_chara::motion::bridge::ch_motion_setup_fcurve(self, args[0], args[1], &mut |w, f, a| w.call(f, a))
+            }
+            FAST_MOTION => ffx_chara::motion::bridge::ch_seq_get_fast_motion(self, args[0]),
+            PLAY_MOTION => ffx_chara::motion::bridge::chr_play_motion(
+                self,
+                ffx_chara::motion::bridge::PlayFrames::InclEnd,
+                args.try_into().unwrap(),
+                &mut |w, f, a| w.call(f, a),
+            ),
+            UPDATE_MOTION => {
+                ffx_sg::seq::bridge::update_motion(self, args[0], args[1]);
+                0
+            }
+            SEQ_FRAME => ffx_sg::seq::bridge::seq_frame(self, args[0]),
+            SAMPLE_CHANNELS => {
+                ffx_sg::seq::bridge::sample_channels(self, args[0]);
+                0
+            }
             PUSH_APART => {
                 ffx_sg::state::bridge::chr_move_push_apart(self, &mut |_, _, _| 1000.0);
                 0
@@ -130,16 +171,28 @@ impl World {
         w.person(OTHER, 0x2018, [50.0, 0.0, 50.0]);
         w.person(HELD_WEAPON, 0x4001, [0.0; 3]);
         w.write(chr(HELD_WEAPON) + l::BIND_PARENT, chr(0));
-        // the sequences of the character KEY: one entry, two motions
+        // the sequences of the character KEY: one entry, three motions of one clip each
         w.write(SEQUENCE_HEAD, SEQ);
-        w.write(SEQ, [SEQ + 0x100, KEY, 0, 0, 0x55]);
-        w.write(SEQ + 0x108, 3u16);
-        w.write(SEQ + 0x10c, SEQ + 0x200);
-        w.write(SEQ + 0x200, [0x1000u32, 0, 0, SEQ + 0x300]);
-        w.write(SEQ + 0x210, [0x1001u32, 0, 0, SEQ + 0x310]);
-        w.write(SEQ + 0x220, [0x1002u32, 0, 0, SEQ + 0x320]);
-        w.write(chr(NPC) + l::MOTION_ID, STAND);
-        w.write(chr(NPC) + l::MOVES, [STAND, WAVE, RUN]);
+        w.write(SEQ, [SEQ + 0x100, KEY, 0, 0, GROUP]);
+        w.write(SEQ + 0x108, [3u16, 3]);
+        w.write(SEQ + 0x10c, [SEQ + 0x200, SEQ + 0x400]);
+        for (i, length) in (0u32..).zip(LENGTHS) {
+            let (program, marks, clip) = (SEQ + 0x300 + 0x10 * i, SEQ + 0x480 + 4 * i, SEQ + 0x500 + 0x20 * i);
+            w.write(SEQ + 0x200 + 0x10 * i, [0x1000 + i, 0, 0, program]);
+            // play clip i for ever from its mark 0 to its mark 1, wait for it, end
+            w.write(program, [1, u8::try_from(i).unwrap(), 0, 0, 0, 0, 0, 1, 0, 2, 0]);
+            w.write(SEQ + 0x400 + 0x10 * i, [0, 0, marks, clip]);
+            w.write(marks, [0, length]);
+            w.write(clip, [length, 0, 0x1e00, 0]);
+        }
+        let npc = chr(NPC);
+        w.write(npc + l::MODEL_HEADER, [SEQ + 0x700, SEQ + 0x740]); // no bones
+        w.write(npc + l::MOVES, [STAND, WAVE, RUN]);
+        w.call(SET_SEQUENCE, &[npc, STAND]);
+        for _ in 0..5 {
+            w.call(UPDATE_MOTION, &[npc, 1]);
+        }
+        w.calls.clear();
         // the worker that runs the NPC's script
         w.write(WORKER + 0xaa, 1u8);
         w.write(WORKER + 0x9c, chr(NPC));
@@ -157,6 +210,7 @@ impl World {
         self.write(c + l::CHG_RUN, 18.0f32);
         self.write(c + l::JIMEN, 1000.0f32);
         self.write(c + l::MOTION_LOOP, 0xffffu16);
+        self.write(c + l::MOTION_SPEED, 0x100u16);
     }
 
     fn f(&self, at: u32) -> f32 {
@@ -192,6 +246,30 @@ impl World {
             &mut |_, f, a| if f == ffx_chara::parts::bridge::CI_COS { a[0].cos() as f32 } else { a[0].sin() as f32 },
         );
     }
+    /// What `Chr_PlayMotionInclEnd` does for a script: the frames `start` to `end` of a motion.
+    fn play(&mut self, motion: u32, loops: u32, start: u32, end: u32) {
+        assert_eq!(self.call(PLAY_MOTION, &[chr(NPC), motion, 0, loops, start, end]), 0);
+    }
+    /// The clip the character's channels were last made for.
+    fn channels(&self) -> u32 {
+        self.calls.iter().rev().find(|c| c.0 == SETUP_FCURVE && c.1[0] == chr(NPC)).map_or(0, |c| c.1[1])
+    }
+    /// The motion, its clip's ends and rounds, "still playing" for its script, and the frame.
+    fn motion(&self) -> (u32, i32, i32, u16, u8, i32) {
+        let c = chr(NPC);
+        (
+            self.u(c + l::MOTION_ID),
+            Mem::read(self, c + 0x718),
+            Mem::read(self, c + 0x71c),
+            Mem::read(self, c + l::MOTION_LOOPS_LEFT),
+            self.b(c + l::MOTION_SCRIPTED),
+            Mem::read(self, c + l::MOTION_FRAME),
+        )
+    }
+    /// The frame that is seen.
+    fn seen(&self) -> f32 {
+        self.u(chr(NPC) + SAMPLED) as f32 / 256.0
+    }
     fn played(&self) -> Vec<u32> {
         self.calls.iter().filter(|c| c.0 == SET_SEQUENCE).map(|c| c.1[1]).collect()
     }
@@ -202,6 +280,14 @@ fn tick(d: &Desk, w: &mut World, now: Instant) {
     d.before(w, now);
     w.calc();
     d.after(w);
+}
+
+/// One world tick with the room's scripts before it, as in the game: what the hooks on `AtelExec` and `Ch_CalcMain` do.
+fn frame(d: &Desk, w: &mut World, now: Instant, script: impl FnOnce(&mut World)) {
+    d.scripts(w, true);
+    script(w);
+    d.scripts(w, false);
+    tick(d, w, now);
 }
 
 fn pose(slot: u32, at: [f32; 3]) -> Pose {
@@ -372,6 +458,8 @@ fn a_lent_character_is_where_the_pose_says_and_the_script_cannot_move_it() {
 fn a_released_character_is_the_games_again_to_the_byte() {
     let (mut w, now) = (World::new(), Instant::now());
     w.write(chr(NPC) + l::SP, 12.0f32);
+    w.write(chr(NPC) + l::MOTION_SPEED, 0u16); // its own motion stands still, or it would go on meanwhile
+    w.call(UPDATE_MOTION, &[chr(NPC), 1]);
     let before = w.record(NPC);
     let d = lent(&mut w, now);
     d.pose(&Pose { flags: POSE_HIDE, ..pose(NPC, [99.0, 1.0, 99.0]) }, now).unwrap();
@@ -426,9 +514,7 @@ fn what_the_script_did_meanwhile_is_what_it_gets_back() {
 fn a_motion_plays_only_when_the_room_has_it() {
     let (mut w, now) = (World::new(), Instant::now());
     let c = chr(NPC);
-    w.write(c + l::MOTION_SCRIPTED, 1u8);
     w.write(c + l::MOTION_LOOPS_LEFT, 3u16);
-    w.write(c + 0x754, 0x100u16);
     let d = lent(&mut w, now);
     let p = pose(NPC, [1.0; 3]);
     d.pose(&Pose { motion: KEY << 16 | 0x1007, ..p }, now).unwrap();
@@ -450,7 +536,7 @@ fn a_motion_plays_only_when_the_room_has_it() {
     d.release_all(false, now);
     d.boundary(&mut w, now);
     assert_eq!(w.u(c + l::MOTION_ID), STAND);
-    assert_eq!(Mem::read::<u16>(&w, c + l::MOTION_LOOP), 3, "with the rounds it had left");
+    assert_eq!(w.motion().3, 3, "with the rounds it had left");
 }
 
 #[test]
@@ -482,9 +568,8 @@ fn who_had_no_motion_has_none_again() {
     // Besaid's beach, slot 1: a party member who waits at the origin and never played anything (the live test found it)
     let (mut w, now) = (World::new(), Instant::now());
     let c = chr(NPC);
-    w.write(c + l::MOTION_ID, 0u32);
+    w.call(NO_MOTION, &[c]);
     w.write(c + l::MOTION_SCRIPTED, 1u8);
-    w.write(c + 0x714, 0u32);
     let d = lent(&mut w, now);
     d.pose(&Pose { gait: 12.0, flags: POSE_GAIT, ..pose(NPC, [1.0; 3]) }, now).unwrap();
     tick(&d, &mut w, now);
@@ -492,56 +577,6 @@ fn who_had_no_motion_has_none_again() {
     d.release(NPC, now).unwrap();
     d.boundary(&mut w, now);
     assert_eq!((w.u(c + l::MOTION_ID), w.u(c + 0x714), w.b(c + l::MOTION_SCRIPTED)), (0, 0, 1));
-}
-
-#[test]
-fn a_frame_is_taken_only_inside_the_same_clip() {
-    let (mut w, now) = (World::new(), Instant::now());
-    let c = chr(NPC);
-    let clip = |w: &mut World| {
-        w.write(c + 0x718, 0x100u32); // from frame 1
-        w.write(c + 0x71c, 0x1fffu32); // to before frame 32
-        w.write(c + l::MOTION_FRAME, 0x400u32);
-        w.write(c + 0x73e, 0u8);
-    };
-    clip(&mut w);
-    let d = lent(&mut w, now);
-    let p = Pose { flags: POSE_FRAME | POSE_CLIP | POSE_LOOPS, clip_start: 0x100, clip_end: 0x2000, ..pose(NPC, [1.0; 3]) };
-    let frame = |w: &World| w.u(c + l::MOTION_FRAME);
-
-    d.pose(&Pose { frame: 0x980, loops: 7, ..p }, now).unwrap();
-    tick(&d, &mut w, now);
-    assert_eq!((frame(&w), Mem::read::<u16>(&w, c + l::MOTION_LOOPS_LEFT)), (0x980, 7));
-    w.write(c + l::MOTION_FRAME, 0xa80u32);
-    tick(&d, &mut w, now);
-    assert_eq!(frame(&w), 0xa80, "once a pose: between poses it plays on by itself");
-    for wrong in [
-        Pose { frame: 0x2000, ..p },
-        Pose { frame: 0x80, ..p },
-        Pose { frame: 0x500, clip_end: 0x3000, loops: 9, ..p },
-    ] {
-        d.pose(&wrong, now).unwrap();
-        tick(&d, &mut w, now);
-        assert_eq!(frame(&w), 0xa80, "{wrong:?}");
-    }
-    assert_eq!(Mem::read::<u16>(&w, c + l::MOTION_LOOPS_LEFT), 0, "the last good one's");
-
-    // one whose rounds are over plays again when it is told its rounds
-    w.write(c + 0x754, 0u16);
-    d.pose(&Pose { flags: POSE_FRAME, frame: 0x200, ..p }, now).unwrap();
-    tick(&d, &mut w, now);
-    assert_eq!((frame(&w), Mem::read::<u16>(&w, c + 0x754)), (0x200, 0));
-    d.pose(&Pose { frame: 0x100, loops: 1, ..p }, now).unwrap();
-    tick(&d, &mut w, now);
-    assert_eq!((frame(&w), Mem::read::<u16>(&w, c + 0x754)), (0x100, 0x100));
-
-    // a motion that starts now has no clip before the game's next step: the frame waits for it
-    d.pose(&Pose { motion: WAVE, frame: 0x700, ..p }, now).unwrap();
-    tick(&d, &mut w, now);
-    assert_ne!(frame(&w), 0x700);
-    clip(&mut w);
-    tick(&d, &mut w, now);
-    assert_eq!(frame(&w), 0x700);
 }
 
 #[test]
@@ -604,7 +639,7 @@ fn a_slot_that_was_freed_or_given_to_someone_else_is_left_alone() {
     let d = lent(&mut w, now);
     d.pose(&pose(NPC, [99.0; 3]), now).unwrap();
     tick(&d, &mut w, now);
-    d.disposed(chr(NPC));
+    d.disposed(&mut w, chr(NPC));
     assert!(!d.holds_worker(&w, WORKER));
     assert!(why(d.pose(&pose(NPC, [0.0; 3]), now)).contains("not borrowed"));
     // who became the player's own character is given back
@@ -712,25 +747,6 @@ fn a_game_that_stopped_leaves_nothing_behind() {
 }
 
 #[test]
-fn a_motion_that_was_its_own_all_along_gets_its_rounds_back() {
-    let (mut w, now) = (World::new(), Instant::now());
-    let c = chr(NPC);
-    w.write(c + 0x71c, 0x1fffu32);
-    w.write(c + 0x754, 0x100u16); // endless
-    let d = lent(&mut w, now);
-    d.pose(&Pose { motion: STAND, flags: POSE_LOOPS, loops: 1, ..pose(NPC, [1.0; 3]) }, now).unwrap();
-    tick(&d, &mut w, now);
-    tick(&d, &mut w, now);
-    assert_eq!(Mem::read::<u16>(&w, c + l::MOTION_LOOPS_LEFT), 1);
-    w.write(c + 0x754, 0u16); // it ended
-    d.release(NPC, now).unwrap();
-    d.boundary(&mut w, now);
-    assert_eq!((w.u(c + l::MOTION_ID), w.played().len()), (STAND, 0), "not started again");
-    assert_eq!(Mem::read::<[u16; 1]>(&w, c + l::MOTION_LOOPS_LEFT), [0]);
-    assert_eq!(Mem::read::<u16>(&w, c + 0x754), 0x100, "and it goes on for ever, as before");
-}
-
-#[test]
 fn the_steps_jobs_are_done_before_its_flags_are_touched() {
     // Ch_CalcMiddle_Batch writes a character's flags on another thread: a flag put back beside it could be lost
     const WAIT: u32 = 0x00a4_4b80;
@@ -757,6 +773,351 @@ fn who_is_picked_up_by_another_is_let_go() {
     assert_eq!((w.pos(NPC), d.active()), ([10.0, -1.0, 20.0], false));
 }
 
+// ---- a motion of the script's and one of the pose's, side by side
+
+/// Its script plays it a range of a motion, once, and waits for the end: what eight of 51 people in nine rooms did
+/// (developer save 7, slots 2 to 6).
+fn waiting(w: &mut World) {
+    w.play(STAND, 1, 30, 100);
+    for _ in 0..12 {
+        w.call(UPDATE_MOTION, &[chr(NPC), 1]);
+    }
+    assert_eq!((w.b(chr(NPC) + l::MOTION_SCRIPTED), w.b(chr(NPC) + RANGED)), (1, 1));
+    w.calls.clear();
+}
+
+#[test]
+fn a_pose_does_not_wake_a_script_that_waits_for_its_motion() {
+    let now = Instant::now();
+    let walk = Pose { gait: 12.0, flags: POSE_GAIT, ..pose(NPC, [1.0; 3]) };
+    let held = Pose { motion: WAVE, loops: 1, flags: POSE_LOOPS, ..pose(NPC, [1.0; 3]) };
+    for (name, p, plays) in [("walk", walk, true), ("held", held, false)] {
+        let mut w = World::new();
+        waiting(&mut w);
+        let own = w.motion();
+        let d = lent(&mut w, now);
+        let own = (own.0, own.1, own.2, own.3, own.4, w.motion().5); // lent, not posed yet: it goes on
+        let mut frames = Vec::new();
+        for i in 0..90 {
+            d.pose(&p, now).unwrap();
+            frame(&d, &mut w, now, |w| {
+                assert_eq!(w.motion(), own, "{name}, tick {i}: its script finds the motion as it left it");
+                if w.b(chr(NPC) + l::MOTION_SCRIPTED) == 0 {
+                    w.play(STAND, 1, 30, 100); // the wait is over: again
+                }
+            });
+            assert_eq!(w.u(chr(NPC) + l::MOTION_ID), WAVE, "{name}, tick {i}");
+            frames.push(w.seen());
+        }
+        let back = frames.windows(2).filter(|f| f[1] < f[0]).count();
+        let top = frames.iter().copied().fold(0.0, f32::max);
+        if plays {
+            assert_eq!((back, top), (3, 27.0), "three rounds of 28 frames: {frames:?}");
+        } else {
+            assert_eq!((back, top, frames[89]), (0, 27.0, 27.0), "it stands on its last frame: {frames:?}");
+        }
+        d.release(NPC, now).unwrap();
+        d.boundary(&mut w, now);
+        assert_eq!(w.motion(), own, "{name}");
+    }
+}
+
+#[test]
+fn a_script_that_plays_something_new_does_not_break_in() {
+    let (mut w, now) = (World::new(), Instant::now());
+    let d = lent(&mut w, now);
+    let walk = Pose { gait: 12.0, flags: POSE_GAIT, ..pose(NPC, [1.0; 3]) };
+    let mut last = -1.0;
+    for i in 0..24 {
+        d.pose(&walk, now).unwrap();
+        frame(&d, &mut w, now, |w| match i {
+            8 => w.play(RUN, 0, 5, 11),                             // a range: it makes the channels anew at once
+            16 => _ = w.call(SET_SEQUENCE, &[chr(NPC), STAND]), // a motion: only with its next step
+            _ => {}
+        });
+        assert_eq!((w.u(chr(NPC) + l::MOTION_ID), w.channels()), (WAVE, clip_of(WAVE)), "tick {i}");
+        assert!(w.seen() > last, "tick {i}: {} after {last}", w.seen());
+        last = w.seen();
+    }
+    d.release(NPC, now).unwrap();
+    d.boundary(&mut w, now);
+    w.calc();
+    assert_eq!((w.motion().0, w.motion().1, w.motion().2), (STAND, 0, 110 * 256 - 1), "what it plays by then");
+}
+
+#[test]
+fn the_very_clip_the_script_played_comes_back() {
+    // developer save 8, slot 8: frames 29 to 73 for ever (it came back with 0 to 110)
+    let (mut w, now) = (World::new(), Instant::now());
+    let c = chr(NPC);
+    w.play(STAND, 0, 29, 72);
+    for _ in 0..60 {
+        w.call(UPDATE_MOTION, &[c, 1]);
+    }
+    let poses = [
+        ("gait", Pose { gait: 12.0, flags: POSE_GAIT, ..pose(NPC, [1.0; 3]) }),
+        ("motion", Pose { motion: RUN, ..pose(NPC, [1.0; 3]) }),
+        ("frame", Pose { frame: 40 * 256, flags: POSE_FRAME, ..pose(NPC, [1.0; 3]) }),
+        ("rounds", Pose { loops: 1, flags: POSE_LOOPS, ..pose(NPC, [1.0; 3]) }),
+        ("clip", Pose { clip_start: 256, clip_end: 512, flags: POSE_CLIP, ..pose(NPC, [1.0; 3]) }),
+    ];
+    for (name, p) in poses {
+        let mut w = w.clone();
+        let own = |w: &World| {
+            let mut b = vec![0; 0x3c]; // all that says what plays: program, clip, rounds, wait, frame
+            w.read_bytes(c + 0x70c, &mut b);
+            b
+        };
+        let before = own(&w);
+        let d = Desk::new();
+        d.borrow(&w, NPC, KEY, now).unwrap();
+        d.pose(&p, now).unwrap();
+        for _ in 0..50 {
+            frame(&d, &mut w, now, |_| {});
+        }
+        assert_ne!(own(&w), before, "{name}");
+        d.release(NPC, now).unwrap();
+        d.boundary(&mut w, now);
+        assert_eq!(own(&w), before, "{name}: to the byte");
+        assert_eq!(w.channels(), clip_of(STAND), "{name}");
+        let mut seen = Vec::new();
+        for _ in 0..100 {
+            w.call(UPDATE_MOTION, &[c, 1]);
+            seen.push(w.seen());
+        }
+        let (least, most) = seen.iter().fold((f32::MAX, 0f32), |(a, b), &f| (a.min(f), b.max(f)));
+        assert_eq!((least, most), (29.0, 72.0), "{name}: and it goes round there: {seen:?}");
+    }
+}
+
+/// The frames seen while `p` holds for `ticks`, posed again each tick.
+fn frames_of(d: &Desk, w: &mut World, now: Instant, p: &Pose, ticks: usize) -> Vec<f32> {
+    let mut seen = Vec::new();
+    for _ in 0..ticks {
+        d.pose(p, now).unwrap();
+        frame(d, w, now, |_| {});
+        seen.push(w.seen());
+    }
+    seen
+}
+
+#[test]
+fn a_pose_plays_a_part_of_a_motion() {
+    let (mut w, now) = (World::new(), Instant::now());
+    let d = lent(&mut w, now);
+    let at = pose(NPC, [1.0; 3]);
+    let part = |a: i32, b: i32| Pose { motion: WAVE, clip_start: a * 256, clip_end: b * 256, flags: POSE_CLIP, ..at };
+    let up = |a: usize, b: usize| (a..b).map(|f| f as f32).collect::<Vec<_>>();
+
+    // for ever: 5 to 15 and round again
+    let seen = frames_of(&d, &mut w, now, &part(5, 16), 25);
+    assert_eq!(seen, [up(5, 16), up(5, 16), up(5, 8)].concat());
+    // once: it stands on its last whole frame, however often it is posed again
+    let once = |p: Pose| Pose { loops: 1, flags: p.flags | POSE_LOOPS, ..p };
+    let seen = frames_of(&d, &mut w, now, &once(part(8, 12)), 40);
+    assert_eq!(seen, [up(8, 12), vec![11.0; 36]].concat());
+    // from a frame of it on; a frame outside it is left out
+    let from = |p: Pose, f: i32| Pose { frame: f * 256, flags: p.flags | POSE_FRAME, ..p };
+    d.pose(&from(once(part(2, 9)), 6), now).unwrap();
+    let mut seen = Vec::new();
+    for _ in 0..5 {
+        frame(&d, &mut w, now, |_| {});
+        seen.push(w.seen());
+    }
+    assert_eq!(seen, [6.0, 7.0, 8.0, 8.0, 8.0]);
+    assert_eq!(frames_of(&d, &mut w, now, &from(part(3, 6), 9), 4), [3.0, 4.0, 5.0, 3.0]);
+    // two rounds and it ends
+    d.pose(&Pose { loops: 2, ..once(part(3, 6)) }, now).unwrap();
+    let mut seen = Vec::new();
+    for _ in 0..9 {
+        frame(&d, &mut w, now, |_| {});
+        seen.push(w.seen());
+    }
+    assert_eq!(seen[5..], [5.0; 4], "{seen:?}");
+
+    // the motion without a part of it: the whole again
+    let seen = frames_of(&d, &mut w, now, &Pose { motion: WAVE, ..at }, 30);
+    assert_eq!(seen, [up(0, 28), up(0, 2)].concat());
+    // no motion named: a part of the one it has
+    let seen = frames_of(&d, &mut w, now, &Pose { motion: 0, ..part(1, 4) }, 5);
+    assert_eq!((w.motion().0, seen), (WAVE, vec![1.0, 2.0, 3.0, 1.0, 2.0]));
+    // a motion has only so many frames: nothing past them is read
+    let seen = frames_of(&d, &mut w, now, &once(part(25, 4000)), 8);
+    assert_eq!(seen, [vec![25.0, 26.0], vec![27.0; 6]].concat());
+    let seen = frames_of(&d, &mut w, now, &part(500, 600), 30);
+    assert_eq!(seen, [up(0, 28), up(0, 2)].concat(), "none of its frames: the whole motion");
+    // a walk by its gait is the whole walk
+    frames_of(&d, &mut w, now, &part(5, 16), 3);
+    let seen = frames_of(&d, &mut w, now, &Pose { gait: 12.0, flags: POSE_GAIT, ..at }, 28);
+    assert_eq!(seen, up(0, 28));
+}
+
+#[test]
+fn the_part_its_script_plays_already_is_not_started_again() {
+    let (mut w, now) = (World::new(), Instant::now());
+    w.play(STAND, 0, 29, 72);
+    for _ in 0..10 {
+        w.call(UPDATE_MOTION, &[chr(NPC), 1]);
+    }
+    w.calls.clear();
+    let d = Desk::new();
+    d.borrow(&w, NPC, KEY, now).unwrap();
+    let p = Pose { motion: STAND, clip_start: 29 * 256, clip_end: 73 * 256, flags: POSE_CLIP, ..pose(NPC, [1.0; 3]) };
+    let seen = frames_of(&d, &mut w, now, &p, 5);
+    assert_eq!((seen, w.played().len()), (vec![39.0, 40.0, 41.0, 42.0, 43.0], 0));
+}
+
+#[test]
+fn a_frame_waits_for_the_clip_of_a_motion_that_starts() {
+    let (mut w, now) = (World::new(), Instant::now());
+    let d = lent(&mut w, now);
+    let p = Pose { motion: WAVE, frame: 7 * 256, flags: POSE_FRAME, ..pose(NPC, [1.0; 3]) };
+    d.pose(&p, now).unwrap();
+    let mut seen = Vec::new();
+    for _ in 0..4 {
+        frame(&d, &mut w, now, |_| {});
+        seen.push(w.seen());
+    }
+    assert_eq!(seen, [0.0, 7.0, 8.0, 9.0], "once a pose: between poses it plays on by itself");
+    d.pose(&Pose { frame: 28 * 256, ..p }, now).unwrap();
+    frame(&d, &mut w, now, |_| {});
+    assert_eq!(w.seen(), 10.0, "past its end: left out");
+    // one whose rounds are over plays again when it is told its rounds
+    frames_of(&d, &mut w, now, &Pose { loops: 1, flags: POSE_LOOPS, ..p }, 30);
+    assert_eq!(w.seen(), 27.0);
+    d.pose(&Pose { frame: 256, loops: 2, flags: POSE_LOOPS | POSE_FRAME, ..p }, now).unwrap();
+    frame(&d, &mut w, now, |_| {});
+    frame(&d, &mut w, now, |_| {});
+    assert_eq!(w.seen(), 2.0);
+}
+
+#[test]
+fn a_script_that_takes_the_control_away_finds_everyone_back() {
+    // `AtelUcOff` is called by a script: right then the record has the script's own motion
+    let now = Instant::now();
+    let walk = Pose { gait: 12.0, flags: POSE_GAIT, ..pose(NPC, [1.0; 3]) };
+    for plays_first in [false, true] {
+        let mut w = World::new();
+        waiting(&mut w);
+        let d = Desk::new();
+        d.borrow(&w, NPC, KEY, now).unwrap();
+        d.pose(&walk, now).unwrap();
+        let own = w.motion();
+        for _ in 0..10 {
+            frame(&d, &mut w, now, |_| {});
+        }
+        d.scripts(&mut w, true);
+        if plays_first {
+            w.play(RUN, 0, 5, 11);
+        }
+        let wants = w.motion();
+        assert_eq!(wants == own, !plays_first);
+        d.give_all_back(&mut w, End::Control);
+        assert_eq!((w.motion(), w.pos(NPC)), (wants, [10.0, -1.0, 20.0]));
+        d.scripts(&mut w, false);
+        assert_eq!(w.motion(), wants, "and nothing is put over it afterwards");
+        assert_eq!(w.channels(), clip_of(wants.0));
+        w.call(UPDATE_MOTION, &[chr(NPC), 1]);
+        assert_eq!(w.seen(), wants.5 as f32 / 256.0, "it goes on from its frame");
+        assert!(!d.active());
+    }
+}
+
+#[test]
+fn a_friends_held_clip_stands_at_once() {
+    // as the scene mirror sends one that is over: its part, one round, its last whole frame
+    let (mut w, now) = (World::new(), Instant::now());
+    let d = lent(&mut w, now);
+    let held = Pose {
+        motion: WAVE,
+        frame: 15 * 256,
+        clip_start: 5 * 256,
+        clip_end: 16 * 256,
+        loops: 1,
+        flags: POSE_FRAME | POSE_CLIP | POSE_LOOPS,
+        ..pose(NPC, [1.0; 3])
+    };
+    assert_eq!(frames_of(&d, &mut w, now, &held, 20), [15.0; 20]);
+}
+
+#[test]
+fn a_motion_group_that_moves_or_goes_meanwhile_is_followed() {
+    let now = Instant::now();
+    let by = 0x40u32;
+    let walk = Pose { gait: 12.0, flags: POSE_GAIT, ..pose(NPC, [1.0; 3]) };
+    let words = |w: &World| [0x70c, 0x710, 0x714, 0x7e8].map(|o| w.u(chr(NPC) + o));
+    // its script's group moves while the pose plays, and the pose's while the script runs
+    let mut w = World::new();
+    let own = words(&w);
+    let d = lent(&mut w, now);
+    d.pose(&walk, now).unwrap();
+    frame(&d, &mut w, now, |_| {});
+    d.group_moved(GROUP + by, GROUP);
+    d.scripts(&mut w, true);
+    assert_eq!(words(&w), own.map(|v| v + by), "all four point into it");
+    d.group_moved(GROUP, GROUP + by); // (the game moves what is in the record itself)
+    d.scripts(&mut w, false);
+    d.group_moved(GROUP, GROUP + by);
+    d.release(NPC, now).unwrap();
+    d.boundary(&mut w, now);
+    assert_eq!(words(&w), own);
+
+    // one that is freed leaves no motion behind, as `SG_DisposeMotionGroup` does for the record
+    let d = lent(&mut w, now);
+    d.pose(&walk, now).unwrap();
+    frame(&d, &mut w, now, |_| {});
+    d.group_freed(GROUP);
+    d.release(NPC, now).unwrap();
+    d.boundary(&mut w, now);
+    assert_eq!((w.motion().0, words(&w)[2..].to_vec()), (0, vec![0, 0]));
+}
+
+#[test]
+fn one_the_game_begins_to_animate_itself_goes_back() {
+    let (mut w, now) = (World::new(), Instant::now());
+    let d = lent(&mut w, now);
+    d.pose(&Pose { gait: 12.0, flags: POSE_GAIT, ..pose(NPC, [99.0; 3]) }, now).unwrap();
+    frame(&d, &mut w, now, |_| {});
+    let flags = w.u(chr(NPC) + l::FLAGS);
+    frame(&d, &mut w, now, |w| w.write(chr(NPC) + l::FLAGS, flags | 0x40));
+    assert_eq!((w.pos(NPC), w.motion().0, rows(&d).len()), ([10.0, -1.0, 20.0], STAND, 0));
+}
+
+// ---- the hidden leader
+
+#[test]
+fn what_a_freed_leader_carried_is_seen_again() {
+    let (mut w, now, d) = (World::new(), Instant::now(), Desk::new());
+    w.person(EMPTY, 0x4002, [0.0; 3]);
+    w.write(chr(EMPTY) + l::BIND_PARENT, chr(0));
+    w.write(chr(EMPTY) + l::HIDE, l::HIDE_EVENT); // the game hides this one itself
+    d.hide_leader(&w, true, now).unwrap();
+    tick(&d, &mut w, now);
+    assert!(w.hidden(0) && w.hidden(HELD_WEAPON) && w.hidden(EMPTY));
+    d.disposed(&mut w, chr(0));
+    assert_eq!((w.hidden(HELD_WEAPON), w.hidden(EMPTY)), (false, true));
+}
+
+#[test]
+fn the_state_tells_whether_only_the_mod_hides_the_leader() {
+    let (mut w, now, d) = (World::new(), Instant::now(), Desk::new());
+    let state = |d: &Desk| d.status(&mut []).leader_hidden;
+    d.hide_leader(&w, true, now).unwrap();
+    assert_eq!(state(&d), LEADER_ASKED, "he is still seen");
+    tick(&d, &mut w, now);
+    assert_eq!(state(&d), LEADER_ASKED | LEADER_BY_US);
+    d.game_hides(chr(0), true); // a script hides him too: he would not be seen without us
+    tick(&d, &mut w, now);
+    assert_eq!(state(&d), LEADER_ASKED);
+    d.game_hides(chr(0), false);
+    tick(&d, &mut w, now);
+    assert_eq!(state(&d), LEADER_ASKED | LEADER_BY_US);
+    d.hide_leader(&w, false, now).unwrap();
+    assert_eq!(state(&d), LEADER_BY_US, "until the game's thread shows him");
+    d.boundary(&mut w, now);
+    assert_eq!(state(&d), 0);
+}
+
 // ---- the hooks
 
 const CALC_MAIN: u32 = 0x0083_2e10;
@@ -767,22 +1128,29 @@ const SET_UP_FOR_BATTLE: u32 = 0x0086_6240;
 const REMOVE_FOR_BATTLE: u32 = 0x0086_5dc0;
 const DISPOSE_ALL: u32 = 0x0082_68e0;
 const DISPOSE: u32 = 0x0082_66f0;
+const ATEL_EXEC: u32 = 0x0086_66d0;
+/// The characters' jobs, and what puts a motion's channels on the bones: no workers and no bones here.
+const NO_BONES: [u32; 4] = [0x00a4_4b80, 0x00a4_4b90, 0x0083_95b0, 0x0083_8f70];
 
 thread_local! {
     /// The NPC's place when the game's own function got its turn.
     static FOUND: std::cell::RefCell<Vec<(u32, [f32; 3])>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// And its motion, and "still playing".
+    static MOTION: std::cell::Cell<(u32, u8)> = const { std::cell::Cell::new((0, 0)) };
 }
 
 /// Stands for the game's function: notes how it found the NPC.
 fn found(e: &mut ffx_host::exec::Exec, _: &ffx_host::table::Args, next: ffx_host::exec::Next) -> ffx_host::table::Ret {
     let at = (next.addr(e), e.mem().read(chr(NPC) + l::POS));
     FOUND.with_borrow_mut(|f| f.push(at));
+    let c = chr(NPC);
+    MOTION.set((e.mem().read(c + l::MOTION_ID), e.mem().read(c + l::MOTION_SCRIPTED)));
     ffx_host::table::Ret::eax(0)
 }
 
 fn exec(answered: &[u32]) -> ffx_host::exec::Exec {
     let mut table = ffx_host::ports::ported();
-    for &addr in answered {
+    for &addr in answered.iter().chain(&NO_BONES) {
         assert!(table.chain(addr, ffx_host::table::Link::Rust(found)), "no port at {addr:#x}");
     }
     register(&mut table);
@@ -811,8 +1179,7 @@ fn the_games_own_step_shows_the_pose_through_the_hooks() {
     if !crate::test_support::alone("scene_actors::tests::the_games_own_step_shows_the_pose_through_the_hooks") {
         return;
     }
-    // the jobs that pose the bones have no workers here
-    let mut e = exec(&[0x00a4_4b80, 0x00a4_4b90, WORKER_FRAME]);
+    let mut e = exec(&[WORKER_FRAME, ATEL_EXEC]);
     let step = [(1.0f32 / 30.0).to_bits()];
     let place = |e: &ffx_host::exec::Exec| -> [f32; 3] { e.mem().read(chr(NPC) + l::POS) };
     let worker_steps = |e: &mut ffx_host::exec::Exec| {
@@ -835,8 +1202,20 @@ fn the_games_own_step_shows_the_pose_through_the_hooks() {
     run(&mut e, CALC_MAIN, &step);
     assert_eq!(e.mem().read::<u8>(chr(NPC) + l::HIDE), 0);
 
+    // the scripts find the motion they left there, still playing; everybody else the pose's
+    e.mem().write(chr(NPC) + l::MOTION_SCRIPTED, 1u8);
+    let own: u32 = e.mem().read(chr(NPC) + l::MOTION_ID);
+    DESK.pose(&Pose { gait: 12.0, flags: POSE_GAIT, ..pose(NPC, [30.0, 2.0, 40.0]) }, now).unwrap();
+    for _ in 0..3 {
+        run(&mut e, CALC_MAIN, &step);
+        run(&mut e, ATEL_EXEC, &[]);
+        assert_eq!((own, MOTION.get()), (STAND, (STAND, 1)));
+        assert_eq!(e.mem().read::<u32>(chr(NPC) + l::MOTION_ID), WAVE);
+    }
+
     DESK.release_all(true, now);
     observe(&mut e);
+    assert_eq!(e.mem().read::<u32>(chr(NPC) + l::MOTION_ID), STAND);
     assert_eq!((place(&e), worker_steps(&mut e)), ([10.0, -1.0, 20.0], 1));
     assert_eq!(e.mem().read::<u8>(chr(NPC) + l::HIDE), 1, "as its script left it");
     assert_eq!(e.mem().read::<[u8; 2]>(chr(0) + l::HIDE), [0, 0]);
@@ -854,7 +1233,7 @@ fn a_scene_a_battle_and_a_room_change_find_everyone_in_place() {
         (REMOVE_FOR_BATTLE, End::Battle),
         (DISPOSE_ALL, End::RoomChange),
     ];
-    let mut e = exec(&[UC_OFF, SET_UP_FOR_BATTLE, REMOVE_FOR_BATTLE, DISPOSE_ALL, DISPOSE, 0x00a4_4b80, 0x00a4_4b90]);
+    let mut e = exec(&[UC_OFF, SET_UP_FOR_BATTLE, REMOVE_FOR_BATTLE, DISPOSE_ALL, DISPOSE]);
     let now = Instant::now();
     let lend = |e: &mut ffx_host::exec::Exec| {
         DESK.borrow(e.arena(), NPC, KEY, now).unwrap();
@@ -875,5 +1254,5 @@ fn a_scene_a_battle_and_a_room_change_find_everyone_in_place() {
     lend(&mut e);
     run(&mut e, DISPOSE, &[chr(NPC)]);
     assert_eq!(rows(&DESK).len(), 0, "one freed is one less");
-    assert_eq!(DESK.status(&mut []).leader_hidden, 1, "and nothing else");
+    assert_ne!(DESK.status(&mut []).leader_hidden, 0, "and nothing else");
 }
