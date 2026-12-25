@@ -36,7 +36,9 @@ namespace FFXU.Modding
         // 61 B611 (mp-battle-api: ffxu.battle_sync, battles shared with other players' games; shared_battle = true in mod.toml),
         // 62 B602 (mp-world-marks: ffxu.map_markers' player, ping and waypoint icons, heading, over_fog, ttl; ffxu.world).
         // 63 B614 (mp-encounters: shared_battle in mod.toml, ffxu.encounters, encounter_roll, ffxu.field.warp).
-        // 66 reserved (ui-api66-foundations: ffxu.ui), 67 menu-instant-select (ffxu.game_menu: the game's own menu that is up).
+        // 66: ui-api66 (a window's spec checked whole, the ask rule, checkbox, choice, number, line, columns and sections that hold
+        // items, ffxu.ui.confirm, ffxu.clipboard.set, both looks).
+        // 67 menu-instant-select (ffxu.game_menu: the game's own menu that is up).
         // 68 mp-fiends-host (ffxu.field.floor, floor_nearest, floor_step; fiends for ffxu.field.figure).
         public const int CurrentApi = 68;
         public const string FileName = "mod.toml", DefaultEntry = "main.lua";
