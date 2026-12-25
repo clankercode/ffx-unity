@@ -23,11 +23,11 @@ function pose.valid(p)
     and p.speed >= 0 and p.speed <= SPEED_MOST
 end
 
--- The payload of a pose, always all 40 bytes. It claims no capability: both of those bytes stay 0 until this mod can do
--- what a bit says (a host turns shared-battle rules on by them).
-function pose.encode(p)
+-- The payload of a pose, always all 40 bytes. What it claims comes beside the pose, whatever that itself says: caps, caps2,
+-- and the slot and key of the person we walk as; nothing without. (A host turns rules of the room on by those two bytes.)
+function pose.encode(p, caps, caps2, slot, key)
   return bytes.writer():u8(pose.KIND):u32(p.tick):u16(p.room):f32(p.x):f32(p.y):f32(p.z):f32(p.facing):f32(p.speed)
-    :u8(p.anim):u8(p.state):u16(p.model):f32(p.gait):u8(0):u8(pose.NOBODY):u16(0):u8(0):str()
+    :u8(p.anim):u8(p.state):u16(p.model):f32(p.gait):u8(caps or 0):u8(slot or pose.NOBODY):u16(key or 0):u8(caps2 or 0):str()
 end
 
 -- The pose in a payload, or nil: too short, another kind, or a place, a facing or a speed no game sends. A tail never makes
@@ -67,11 +67,12 @@ local STICKY = 1
 local sender = {}
 sender.__index = sender
 
--- room: a lib/room.lua room with the channel opened. send(message): true when the link took it.
-function pose.sender(room, send) return setmetatable({ room = room, send = send }, sender) end
+-- room: a lib/room.lua room with the channel opened. send(message): true when the link took it. claims(): caps, caps2, slot
+-- and key as pose.encode takes them, for the whole mod (lib/extras.lua); without it nothing is claimed.
+function pose.sender(room, send, claims) return setmetatable({ room = room, send = send, claims = claims }, sender) end
 
 -- A new room: its members have seen nothing of us.
-function sender:reset() self.sent, self.sent_ms, self.next_ms = nil, nil, nil end
+function sender:reset() self.sent, self.sent_ms, self.next_ms, self.claimed = nil, nil, nil, nil end
 
 -- Our pose now, or nil before there was a player to speak of. s: ffxu.state.
 function sender:read(s, typing, model)
@@ -99,13 +100,16 @@ function sender:tick(now, s, typing, model)
   if self.next_ms and now < self.next_ms then return end
   local p = self:read(s, typing, model)
   if not p or not pose.valid(p) then return end
-  if self.sent and now - self.sent_ms < pose.KEEP_MS and not changed(p, self.sent) then return end
+  local caps, caps2, slot, key = 0, 0, pose.NOBODY, 0
+  if self.claims then caps, caps2, slot, key = self.claims() end
+  local claimed = caps + caps2 * 0x100 + slot * 0x10000 + key * 0x1000000 -- (another claim is news too)
+  if self.sent and now - self.sent_ms < pose.KEEP_MS and claimed == self.claimed and not changed(p, self.sent) then return end
   -- a frame rarely falls on the 15th of a second: a late turn does not delay the ones after it
   local late = self.next_ms and now - self.next_ms or STEP_MS
   self.next_ms = now + STEP_MS - (late < STEP_MS and late or 0)
   p.tick = now % 0x100000000
-  local message = self.room:relay(pose.CHANNEL, 0, STICKY, pose.encode(p))
-  if message and self.send(message) then self.sent, self.sent_ms = p, now end
+  local message = self.room:relay(pose.CHANNEL, 0, STICKY, pose.encode(p, caps, caps2, slot, key))
+  if message and self.send(message) then self.sent, self.sent_ms, self.claimed = p, now, claimed end
 end
 
 return pose

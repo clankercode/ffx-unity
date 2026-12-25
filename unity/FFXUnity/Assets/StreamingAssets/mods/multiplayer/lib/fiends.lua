@@ -519,13 +519,12 @@ local OUT = fiends.OUT
 local REVEAL2, KEPT2 = 110 * 110, 140 * 140
 
 -- What each part of a frame takes in steps, measured in EditMode (a test holds every tick to them).
--- TICK: any tick. LOOK: at the rules, and that a member. SETTINGS: read anew, and that a byte. ZONING: the zone read, and that
--- each formation over MOST_LOOKED. ROUND: a round begun, and that a member. MOVE: a fiend moved, and that a player. TRY:
+-- TICK: any tick. LOOK: at the rules, and that a member. ZONING: the zone read, and that each formation over MOST_LOOKED. ROUND: a round begun, and that a member. MOVE: a fiend moved, and that a player. TRY:
 -- another way tried. GROW: a new fiend. ROW: a fiend written. SAY: a message sent. OPEN: one opened. READ: a fiend read.
 -- SCAN: a fiend looked at for drawing. PICK: who of them is drawn, and that each chosen and each shown. DRAW: one drawn.
 -- ERASE: one taken away. FIGHT: a battle asked for. CHANGE: another room of the game or another host. BEGIN: a Set to write
 -- or a look at whom to draw begun. OFFER: a message taken in.
-local TICK, LOOK, LOOK_EACH, SETTINGS, SETTINGS_BYTE, ZONING, ZONING_EACH = 780, 420, 100, 1100, 0.8, 4600, 20
+local TICK, LOOK, LOOK_EACH, ZONING, ZONING_EACH = 780, 420, 100, 4600, 20
 local ROUND, ROUND_EACH, MOVE, MOVE_EACH, TRY, GROW = 350, 270, 860, 30, 230, 1800
 local ROW, SAY, OPEN, READ = 190, 350, 820, 190
 local SCAN, PICK, PICK_EACH, PICK_SHOWN, DRAW, ERASE, FIGHT, CHANGE = 120, 420, 50, 25, 480, 130, 700, 420
@@ -533,11 +532,11 @@ local BEGIN, OFFER = 150, 45
 -- ASK: whether there is a floor. FOUGHT: one looked up that we have fought.
 local ASK, FOUGHT = 150, 20
 -- What a tick may take when its caller does not say. It is also the least that some frame must give it now and then: settings
--- of 4 KiB are read in one go, and so is a zone (`owed` asks for it).
-fiends.WORK = 5500
+-- of 4 KiB are unpacked and read in one go (room:unread() says 5,396 at most), and so is a zone (`owed` asks for it).
+fiends.WORK = 6300
 -- Then what was taken in since the last tick counts too, all over FEW, but so much is always left, and what is done at once and found no
 -- room gets it after so many ticks at the latest.
-local LEAST, PATIENCE, FEW = 1500, 3, 30
+local LEAST, PATIENCE, FEW = 1500, 3, 12
 
 -- So many formations of a room are looked at, over all its groups.
 local MOST_LOOKED = 32
@@ -776,6 +775,14 @@ function visible:rest()
   if self.field and self.room.mode ~= fiends.WANDER_ROOM then self.field.calm = math.max(self.field.calm, fiends.CALM_MS) end
 end
 
+-- The game would not begin it after all: it says so later than fight() asked.
+function visible:not_begun(why)
+  if not self.touched or self.fighting then return end
+  self.log("a fiend's battle did not begin: " .. tostring(why))
+  self.touched = nil
+  self:rest()
+end
+
 -- The game's event: "won", "fled" or "lost".
 function visible:battle_end(result) if self.touched then self.touched.result = result end end
 
@@ -904,14 +911,15 @@ end
 local function look(self)
   local room, now = self.room, self.now
   -- (they may be 4 KiB, and so about the most that is ever done at once: fiends.WORK. Until then the last ones count.)
-  if not room.settings_read and now >= self.settings_ms and fits(self, SETTINGS + SETTINGS_BYTE * #room.settings_text) then
-    self.settings_ms = now + SETTINGS_MS
+  local unread = room:unread()
+  if unread and now >= self.settings_ms and fits(self, unread) then
+    self.settings_ms, unread = now + SETTINGS_MS, nil
     room:settings()
   end
-  local settings = room.settings_read
+  local settings = room:known()
   self.rules = settings and settings.values or self.rules
   if not self.rules or not fits(self, LOOK + LOOK_EACH * room:count()) then return end
-  self.looked_ms, self.look_ms = now, settings and now + LOOK_MS or math.max(self.settings_ms, now)
+  self.looked_ms, self.look_ms = now, unread and math.max(self.settings_ms, now) or now + LOOK_MS
   if room.host == 0 and room.pending and room.pending.reason ~= 6 then return end -- it is being settled who hosts
   local rules = self.rules
   local wanted = room.host ~= 0 and (room.mode == fiends.HUNT or rules.overworld_fiends) and self:caps2() ~= 0 and #self:lacking() == 0
