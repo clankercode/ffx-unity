@@ -1,8 +1,8 @@
 -- Blitzball duels: a match between two players, one to a team, agreed on channel 10 of the relay. This file has the messages,
 -- the way from an invite to the match, and the lockstep of the two games. It draws nothing and plays nothing.
 --
--- Nothing joins it to the mod yet: until the game can hold its script machine on a tick, main.lua drops the channel and claims
--- no capability.
+-- lib/extras.lua joins it to the mod once the game can hold its script machine on a tick: until then the room drops the channel
+-- and nothing is claimed.
 local bytes = ffxu.bytes
 local blitz = {}
 blitz.__index = blitz
@@ -49,6 +49,8 @@ local SIZES = {
 local LISTS = { [blitz.DECIDE] = { 10, 5, MOST_CHOICES }, [blitz.AIM] = { 10, 2, MOST_SHOTS } }
 -- The longest message but a Start; what comes before a Start's packed block; the most that block may have packed.
 local SHORT, START_HEAD, MOST_PACKED = 70, 298, 0x8000
+-- (the first for who routes the channel, and the longest message there is)
+blitz.SHORT, blitz.LONGEST = SHORT, START_HEAD + MOST_PACKED
 
 local function u32(a, b, c, d) return a + b * 0x100 + c * 0x10000 + d * 0x1000000 end
 local function signed(v, half) return v < half and v or v - 2 * half end

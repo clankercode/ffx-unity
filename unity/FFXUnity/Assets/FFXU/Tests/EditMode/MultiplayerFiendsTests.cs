@@ -1563,8 +1563,8 @@ end
             Feed(lua, FakeRelay.HostChanged(7), FromHost(Set(7, null, At(1, 100, 0))));
             lua.DoString("run(1000)");
             Assert.That(Lua(lua, "tostring(fiends.on) .. ' ' .. #sent .. ' ' .. tostring(fiends.broken)"), Is.EqualTo("false 0 nil"));
-            // and by default it asks FFXU itself, whose API of today has none of them
-            Assert.That(Lua(lua, "Fiends.new{ room = room, send = send, pose = function() end }:caps2()"), Is.EqualTo("0"));
+            // and by default it asks FFXU itself, which has them since API 61, 63 and 68
+            Assert.That(Lua(lua, "Fiends.new{ room = room, send = send, pose = function() end }:caps2()"), Is.EqualTo("32"));
         }
 
         // ---- another host -----------------------------------------------------------------------------------------------

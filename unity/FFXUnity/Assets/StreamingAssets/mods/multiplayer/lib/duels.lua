@@ -1,7 +1,7 @@
 -- Duels: a player's party against another player's, agreed on channel 9 of the relay. This file has the messages, the
 -- records that travel, and the way from a challenge to the battle's Start. It draws nothing and fights nothing.
 --
--- Nothing joins it to the mod yet: until the game can fight a duel, main.lua drops the channel and claims no capability.
+-- lib/extras.lua joins it to the mod once the game can fight a duel: until then the room drops the channel and nothing is claimed.
 local bytes = ffxu.bytes
 local duels = {}
 duels.__index = duels
@@ -55,6 +55,8 @@ local RECORDS_HEAD, MOST_PACKED, MOST_TEAM = 10, 4096, 3211
 local LAST_CHARACTER, MOST_IN_TEAM = 6, 3
 -- The longest message that is no Records, and the length that only a Decline has.
 local MOST_SHORT, A_NO = SIZES[duels.CHALLENGE], SIZES[duels.DECLINE]
+-- (the same for who routes the channel, and the longest message there is)
+duels.SHORT, duels.LONGEST = MOST_SHORT, RECORDS_HEAD + MOST_PACKED
 
 local function u32(a, b, c, d) return a + b * 0x100 + c * 0x10000 + d * 0x1000000 end
 
