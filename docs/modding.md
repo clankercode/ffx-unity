@@ -47,7 +47,7 @@ entry = "main.lua"       # optional, main.lua by default: a .lua file inside the
 enabled = true           # optional, true by default: on until the player switches it
 keep_store = false       # optional (API 2): save ffxu.store beside settings.json, read at the next start
 net = false              # optional (API 56): asks for the multiplayer link (ffxu.net); the player must allow it too
-shared_battle = false    # optional (API 61, 63): asks to share and steer battles with other players; needs net = true
+shared_battle = false    # optional (API 61, 63, 64): asks to share and steer battles with other players; needs net = true
 
 [settings]               # optional: the mod's settings and their defaults (ffxu.settings)
 title = "Hello FFXU"
@@ -98,9 +98,9 @@ Changed from plain Lua:
 out: one link to one multiplayer relay, for a mod whose `mod.toml` says `net = true`, while Settings › Mods › **Allow
 network mods** is on (off by default). The player names the relay; a mod cannot give an address or read it. FFXU
 owns the socket, the encryption, the handshake and the session's secret token, and shows the mod only whole messages.
-A mod that also says `shared_battle = true` may share battles with the other players' games ([API 61](#api-version-61)),
-switch random battles off, hold one for a moment and take the player to another room ([API 63](#api-version-63)), under
-the same switch.
+A mod that also says `shared_battle = true` may share battles with the other players' games ([API 61](#api-version-61))
+and their Overdrives ([API 64](#api-version-64)), switch random battles off, hold one for a moment and take the player to
+another room ([API 63](#api-version-63)), under the same switch.
 
 **Time budgets.** Each call into a mod has a budget of real time: loading (the entry script) 100 ms, a `frame`
 handler 2 ms, any other handler 4 ms. A hook counts the interpreter's instructions and reads the clock every 256 of
@@ -3811,7 +3811,7 @@ them. `poll` gives a mod that does not hold the battle an empty list.
 
 | Name | What it does |
 | --- | --- |
-| `bs.supported()` | read-only `{ parity1, parity2, hash_no_cues, fiend_seats, overdrives, data_hash }`: what this game can do. `parity1` and `parity2` are the rules 1 and 2 of `arm`: use one only when every player's game has it. `data_hash` is a digest of the commands, items and monster moves in memory, nil before the game has read them. It is worked out once for a running game, and again after a mod was loaded or stopped or changed its files. Two FFXU games with different ones play different battles |
+| `bs.supported()` | read-only `{ parity1, parity2, hash_no_cues, fiend_seats, overdrives, data_hash }`: what this game can do. `parity1` and `parity2` are the rules 1 and 2 of `arm`: use one only when every player's game has it. `overdrives`: this game can hold an Overdrive for the player who plays it and take their result, for a mod at `api = 64` or higher ([`ffxu.overdrive_sync`](#api-version-64)). `data_hash` is a digest of the commands, items and monster moves in memory, nil before the game has read them. It is worked out once for a running game, and again after a mod was loaded or stopped or changed its files. Two FFXU games with different ones play different battles |
 | `bs.acquire()`, `bs.release()` | take and give back the shared battle. Releasing it ends the sharing |
 | `bs.arm(role [, rules])` | `"host"`: this game's own battles are shared from now on and wait, loaded, for `go`. `"guest"`: `apply_start` may be used. `nil`: nothing is shared any more. `rules` is the host's byte, a sum of 1 (ParityV1: every game begins the battle from the same random numbers), 2 (ParityV2: the monsters choose from random numbers of their own, which nothing on the screen can change; 1 comes with it) and 128 (HashNoCues). Between FFXU games use 3. Needs an open link. A mod that is armed may arm again with another role or other rules, without `nil` in between; the seats stay. A battle of the player's own that waits then, before its `starting` was polled, is let go and played alone. Refused while a battle is shared |
 | `bs.set_seats(t)` | who commands each actor: `t[slot]` is `"local"` (this player), `"remote"` (another one), `"host"` (nobody is left for it, the host decides) or `"ai"` (the game itself, as for a slot left out). Slots: party and aeons 0 to 17, monsters 20 to 27. It may change at any time |
@@ -3824,6 +3824,7 @@ them. `poll` gives a mod that does not hold the battle an empty list.
 | `bs.plain(turn, actor [, options])` | the same with the choice left to the game: for a player whose time is up or who left |
 | `bs.fiend(actor)` | what the monster in that slot can do now, for a window to choose from (below), or `nil, why` |
 | `bs.fiend_command(actor, id [, targets])` | the 72-byte block for one of those moves, or `nil, why` |
+| `bs.overdrive_result(body)` | from `api = 64` on: another player's Overdrive result, as it came: `true`, or `false, why`. The same as `ffxu.overdrive_sync.apply_result` ([API 64](#api-version-64)): it asks whether the mod holds the Overdrives (`arm` there), not the battle |
 | `bs.poll([max])` | what happened, oldest first: a list of up to `max` events (64 at most, the default) |
 | `bs.status()` | `{ owner, role, phase, battle, turn, actor, hash, borrowed, conflict }`. `phase`: `off`, `armed`, `asked`, `loading`, `loaded`, `running`. `conflict`: what `arm` would refuse for |
 | `bs.abort([why])` | the running battle is shared no more and this player plays it on alone. The role and the seats stay for the next one |
@@ -3903,9 +3904,11 @@ ahead. When its menu point comes, the command is held against the running battle
 aim at. One that does not fit becomes the game's own choice, with an `unfit` event. The mod checks what only it knows: that the sender is the one who has the seat, and that a Start came from the
 host.
 
-**Not here yet:** members who join a running battle, duels, and overdrive input: an overdrive whose score is made while it
-plays (Tidus's timing, the reels) can come out differently in another game. Then the hashes differ, and the mod should
+**Overdrives.** An Overdrive whose score is made while it plays (Tidus's timing, the reels) comes out differently in another
+game, unless the mod shares it with [API 64](#api-version-64). When it does not, the hashes differ, and the mod should
 `abort`.
+
+**Not here yet:** members who join a running battle, and duels.
 
 ### Example
 
@@ -4146,6 +4149,101 @@ ffxu.on("encounter_roll", function(label, seconds)
   -- send the label to the guests here, and do this when they have answered:
   enc.hold(false)                                 -- this one starts now
   enc.hold(true)                                  -- the next one waits again
+end)
+```
+
+## API version 64
+
+`api = 64` in `mod.toml` (lane mp-overdrive). Everything before stays; a mod at `api = 63` or lower sees none of it.
+
+### `ffxu.overdrive_sync`: the Overdrives of a shared battle
+
+The score of an Overdrive is made while it plays: Tidus's timing, Auron's buttons, Lulu's turns, Wakka's reels. In a
+battle several games play together only the player who commands the character may play it. That game tells the result;
+every other game holds the Overdrive at the point where it asks for the score, with nothing to press, and goes on with
+the same score and from the same place of the battle's random numbers.
+
+**Who may.** `mod.toml` says `net = true` and `shared_battle = true`, and the player turned on Settings › Mods › **Allow
+network mods**: the same gate, with the same reasons, as for [`ffxu.battle_sync`](#api-version-61) and
+[`ffxu.encounters`](#api-version-63). Otherwise every call answers `false, why` (`nil, why` where it gives a value), but for
+`poll` and `status`, which only read. One mod at a time holds the Overdrives: the one that called `arm`.
+
+**Beside `ffxu.battle_sync`.** `bs.supported().overdrives` is true in a game that has this API, for the players to compare.
+`bs.overdrive_result(body)` is `od.apply_result(body)` under another name. The two are held apart: `bs.acquire` does not
+hold the Overdrives and `od.arm` does not hold the battle. So when the sharing ends before the battle does (a `fault` event,
+`bs.abort`, `bs.release`), call `od.disarm()` too: else the Overdrives of a battle that is played on alone still wait for a
+result, up to `timeout` each.
+
+| Name | What it does |
+| --- | --- |
+| `od.arm{ actors =, battle =, timeout = }` | holds the Overdrives for this mod: `true`, or `false, why`. `actors`: the characters played **here**, a list of 0 (Tidus) to 6 (Rikku), empty for none. `battle`: the room's number for the battle that runs shared, else for the next one. `timeout`: seconds a held Overdrive waits for its result, 1 to 600 (default 60). Call it again when the seats change or a new battle gets its number. It takes effect at the next battle's start: a battle that runs already when the first `arm` comes is not shared |
+| `od.disarm()` | lets go of them |
+| `od.apply_result(body)` | gives this game another player's result, as it came: `true`, or `false, why`. It may come before this game's Overdrive has begun, and then counts even if the character's seat moves to this game first. The first one for an Overdrive counts |
+| `od.poll([max])` | what happened since the last call, oldest first (below) |
+| `od.status()` | `{ armed, owner, queued, battle, chr, seq, remote, open }`: `chr` to `open` only while a mini-game is up (`open` in seconds), `queued` the results that wait for their Overdrive |
+| `od.encode_limit(t)`, `od.decode_limit(body)` | a **Limit** body (22 bytes) from and to `{ battle, chr, seq, count, x, y }`; `nil, why` for one no mini-game gives |
+| `od.encode_reel(t)`, `od.decode_reel(body)` | a **Reel** body (302 bytes) from and to `{ battle, chr = 4, seq, symbols, time, start, brnd }` |
+
+`od` stands for `ffxu.overdrive_sync`. A result's `body` in an event is ready to send, so most mods need no codec call.
+
+| Event (`kind`) | Fields |
+| --- | --- |
+| `overdrive_open` | `battle`, `chr`, `seq`, `remote`: a mini-game began. `remote` is true when another player plays it. `seq` counts the character's mini-games in this battle, from 1 |
+| `overdrive_result` | the same, and `count`, `x` (the time left), `y` (the limit), `from`, `send`. With `send` true the result is this game's to tell, and `body` is the message |
+| `overdrive_off` | `why`: this mod no longer holds the Overdrives, though it did not ask for that |
+
+`battle` is nil for a battle the mod gave no number. `from` is `"player"` (played here), `"owner"` (applied),
+`"timeout"` (nobody's in time), `"release"` (the sharing ended) or `"handover"` (the character's seat came to this game
+while it was held: a miss this game decides for all, so `send` is true).
+
+**The messages** are the desktop multiplayer mod's, on its battle channel, little-endian. Limit: `u8 11`, `u32 battle`,
+`u8 chr` (0, 2 or 5), `i32 seq`, `i32 count` (0 a miss, 1 a hit, Lulu's hits up to 16), `f32 x`, `f32 y`. Reel: `u8 12`,
+`u32 battle`, `u8 4`, `i32 seq`, 12 symbols, `f32 time`, `f32 start`, 68 `u32` random words. Any other length, a number that
+is not finite or symbols that break the rule below are refused, here and once more by the native side before the game sees
+them. Whether the **sender** may play that character is for the mod to check.
+
+**The 12 symbols** are four spins of three, one for each of Wakka's reels: Element (symbols 1 to 3), Attack (4 to 6), Status
+(7 to 9) and Aurochs (10 to 12). A spin that ran has three symbols of 0 to 10, one that did not has 255 three times. A mix of
+the two in one spin is refused, and so are reels where no spin ran. The game fills only the spin of the reels that were
+chosen, so Attack Reels begin with `255, 255, 255`. A result without the spin of the reels that are up in this game is no
+result: `apply_result` answers `false, why`, one that came early is dropped, and the reels go on waiting.
+
+**A miss** has `count` 0. Another host may send one with `x` and `y` both 0. It is applied unchanged, so all games that apply
+it stay the same, but it is not harmless: the game divides Tidus's and Auron's damage by twice the limit, and with a limit
+of 0 the hit comes out as -9999, which heals the foe. A miss FFXU decides has the mini-game's own limit as `y` and does a
+miss's damage. Only the one at a `"handover"` is sent; after a `"timeout"` or a `"release"` it is this game's alone, and the
+battles may differ from there on. In a room with other hosts, use a long `timeout` and let the host decide.
+
+**A battle never waits for good.** Without a result in time a held Overdrive is a miss, and Wakka's reels stop by
+themselves. So it is when the mod disarms, stops, fails, reloads or is switched off, when **Allow network mods** goes off,
+when the player loads a save, and when FFXU itself stops answering for 10 s. The rest of that battle is then played here.
+
+```lua
+-- mod.toml: api = 64, net = true, shared_battle = true
+local od = ffxu.overdrive_sync
+
+-- The host's start came: the room's number for the battle, and the characters this player commands.
+function shared_battle_begins(battle, mine)
+  local ok, why = od.arm{ actors = mine, battle = battle }
+  if not ok then ffxu.log("overdrives are not shared: " .. why) end
+end
+
+-- A message from the player who commands the character (kind 11 or 12).
+function from_peer(body)
+  local ok, why = od.apply_result(body)
+  if not ok then ffxu.log("result refused: " .. why) end
+end
+
+local function send(body) ffxu.log("to the others: " .. #body .. " bytes") end -- ffxu.net's link:send goes here
+
+ffxu.on("frame", function()
+  for _, e in ipairs(od.poll()) do
+    if e.kind == "overdrive_open" and e.remote then
+      ffxu.ui.toast("Another player plays this Overdrive")
+    elseif e.kind == "overdrive_result" and e.body then
+      send(e.body)
+    end
+  end
 end)
 ```
 
@@ -4757,6 +4855,13 @@ end)
   an equal reading asks for no name and allocates nothing; `place_changed` once a change, its arguments' order, nil for
   none, refused at API 64; a reloaded mod has the place and no event, and mods switched off forget it; the example
   above, read out of this file and run.
+- EditMode `OverdriveSyncTests` (API 64, lane mp-overdrive): Limit and Reel against bytes spelled out by hand; all four of
+  Wakka's reels sent and applied; every other length, kind, character, count and symbol, half a spin, no spin, NaN and the
+  infinities refused, 20,000 bodies of noise read or refused without an error; the gate's refusals, the same as API 61's and
+  63's, one mod at a time, the battle's number; `bs.overdrive_result` answering as `apply_result` does; every way a mod stops
+  lets go; the API 64 section's example, run as it is written. Native:
+  `overdrive_sync` unit tests, and `tests/overdrive_sync.rs` on the real game: an owner's battle, the same without the
+  sync, and a watcher's have equal state hashes (Swordplay, Bushido, Fury, Element Reels and Attack Reels).
 - EditMode `ModEncountersTests` (API 63, lane B614): `shared_battle` in `mod.toml` and its refusal without `net`; who says
   no to random battles; `set` and `hold` behind both keys; every way out, one test each (the mod itself, stop, error,
   reload, folder gone, mod off, mods off, the player's switch), for the switch and for a held battle; `encounter_roll` once a

@@ -335,8 +335,8 @@ Limits:
 - A monster's script can call moves that its record does not list (304 of the 992 moves in the game's monster scripts,
   of 155 monsters). A player cannot give those. The plain command still lets the monster's own mind use them.
 - An overdrive's score (Tidus's timing, Auron's keys, the reels) is made while it plays and is not in its block. The
-  desktop protocol sends it by itself (design 3.7). Nothing here takes or gives one yet, so such an overdrive can come
-  out differently in another game.
+  desktop protocol sends it by itself (design 3.7). The tap neither takes nor gives one: `ffxu_overdrive_sync_*` does
+  (mod API 64). Without it such an overdrive can come out differently in another game.
 - **Scan (`0x3032`) stops the battle in each game** until someone at that game presses confirm: what it shows stays up
   until it is dismissed. The press is no command, so nothing here tells it or sends it, and there is no time limit.
   Whoever drives the battle must dismiss it in each game, or tell each player to.

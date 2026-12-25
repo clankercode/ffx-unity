@@ -764,6 +764,7 @@ impl Game {
         crate::abilities::reset();
         crate::extra_menus::reset();
         crate::cursor_sound::reset();
+        crate::overdrive_sync::reset();
         crate::menu_select::reset();
         crate::status_overdrive::reset();
         crate::mix::reset();
@@ -1554,6 +1555,7 @@ fn install_dispatcher(shared: &Arc<Shared>, inbox: Inbox, results: Results, dev_
                     }
                 }
                 Job::LeaveBattle => {
+                    crate::overdrive_sync::leave(); // lane mp-overdrive: an Overdrive held for another player holds the battle
                     let mut mem = ffx_host::arena::ArenaMem {
                         arena: Arc::clone(shared.arena()),
                     };
@@ -1662,6 +1664,7 @@ fn run_game(
     census.track("aeon_place", &mut table, crate::aeon_place::register); // lane B576: aeon places past the stage's table moved onto it
     census.track("summon_wait", &mut table, crate::summon_wait::register); // lane B434: a summoner's approach that cannot arrive ends after a bound
     census.track("autobattle", &mut table, crate::autobattle::register); // lane B432: Smarter Autobattle pad hooks
+    census.track("overdrive_sync", &mut table, crate::overdrive_sync::register); // lane mp-overdrive: a shared battle's Overdrive mini-games
     census.track("speed_up", &mut table, crate::speed_up::register); // lane B351: speed above x1 folds ticks in every room (before host_cost, which counts its answer)
     census.track("host_cost", &mut table, crate::host_cost::register); // lane N3 + B433: always chained, atomic-gated (off = no recording)
     census.track("load_stalls", &mut table, crate::load_stalls::register); // lane B206: load-stall diagnostics & fixes

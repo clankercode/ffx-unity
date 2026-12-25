@@ -28,7 +28,7 @@ namespace FFXU.Modding
     /// Mods page's switch; automated runs have it off unless they ask (<see cref="UserSettings.ModsForRun"/>).
     /// </summary>
     [DefaultExecutionOrder(150)] // after the game UI (100) has read the snapshot
-    public sealed class ModRuntime : MonoBehaviour, IModServices, IModCheats, IModItemCheats, IModAirship, IModAirshipCheats,
+    public sealed class ModRuntime : MonoBehaviour, IModServices, IModOverdrives, IModCheats, IModItemCheats, IModAirship, IModAirshipCheats,
         IModPrimers, IModPrimerCheats, IModMap, IModBlitzScorers, IModBlitzScorersCheats, IModPlaces, IModSaveEditor, IModGearNames, IModMix, IModAbilityCurator, IModAutoBattle, IModEquipGear, IModBlitzTechNames,
         IModPartyProgress, IModJechtSpheres, IModProgress, IModAutoLife, IModNet, IModBattleSync, IModEncounters,
         IModFieldActors, IModGameMenu, IModSceneActors
@@ -581,10 +581,23 @@ namespace FFXU.Modding
             _allocFrames = 0; _allocTotal = _allocMax = 0;
         }
 
+        private OverdriveSyncGame _overdriveGame;
+        /// <summary>API 64 (lane mp-overdrive): the running game behind a shared battle's Overdrives.</summary>
+        public IOverdriveSyncGame OverdriveGame
+        {
+            get
+            {
+                if (GameHost.Instance is not { Started: true, Game: { } game }) return null;
+                if (_overdriveGame?.Game != game) _overdriveGame = new OverdriveSyncGame(game);
+                return _overdriveGame;
+            }
+        }
+
         private void Tick()
         {
             if (_pageVersion != _host.Version || _settingsVersion != _host.SettingsVersion) PublishPage();
             if (_actionsVersion != _host.ActionsVersion || _actionsHostVersion != _host.Version || _actionsCheatsAllowed != CheatsAllowed) PublishActions(); // lane B290/B416
+            _host.PollOverdrives(); // lane mp-overdrive: says every frame that a shared battle's Overdrives are still wanted
             _host.PollCheats(); // lane B290: one count check while no grant waits; runs with the Esc menu holding the game
             _host.PollNet(); // lane B595: the mods' links, also while the game is paused
             _host.PollBattle(); // lane B611: the shared battle, likewise
