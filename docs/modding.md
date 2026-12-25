@@ -4321,6 +4321,89 @@ ffxu.on("update", function()
 end)
 ```
 
+## API version 68
+
+`api = 68` in `mod.toml` (lane mp-fiends-host). Everything before stays; a mod at `api = 67` or lower sees none of the
+additions below. No permission is needed: the ground's shape is read, and figures are drawing only.
+
+### The walkable floor
+
+Three questions about the ground of the room the player is in, in the game's own coordinates (as `ffxu.state.leader`:
+y grows downwards). They are for things a mod moves over the field itself, such as fiends.
+
+| Call | What it does |
+| --- | --- |
+| `ffxu.field.floor(x, y, z)` | The height of the walkable floor at `x`, `z`: `y, true`, or `nil, false, why`. Of several floors over one spot (a bridge over a road) the one nearest `y`, at most 60 units above or below it. |
+| `ffxu.field.floor_nearest(x, y, z [, max_radius])` | The nearest place to stand, `x, y, z`, or `nil, why`: the spot itself where it has a floor near `y`, else the nearest edge within `max_radius` (0 to 200, 60 when left out). Heights count as much as ways, so beside a bridge it is the bridge and not the road below. |
+| `ffxu.field.floor_step(x, y, z, dx, dz)` | One step over the ground from there by `dx`, `dz` (each within 200): where it ends, `x, y, z` with the floor's height, or `nil, why` when the straight way leaves the walkable floor. |
+
+- **Where the player may walk** is what counts: parts of the walk mesh that keep the player out are no floor, and the parts
+  a room's scripts open and close follow the game. People and objects in the way are not seen.
+- **A step follows the ground.** It never crosses a gap, drops off a ledge onto a floor below or climbs a cliff (steeper
+  than about 72 degrees for more than 10 units), however far it goes. When it is refused, turn and try another way.
+- **The floor is read in the background** when a mod first asks in a room: for a moment the answer is `nil` with
+  `"the room's floor is not read yet"`. Ask again in a later `update`. In a battle, on the title or in a room
+  load it is `nil` with the reason.
+- An argument that is not a number is an error of the mod. A number that is no place (NaN, infinite, over 100000) is
+  refused with its reason.
+- **Cost.** `floor` charges 20 steps of the mod's budget, `floor_step` 100, `floor_nearest` 100 and one for each unit of
+  its radius. FFXU makes nothing new for the search; the answers cost what any call's do.
+
+### Fiends for `ffxu.field.figure`
+
+`ffxu.field.figure{ fiend = N, name, color, visible }` makes a fiend instead of a party member: `N` is the number of a
+monster's model, 1 to 999 (`9` for `m009`; `ffxu.data.monster(id).model` names the model of a monster). Its handle is the one
+of [API 60](#api-version-60), and so is everything it says about poses, playout, rooms, hiding, feet and tags.
+
+- `f:set{ fiend = N }` makes it another fiend. A figure stays what it was made as: `f:set{ model = 1 }` on a fiend answers
+  `false, "this figure is a fiend"`, and the other way round. Giving both `model` and `fiend` is an error, and so is a `fiend`
+  that is not a number; a number that cannot be one is refused with `"fiend must be 1 to 999"`.
+- **Motion.** A fiend plays the motion it stands in, also while it moves, so it slides rather than steps. Only three models'
+  files name a walk and a run (`m112`, `m124`, `m250`), and those are not played yet. The few models without a stance that fits
+  them (parts, props, `m248` to `m250`) keep their rest pose.
+- **On the ground.** Pose a fiend at the floor's height and it stands on it. Many models have their origin in the middle of
+  the body, so the host looks for the lowest point of the whole stance (or of the rest pose) once and raises the model until that
+  rests on the ground. Do not add a height of your own for this. A model that is over the ground of itself is left there,
+  never pulled down.
+- **Flyers** are raised the same way, so a bird beats its wings with its feet or tail just over the ground. To let one hover, pose it
+  more than 4 units over the floor (a smaller `y`): its lowest point is then that far up. Nearer than that a figure is set on
+  the ground.
+- **Tags** hang over the highest point the stance reaches, with or without a skinned body.
+- **A number the game has no monster for**, or a model that cannot be made, is drawn as a ring on the ground where the fiend
+  would be, with its tag. The call itself succeeds: the model is read later.
+- **Blank models.** `m143`, `m146`, `m149`, `m160`, `m161`, `m255` and `m272` to `m274` are placeholders in the game's own files,
+  a single triangle without a size: only the tag shows, and no ring.
+- **Limits:** 16 fiends a mod and 24 over all mods, beside the 8 and 16 party members (`"too many figures"`).
+- **Loading.** At most 4 different models are read at once and 32 kept in memory, over all mods; fiends of one number share theirs. The
+  others wait their turn, and a number changed again before its turn is never read. A model a figure shows is never
+  dropped; of the others the one unused for longest goes first and is read again when it is next asked for. Until its new model is
+  there a fiend keeps the old one, and a new fiend is not seen.
+- Both looks draw the same model, with that look's light and shadows.
+
+```lua
+-- mod.toml: api = 68. One fiend that roams the ground near the leader.
+local fiend, why = ffxu.field.figure{ fiend = 9, name = "Roamer", color = 0xFF8866FF }
+if not fiend then ffxu.log(why) return end
+local at, room                                        -- where it is, and in which room
+local heading, steps, due = 0, 0, 0
+ffxu.on("update", function()
+  local s, now = ffxu.state, os.clock()
+  if room ~= s.map then room, at = s.map, nil end
+  if not s.leader.x or now < due then return end
+  due = now + 0.1                                     -- ten poses a second are enough
+  if not at then                                      -- a place to stand near the leader
+    local x, y, z = ffxu.field.floor_nearest(s.leader.x + 40, s.leader.y, s.leader.z)
+    if not x then return end                          -- the floor is not read yet, or there is none
+    at = { x = x, y = y, z = z }
+  end
+  if steps <= 0 then heading, steps = math.random() * 2 * math.pi, 30 end
+  steps = steps - 1
+  local x, y, z = ffxu.field.floor_step(at.x, at.y, at.z, 1.6 * math.cos(heading), 1.6 * math.sin(heading))
+  if x then at.x, at.y, at.z = x, y, z else steps = 0 end   -- a wall or a ledge: another way next time
+  fiend:pose{ t = now * 1000, room = room, x = at.x, y = at.y, z = at.z, facing = heading, speed = x and 16 or 0 }
+end)
+```
+
 ## Live reload
 
 A file watcher notes a change to any file in a mod's folder (the player's and the bundled one); a poll of each mod folder every 2 s stands behind it,
@@ -4361,6 +4444,16 @@ end)
 
 ## Checks
 
+- EditMode `WalkMeshFloorTests`, `RemoteFigureFiendTests` and `ModdingTests` (`ModFiendsHost*Tests.cs`), API 68, lane
+  mp-fiends-host: the floor on made-up walk meshes (slopes, a bridge over a road, ledges, gaps, steps, cliffs, closed and
+  switched parts, broken files) against a search of the whole mesh, with nothing allocated; the three calls' answers,
+  refusals and errors; a room's floor read once and forgotten with the room; which numbers are fiends, their limits beside
+  the party's, the stance named by every monster's file (with the game), its pose; the example above run as written.
+  `RemoteFigureFiendSeatTests`: a stance or rest pose that reaches into the ground is raised by its lowest point, one over it
+  is not lowered, parts without a skin count for the ground and the tag. `RemoteFigureFiendModelsTests`: going through every
+  monster reads 4 at once and keeps 32, a shown model stays, a dropped one's mesh, material and texture are destroyed.
+  `RemoteFigureFiendCensusTests` measures every monster over every frame of its stance; it needs the game and
+  `FFXU_HD_CENSUS_DIR`, an import cache's `chr` folder with the `mNNN.glb` files, and is skipped without them.
 - EditMode `ModdingTests` (`ModGameMenuTests.cs`, API 67, lanes menu-instant-select and menu-instant-select-lists):
   `ffxu.game_menu.state` for each menu, its first entry 1, every kind named here, `select`/`trigger` asking for the right
   row, every refusal before the game is asked, an unchanged menu read without making anything, and the three examples
