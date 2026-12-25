@@ -186,6 +186,12 @@ s = socket.create_server(("127.0.0.1", int(sys.argv[1].split(":")[1])))
 while True: s.accept()[0].close()' "$listen"
 exec bash -c "$*"
 EOF
+# python3 itself. With STUB_TERM the run gets its TERM while the verdict is being written, not now and then but each time.
+cat > "$t/path/python3" <<'EOF'
+#!/usr/bin/env bash
+[[ -z ${STUB_TERM:-} || "${1:-} ${2:-} ${3:-}" != '-I - bot' ]] || kill -TERM "$PPID"
+exec "$STUB_PYTHON" "$@"
+EOF
 # tools/test-box.sh (not published): `run` is three processes, as in a real run. This launcher waits on its ssh client; the box's side is in
 # a session of its own, so it outlives both; it makes the run folder STUB_LATE seconds late, then starts the player, which
 # ends when it is asked to quit (not with STUB_DEAF). With STUB_BUSY the box never has a slot. All PIDs go to `remotes`.
@@ -216,8 +222,8 @@ cat "$STUB/$2.log" > "$run/player.log"
 echo "game-$2 $!" >> "$STUB/remotes"
 wait $!
 EOF
-chmod +x "$t"/bin/* "$t/path/ssh" "$t/testbox" "$t/remote"
-export STUB=$t
+chmod +x "$t"/bin/* "$t"/path/* "$t/testbox" "$t/remote"
+export STUB=$t STUB_PYTHON; STUB_PYTHON=$(command -v python3)
 canned "$d"; cp "$d/bot.jsonl" "$t/bot.jsonl"; cp "$d/A.mod.log" "$t/A.log"
 begin() { # MODE: starts a run in the background; $run is its PID, $out its output
     rm -f "$t"/quit-*; : > "$t/out"; : > "$t/remotes"
@@ -294,6 +300,12 @@ kill -TERM "$run"; ended
 [[ $status == 143 ]] && grep -q 'did not quit when asked' "$t/out" || bad "a deaf player gave $status: $(cat "$t/out")"; ok
 none_left "after TERM with a deaf player"
 
+STUB_TERM=1 STUB_DEAF=1 MP_PAIR_QUIT_WAIT=2 begin --bot; ended # what is said then is no part of the verdict
+[[ $status == 143 ]] && grep -q 'did not quit when asked' "$t/out" && grep -q '\] stopped: players' "$t/out" \
+    || bad "TERM in the middle of the verdict gave $status: $(cat "$t/out")"; ok
+f=$(folder); [[ -s $f/verdict.txt ]] && ! grep -qE 'did not quit|stopped: players' "$f/verdict.txt" || bad "the verdict holds what was said: $(cat "$f/verdict.txt")"; ok
+none_left "after TERM in the middle of the verdict"
+
 STUB_BUSY=1 MP_PAIR_QUIT_WAIT=2 limit=4 begin --bot; ended # no slot on the box: said at once, and in the reason
 [[ $status == 1 && $(grep -c 'PairA waits on test-box: Waiting for a headless slot' "$t/out") == 1 ]] \
     && grep -q '4 s are over; PairA still waits on test-box: Waiting for a headless slot' "$t/out" || bad "a busy box gave $status: $(cat "$t/out")"; ok
@@ -308,7 +320,7 @@ stuck() { # WHAT THE BOX ANSWERS, WHAT THE OUTPUT SAYS
         on() { :; }; rsync() { :; }
         quit_wait=1 term_wait=1
         host_of[A]=test-box remote_of[test-box]=/nowhere launcher[A]=999999999 from[A]=20260101-000000
-        stop_all > "$t/out"
+        stop_all > "$t/out" 3>&1
         [[ -n $leaked ]] && grep -qF -- "$2" "$t/out"
     ) || bad "the box says '$1': $(cat "$t/out")"
     ok
