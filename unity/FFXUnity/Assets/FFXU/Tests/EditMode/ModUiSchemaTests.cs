@@ -45,8 +45,10 @@ namespace FFXU.Tests
         {
             var names = (string[])typeof(ModHost).GetField("KindNames", BindingFlags.NonPublic | BindingFlags.Static)?.GetValue(null);
             Assert.That(names, Is.Not.Null, "ModHost.KindNames");
-            var older = (ModItemKind[])Enum.GetValues(typeof(ModItemKind));
-            Assert.That(names.Length, Is.EqualTo(older.Length));
+            var kinds = (ModItemKind[])Enum.GetValues(typeof(ModItemKind));
+            Assert.That(kinds.Select(k => k.ToString()), Is.EqualTo(Enum.GetNames(typeof(ModUiKind))), "an item is one of the schema's kinds");
+            var older = kinds.Take(names.Length).ToArray();
+            Assert.That(older.Last(), Is.EqualTo(ModItemKind.TextInput), "the mods below API 66 have those up to text_input");
             for (int i = 0; i < names.Length; i++)
             {
                 Assert.That(ModUiSchema.TryKind(names[i], out var kind), Is.True, names[i]);
@@ -239,8 +241,7 @@ namespace FFXU.Tests
         [TestCase("{ 'choice', 'x', id = 'c', options = { '' } }", "window 'w', item 'c' (#1), option 1: must be text of 1 to 64 characters, which is its id too, or a table like { id =, label = }")]
         [TestCase("{ 'number', 'x', id = 'n', value = 1/0 }", "window 'w', item 'n' (#1): 'value' must be a finite number")]
         [TestCase("{ 'number', 'x', id = 'n', value = 0/0 }", "window 'w', item 'n' (#1): 'value' must be a number")]
-        [TestCase("{ 'number', 'x', id = 'n', min = 5, max = 1 }", "window 'w', item 'n' (#1): 'min' must be under 'max'")]
-        [TestCase("{ 'number', 'x', id = 'n', min = 5, max = 5 }", "window 'w', item 'n' (#1): 'min' must be under 'max'")]
+        [TestCase("{ 'number', 'x', id = 'n', min = 5, max = 1 }", "window 'w', item 'n' (#1): 'min' must not be over 'max'")]
         [TestCase("{ 'number', 'x', id = 'n', min = -1/0, max = 1/0 }", "window 'w', item 'n' (#1): 'min' must be a finite number")]
         [TestCase("{ 'number', 'x', id = 'n', min = 0, max = 1/0 }", "window 'w', item 'n' (#1): 'max' must be a finite number")]
         [TestCase("{ 'number', 'x', id = 'n', min = 1/0 }", "window 'w', item 'n' (#1): 'min' must be a finite number")]
@@ -625,6 +626,29 @@ namespace FFXU.Tests
             Assert.That(_log, Is.EqualTo(new[] { "window 'w', item 'x' (#1): " + line }), "once an item, so a value that goes on changing does not fill the log");
             Assert.That(Items("{ 'space' }, " + item.Replace("@", "'zz'").Replace("id = 'x'", "id = 'y'")), Is.Null);
             Assert.That(_log.Last(), Is.EqualTo("window 'w', item 'y' (#2): " + line), "another item is told by itself");
+        }
+
+        // review 2 of ui-api66-foundations, N3: the host gives a tab without an id its number (ModHost.Api28.cs, ReadTabs)
+        [Test]
+        public void ATabWithoutAnIdIsPickedByItsNumber()
+        {
+            const string Tabs = "{ 'tabs', { { label = 'A' }, { id = 'mine', label = 'B' }, { label = 'C' } }, id = 't', selected = @ }";
+            foreach (string there in new[] { "'1'", "'3'", "3", "'mine'" }) Good(Tabs.Replace("@", there));
+            foreach (string not in new[] { "'2'", "2", "'4'", "'0'", "'03'", "' 3'", "'+3'", "1.5", "''" })
+            {
+                Fresh();
+                Assert.That(Items(Tabs.Replace("@", not)), Is.Null, not);
+                Assert.That(_log.Count, Is.EqualTo(1), not + ": told");
+                Assert.That(_log[0], Does.Contain("'selected': there is no tab '"), not);
+            }
+        }
+
+        // N4: "1 to the number you own", worked out in play, when the player owns one
+        [Test]
+        public void ANumberWithOneValueToTakeIsGood()
+        {
+            Good("{ 'number', 'x', id = 'n', value = 1, min = 1, max = 1 }");
+            Good("{ 'number', 'x', id = 'n', value = 1, min = 1, max = 1, slider = true, step = 5 }");
         }
 
         [Test]

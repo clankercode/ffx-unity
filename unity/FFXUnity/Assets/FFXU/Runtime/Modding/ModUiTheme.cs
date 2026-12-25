@@ -21,6 +21,9 @@ namespace FFXU.Modding
         Outline, ControlOutline, ButtonOutline, DangerOutline,
         // over the whole screen, behind a question
         Scrim,
+        // cards and their chips, tabs, a table's head and every other row of it, and the line under a list's row
+        Card, CardHighlight, CardSelected, CardOutline, Chip, ChipMuted, ChipOutline, ChipMutedOutline, Tab, TabActive, TabDisabled,
+        TableHead, TableStripe, RowLine,
     }
 
     /// <summary>What a text or a button is for (<c>role</c>).</summary>
@@ -92,6 +95,15 @@ namespace FFXU.Modding
             color = ModUiTheme.Rgba(rgba);
             return read;
         }
+
+        /// <summary>A colour <see cref="ModUiTheme.TryPaint"/> kept, as this look has it.</summary>
+        public Color Paint(uint kept)
+        {
+            uint at = kept >> 8;
+            if ((kept & 0xff) != 0 || at == 0 || at > ModUiTheme.Named.Length) return ModUiTheme.Rgba(kept);
+            TryColor(ModUiTheme.Named[at - 1], out var color);
+            return color;
+        }
     }
 
     /// <summary>
@@ -140,6 +152,22 @@ namespace FFXU.Modding
             new ModUiThemeRow(ModUiColor.DangerOutline,  0xe68c7eff, 0xff8a7aff),
 
             new ModUiThemeRow(ModUiColor.Scrim,          0x040e148f, 0x000000a0),
+
+            // Remastered: what the windows below API 66 show of their see-through ones over the window, here opaque
+            new ModUiThemeRow(ModUiColor.Card,             0x122e38ff, 0x0a0e28ff),
+            new ModUiThemeRow(ModUiColor.CardHighlight,    0x224142ff, 0x1e2458ff),
+            new ModUiThemeRow(ModUiColor.CardSelected,     0x20454cff, 0x2a3478ff),
+            new ModUiThemeRow(ModUiColor.CardOutline,      0x32555eff, 0x5a5f8cff),
+            new ModUiThemeRow(ModUiColor.Chip,             0x183943ff, 0x1a2050ff),
+            new ModUiThemeRow(ModUiColor.ChipMuted,        0x132931ff, 0x0c0e1eff),
+            new ModUiThemeRow(ModUiColor.ChipOutline,      0x488084ff, 0x8a8fb8ff),
+            new ModUiThemeRow(ModUiColor.ChipMutedOutline, 0x34474fff, 0x4a4e70ff),
+            new ModUiThemeRow(ModUiColor.Tab,              0x153038ff, 0x10143aff),
+            new ModUiThemeRow(ModUiColor.TabActive,        0x265159ff, 0x2a3478ff),
+            new ModUiThemeRow(ModUiColor.TabDisabled,      0x12232aff, 0x0c0e1eff),
+            new ModUiThemeRow(ModUiColor.TableHead,        0x224142ff, 0x1a2050ff),
+            new ModUiThemeRow(ModUiColor.TableStripe,      0x1a3039ff, 0x10132cff),
+            new ModUiThemeRow(ModUiColor.RowLine,          0x345960ff, 0x3a3f66ff),
         };
 
         /// <summary>The table, a row a colour.</summary>
@@ -164,6 +192,23 @@ namespace FFXU.Modding
         /// <summary>The size to draw: what the mod asked for, or <paramref name="own"/> when it asked for none (0), and
         /// never under <see cref="MinText"/>.</summary>
         public static int TextSize(int asked, int own) => Math.Max(MinText, asked > 0 ? asked : own);
+
+        /// <summary>The names a look has its own colour for (<see cref="ModUiLook.TryColor"/>).</summary>
+        internal static readonly string[] Named = { "text", "title", "accent", "gold", "hp", "mp", "low", "bad", "good", "muted" };
+
+        /// <summary>
+        /// A colour a mod wrote, as an item keeps it: never 0 (that is none), and drawn with <see cref="ModUiLook.Paint"/>. A
+        /// name stays a name (its place in <see cref="Named"/>, with an alpha of 0), so the look can change under it; a hex
+        /// colour is its own value. False when it is neither.
+        /// </summary>
+        public static bool TryPaint(string name, out uint kept)
+        {
+            for (int i = 0; i < Named.Length; i++)
+                if (string.Equals(Named[i], name, StringComparison.Ordinal)) { kept = (uint)(i + 1) << 8; return true; }
+            if (!ModColors.TryParse(name, out kept)) return false;
+            if ((kept & 0xff) == 0) kept = 0xffffff00; // one that is not seen: which one it is makes no difference
+            return true;
+        }
 
         public static bool TryRole(string name, out ModUiRole role)
         {

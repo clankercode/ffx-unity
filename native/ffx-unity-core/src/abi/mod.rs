@@ -51,6 +51,7 @@ mod mix; // lane B421 (mix-tracker)
 pub(crate) mod pause; // lane B418 (pause-menu-polish)
 mod lightning; // lane B248 (thunder-plains)
 mod player_gait; // lane B599 (mp-field-read)
+mod scene_actors; // lane mp-scene-actors: field characters lent to a mod, the leader hidden
 mod magic_urn; // lane B516 (magic-urn-helper): the live pick of the Magic Urn battles
 mod ronso; // lane B270 (ronso-hint)
 mod capture; // lane B291 (capture-helper)
