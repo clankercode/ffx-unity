@@ -680,4 +680,71 @@ int32_t ffxu_battle_label_exists(ffxu_game *g, uint32_t label);
  * 0 (empty text) when asked for, else the UTF-8 length of the reason why not, -1 on an error. */
 int32_t ffxu_field_warp(ffxu_game *g, int32_t room, int32_t entrance, char *buf, uint32_t cap);
 
+/* Lane mp-scene-actors: characters of the field room lent to a mod, posed by it and given back, and the
+ * player's own character hidden (a friend's scene shown here; walking as somebody of the room). Off by
+ * default. The game's thread applies a pose right before its own step of the characters, once a world tick,
+ * and the last pose holds until the next one. While a character is lent its script neither moves nor turns
+ * it, and it cannot be talked to or bumped into; what the script wants for it meanwhile is what it gets back.
+ * Its own motion waits beside the pose's: a script that waits for its end waits until it is given back, and
+ * then it goes on from the very frame, in the part of it and with the rounds it had.
+ *
+ * Everything goes back by itself, and the leader is seen again: at a room change, a battle, when the player
+ * loses the control (a scene, a talk, a game menu), at the title, and after 10 s without any of these calls
+ * (ffxu_scene_actors_beat is enough). A character the game frees is no longer lent.
+ *
+ * Every call: 1 when done, 0 without a game or when refused (ffxu_last_error says why). */
+#define FFXU_SCENE_ACTORS_MAX 48u /* lent at once */
+#define FFXU_POSE_HIDE 1u  /* hide it */
+#define FFXU_POSE_SHOW 2u  /* show it, also when its script hides it; neither: as its script has it */
+#define FFXU_POSE_FRAME 4u /* frame is given */
+#define FFXU_POSE_CLIP 8u  /* clip_start and clip_end are given: only that part of the motion plays */
+#define FFXU_POSE_LOOPS 16u /* loops is given */
+#define FFXU_POSE_GAIT 32u /* gait is given */
+typedef struct ffxu_actor_pose {
+    uint32_t slot;
+    float x, y, z;      /* the game's own coordinates, at most 1e5 from 0 on each axis */
+    float yaw;          /* radians, at most 4 pi from 0 */
+    uint32_t motion;    /* character << 16 | number; 0 keeps the one it has. Not loaded here: keeps it too */
+    int32_t frame;      /* 8.8 fixed; set once a pose, when it is inside what plays */
+    int32_t clip_start, clip_end; /* 8.8 fixed; the end is one past the last value. What lies past the motion's
+                         * own end is left out; a part with none of its frames is the whole motion */
+    int32_t loops;      /* rounds left, 0 for ever; 0 to 32767. After the last one it stands on the last whole frame */
+    float gait;         /* 0 to 200, a motion speed (ffxu_player_gait): its own stand, walk or run for it, where
+                         * motion is 0 or not loaded */
+    uint32_t flags;     /* FFXU_POSE_* */
+} ffxu_actor_pose;
+/* Asks for the character in slot (0 to 127, its place in g_ChrArray: Actor.Slot) whose model number is key
+ * (Actor.Id). Refused: another model there, the player's own, one that is carried or no person, one the
+ * game animates by itself, and outside a field room the player walks in. */
+int32_t ffxu_scene_actor_borrow(ffxu_game *g, uint32_t slot, uint32_t key);
+/* A refused pose changes nothing: the last one holds. */
+int32_t ffxu_scene_actor_pose(ffxu_game *g, const ffxu_actor_pose *pose);
+int32_t ffxu_scene_actor_release(ffxu_game *g, uint32_t slot);
+/* leader != 0 also shows the leader. */
+int32_t ffxu_scene_actors_release_all(ffxu_game *g, int32_t leader);
+/* on != 0: the player's own character and what he carries are not drawn. He still walks, and doors, talks
+ * and encounters find him. on == 0 is never refused. */
+int32_t ffxu_scene_leader_hide(ffxu_game *g, int32_t on);
+/* Returns 1 while anything is lent or hidden. */
+int32_t ffxu_scene_actors_beat(ffxu_game *g);
+#define FFXU_SCENE_ACTOR_HELD 1u      /* the game's thread has it (else: asked for) */
+#define FFXU_SCENE_ACTOR_POSED 2u     /* it was posed */
+#define FFXU_SCENE_ACTOR_NO_MOTION 4u /* the motion last asked for is not loaded in this room */
+typedef struct ffxu_scene_actor { uint32_t slot, key, flags; } ffxu_scene_actor;
+#define FFXU_SCENE_END_NONE 0u
+#define FFXU_SCENE_END_ROOM 1u    /* a room change */
+#define FFXU_SCENE_END_BATTLE 2u
+#define FFXU_SCENE_END_CONTROL 3u /* the player lost the control: a scene, a talk, a menu */
+#define FFXU_SCENE_END_NO_FIELD 4u
+#define FFXU_SCENE_END_SILENCE 5u /* 10 s without a call */
+#define FFXU_SCENE_LEADER_ASKED 1u /* he is to be hidden */
+#define FFXU_SCENE_LEADER_BY_US 2u /* he is hidden now, and only by this: the game would show him */
+typedef struct ffxu_scene_actors {
+    uint32_t count;          /* characters lent */
+    uint32_t leader_hidden;  /* FFXU_SCENE_LEADER_* */
+    uint32_t ended, ends;    /* why everything last went back by itself, and how often it did */
+} ffxu_scene_actors;
+/* Writes the state, and up to max lent characters into rows (null with max 0). */
+int32_t ffxu_scene_actors_state(ffxu_game *g, ffxu_scene_actors *out, ffxu_scene_actor *rows, uint32_t max);
+
 #endif
