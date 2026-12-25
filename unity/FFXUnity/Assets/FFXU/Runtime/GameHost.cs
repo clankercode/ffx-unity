@@ -356,6 +356,7 @@ namespace FFXU.Runtime
             string why = StopReason(game, out string details);
             GameStopped = true;
             SceneHold.Clear();
+            LeaderVeil.Clear();
             StoppedReason = UI.GameStoppedRules.CleanReason(why);
             StoppedReport = UI.GameStoppedRules.BuildReport(StoppedReason, details, View.Current, BuildInfo.Line());
             _audio?.Detach();
@@ -422,7 +423,9 @@ namespace FFXU.Runtime
                     if (shopSuppressDir || battleGearSuppressDir) GameInput.SuppressDirectionalInput = true;
                     // lane B444: a scene the game plays through a hidden walker (a recorded sphere) keeps the player's
                     // directions from the walker: the game's own script moves it and its camera
-                    SceneHold.Tick(View.Current, game.SaveAvailability);
+                    // lane mp-scene-actors: a leader only a mod hides is still the one who walks, and whom the cameras follow
+                    Cameras.CameraModes.LeaderHiddenByMod = LeaderVeil.Tick(View.Current, game.IsLeaderHiddenByMod);
+                    SceneHold.Tick(View.Current, game.SaveAvailability, Cameras.CameraModes.LeaderHiddenByMod);
                     if (SceneHold.Holds) GameInput.SuppressDirectionalInput = true;
                     // lane B374: the battle gil entry's mouse and a Confirm at 0 gil stay FFXU's (live native read, zero frame lag)
                     UI.BattleMenuView.GuardGilInput(game, View.Current, inputBlocked, _input.IsScanTapBusy);

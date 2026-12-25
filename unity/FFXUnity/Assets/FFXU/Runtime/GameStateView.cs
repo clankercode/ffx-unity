@@ -609,7 +609,7 @@ public sealed class GameStateView
     /// <summary><c>+0x194</c> bit 13 (<c>F_DRAW_EFFECT</c>): hidden while magic 0x280 or 0x245 plays.</summary>
     private const uint DrawEffect = 0x2000;
     /// <summary><c>+0x198</c> bit 5: the model is purged; <c>Ch_DrawMain</c> skips the character.</summary>
-    private const uint Purged = 0x20;
+    internal const uint Purged = 0x20;
 
     /// <summary>
     /// The game hid the character only for its own camera: it would draw it if its camera were ours. That is

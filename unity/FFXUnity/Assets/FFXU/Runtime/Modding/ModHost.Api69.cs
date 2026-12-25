@@ -72,7 +72,7 @@ namespace FFXU.Modding
             }
             if (SceneActorsNow is not { } game) { _actorsOwner = null; return; }
             var state = game.Read(null);
-            if (state.Count != 0 || state.LeaderHidden != 0) { game.Beat(); return; }
+            if (state.Count != 0 || state.LeaderHidden) { game.Beat(); return; }
             _actorsOwner.ActorsEnded = ActorsEndName(state.Ended);
             _actorsOwner = null;
         }
@@ -112,7 +112,7 @@ namespace FFXU.Modding
         private void ActorsHeld(Mod m, ISceneActors game)
         {
             var state = game.Read(null);
-            bool any = state.Count != 0 || state.LeaderHidden != 0;
+            bool any = state.Count != 0 || state.LeaderHidden;
             if (any) { _actorsOwner = m; m.ActorsEnded = null; }
             else if (ReferenceEquals(_actorsOwner, m)) _actorsOwner = null;
         }
@@ -300,7 +300,7 @@ namespace FFXU.Modding
                     t.Set("no_motion", Bool((row.Flags & SceneActorFlags.NoMotion) != 0));
                     list.Set(i + 1, ReadOnly(m, t, FieldFn + ".borrowed_actors()[]"));
                 }
-                list.Set("leader_hidden", Bool(state.LeaderHidden != 0));
+                list.Set("leader_hidden", Bool(state.LeaderHidden));
                 list.Set("mine", Bool(ReferenceEquals(_actorsOwner, m)));
                 if (m.ActorsEnded != null) list.Set("ended", DynValue.NewString(m.ActorsEnded));
                 return ReadOnly(m, list, FieldFn + ".borrowed_actors()");

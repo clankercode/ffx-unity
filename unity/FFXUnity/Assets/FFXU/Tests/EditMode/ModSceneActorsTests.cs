@@ -21,6 +21,9 @@ namespace FFXU.Tests
             public readonly List<SceneActor> Lent = new List<SceneActor>();
             public readonly List<ActorPose> Poses = new List<ActorPose>();
             public bool Hidden, Gone;
+            /// <summary>The game's thread hides him, and the game itself would not.</summary>
+            public bool ByUs;
+            private SceneLeaderFlags Leader => (Hidden ? SceneLeaderFlags.Asked : 0) | (ByUs ? SceneLeaderFlags.ByUs : 0);
             public string? Refusal;
             public int Beats, AllBack;
             public SceneActorsEnd Ended;
@@ -66,7 +69,7 @@ namespace FFXU.Tests
             public SceneActorsState Read(SceneActor[]? rows)
             {
                 if (rows != null) Lent.CopyTo(0, rows, 0, Math.Min(rows.Length, Lent.Count));
-                return new SceneActorsState { Count = (uint)Lent.Count, LeaderHidden = Hidden ? 1u : 0u, Ended = Ended };
+                return new SceneActorsState { Count = (uint)Lent.Count, Leader = Leader, Ended = Ended };
             }
 
             /// <summary>What the native side does by itself.</summary>
@@ -288,6 +291,33 @@ namespace FFXU.Tests
             Assert.That(LastLine(svc, "leader69"), Is.EqualTo("false false"));
             host.BoundKey("leader69", "show");
             Assert.That(LastLine(svc, "leader69"), Is.EqualTo("true false"), "showing is never refused");
+            host.UnloadAll();
+        }
+
+        [Test]
+        public void ModSceneActorsLeaderHiddenIsWhatWasAsked()
+        {
+            var state = new SceneActorsState { Leader = SceneLeaderFlags.Asked };
+            Assert.That((state.LeaderHidden, state.LeaderHiddenByUs), Is.EqualTo((true, false)), "asked, and seen until the next update");
+            state.Leader = SceneLeaderFlags.Asked | SceneLeaderFlags.ByUs;
+            Assert.That((state.LeaderHidden, state.LeaderHiddenByUs), Is.EqualTo((true, true)));
+            state.Leader = SceneLeaderFlags.ByUs;
+            Assert.That((state.LeaderHidden, state.LeaderHiddenByUs), Is.EqualTo((false, true)), "given back, and not seen yet");
+            Assert.That(System.Runtime.InteropServices.Marshal.SizeOf<SceneActorsState>(), Is.EqualTo(16), "the native struct's size");
+
+            // what the game still does of a leader given back is nothing the mod holds
+            var svc = SceneActors();
+            Write("shown69", "ffxu.on('key', function(k) ffxu.field.set_leader_hidden(k == 'hide') ffxu.log(tostring(ffxu.field.borrowed_actors().leader_hidden) .. ' ' .. tostring(ffxu.field.borrowed_actors().mine)) end)",
+                Toml("shown69", 69));
+            var host = Load();
+            host.BoundKey("shown69", "hide");
+            svc.ByUs = true;
+            Assert.That(LastLine(svc, "shown69"), Is.EqualTo("true true"));
+            host.BoundKey("shown69", "show");
+            Assert.That(LastLine(svc, "shown69"), Is.EqualTo("false false"));
+            int beats = svc.Beats;
+            host.PollSceneActors();
+            Assert.That(svc.Beats, Is.EqualTo(beats));
             host.UnloadAll();
         }
 
