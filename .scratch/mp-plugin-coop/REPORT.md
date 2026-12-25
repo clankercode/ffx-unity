@@ -1,8 +1,8 @@
-ready a1858c0de9fe541819e025069a0bba61f9a814bc
+ready 28b00486dae531652d3b6338a78c11006d23f499
 
 # mp-plugin-coop: the Co-op Party core of the multiplayer mod (stage 2, M2)
 
-**The newest part is "After Review 2 (Fix Round 2)" at the end. Its figures replace the ones before it.**
+**The newest part is "After Review 3 (Fix Round 3)" at the end. Its figures replace the ones before it.**
 
 Two to four players share a battle: the host's game sends how it starts, then only commands travel, and each game plays the
 same battle. It works between made-up games in EditMode tests. **No two real games have played a battle yet**, and players
@@ -206,7 +206,7 @@ C6 was not part of this round and is still open. `mod.toml` is unchanged (`api =
 | C4 | the comments said that every game leaves out the same messages | they say it for messages to everybody, and what differs for those to one player |
 
 - **A small change in what is counted:** a long message on the battle channel that is no Start is dropped, but no longer counts
-  towards its sender's flood limit. For those over 8 KiB that was so before.
+  towards its sender's flood limit. For those over 8 KiB that was so before. (Review 3's D1: undone in fix round 3.)
 - The first version of the C5 fix stopped the mod when settings came after a room was left. A test that was there found it.
   It is fixed, and `WhatStillComesOfARoomThatIsLeftIsNotHeard` covers it.
 
@@ -278,3 +278,53 @@ The first seconds bring more because the relay lets a member send 600 messages a
 - "What waits for other lanes", item 2, is partly done: `lane/mp-battle-api` now says `parity2 = true` and knows ParityV2's rule.
 
 The logs and scripts behind these figures are in `.scratch/mp-plugin-coop/fix2/`, only in this worktree.
+
+## After Review 3 (Fix Round 3)
+
+D1 and D2 are fixed, in one commit, `28b00486d`. Only `main.lua`, `lib/battle.lua` and `MultiplayerCoopTests.cs` changed; no line of
+an existing test was touched. `mod.toml` is unchanged (`api = 60`, `enabled = false`).
+
+| Finding | Cause | Now |
+| --- | --- | --- |
+| D1 | a long battle message that is no Start was dropped before it was counted, so its sender was never muted | it counts as one message, like any other, without a third look at it. A player who floods loses their seats; a host who floods ends the sharing, and the guests are told why |
+| D2 | long settings took the place of those that wait only while their mode was the same | they do whatever their mode is, and the newest mode counts. `lib/battle.lua` is told only of a change to Co-op it does not know of yet |
+
+Telling `lib/battle.lua` of every change of mode, as the first version did, brought a frame to 18,020 steps.
+
+### Tests
+
+27 new cases, 85 s in Unity. The first two tests failed in every case on the mod as reviewed (`a1b352583`).
+
+| Finding | Test | Red of cases | Worst frame now |
+| --- | --- | --- | --- |
+| D1 | `LongMessagesThatAreNoStartCountForTheirSender` (player and host; 1,500 and 3,440 bytes; 3 members at 10 and 15 fps, 16 at 15 fps; 60 s) | 12 of 12 | 16,501 |
+| D2 | `SettingsWhoseModeChangesEachTimeCloseNoLink` (3,300, 3,440 and 3,600 bytes, 16 members, 10 fps, 150 s) | 3 of 3 | 16,587 |
+| D2, C5 | `LongSettingsThatOverwriteEachOtherLoseNoChangeOfMode` (six orders of Co-op and Wander, with a Start behind them) | 0 of 12: a guard | |
+
+In the D2 test at most 87 messages wait after the first 30 s. Before, it was 1,259 and 1,839, and at 3,440 bytes the link closed
+after 83 s.
+
+### Checks, all on `28b00486d`
+
+| Check | Result |
+| --- | --- |
+| `python3 -I tools/check-privacy.py` | exit 0, clean |
+| `check-test-filter.py --base 8367fbdb4`, with "Multiplayer" and with the full filter | exit 0, `MultiplayerCoopTests` selected |
+| `tools/unity.sh check` | exit 0, `FFXU compile ok` |
+| `tools/tests/net_relay_tests.sh "<full filter>"` | exit 0: **807 total, 807 passed, 0 failed, 0 skipped** |
+| of these | Coop 553, Mod 146, Presence 77, the guards 31; the relay tests (tcp, ws) passed |
+| Worst frame of that run | **16,968 steps** (a lobby flood in `MultiplayerModTests`); 16,820 in the Coop tests |
+| 254 of review 3's own probes, outside Unity | no mod stopped, worst frame 16,744; 8 links closed, see below |
+
+In review 3's settings probes (3,000 to 4,080 bytes, another mode each time or every second time) every link stays open for the whole
+420 s, with at most 66 messages waiting at the times they look.
+
+### Still open
+
+- **3,440 bytes at 10 fps in a full room of 16 still close links**, after 15 to 23 s, also when the messages are on the battle
+  channel. Review 3 saw the same with its own fix for D1, and on channels nobody reads. It left to the lead whether that needs a ticket.
+- Not run again: review 3's random mixes, the tests over B611's API, and `git merge-tree` with the other lanes. `main.lua` has a new
+  price (`EXPECTING`): measure again after each merge.
+- What fix round 2 lists as open still is: words on who hosts, C6, commands to one player only, no battle between two real games.
+
+The logs and scripts are in `.scratch/mp-plugin-coop/fix3/`, only in this worktree.
