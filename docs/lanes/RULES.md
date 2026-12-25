@@ -330,7 +330,8 @@ Read `docs/superpowers/specs/2026-12-03-ffx-unity-design.md` for the design and
 - **A test that guards speed is measured against the machine, not the wall clock** (lane B557, 2026-12-18).
   No new speed assert holds a `Stopwatch`, `Elapsed*` or `*Ms` figure to a fixed limit: the box is shared, and a
   loaded one fails the test with the code unchanged (B523's worst-profile turn read 138 ms against 50). Time the
-  work with `LoadFreeTiming.Least`, as `ClothFallbackTests` does, and hold its ratio (the work's ms for each ms of
+  work with `LoadFreeTiming.Least` (`LeastCpu`, the thread's own CPU time, when all of it can run on the calling
+  thread: `ClothFallbackTests`, lane flakes-294-reliability), and hold its ratio (the work's ms for each ms of
   the machine loop) to a limit measured, not chosen: above the highest of about ten loaded runs and below a 3x
   slowdown planted in the work (about 2x-2.5x idle), with the idle ratio, the measured one and the raw ms printed.
   Work that cannot run twice as it is gets a fresh setup per block, outside the timed part (`Least(prepare, work)`),
