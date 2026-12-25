@@ -433,6 +433,8 @@ end
             public readonly string Name;
             public NetLink Link;
             public double Now = 1000;
+            /// <summary>The scripted link's own clock: a test that sends more than a second's 250 messages has to move it.</summary>
+            public long LinkMs = 1000;
             /// <summary>The most steps one frame took since it was last set to 0, and the last frame's.</summary>
             public long MostSteps, Steps;
             private readonly bool _live;
@@ -447,7 +449,7 @@ end
                 Host = new ModHost(Services, new ModState { Map = 7, Update = 1 }, id => id == Id, () => Now / 1000)
                 { StoreFolder = Path.Combine(dir, name, "stores"), MonotonicMs = () => Now };
                 // the scripted link's own clock stands still, so that it neither pings nor times out
-                if (!_live) Host.NetOpen = (address, hello) => Link = new NetLink(Dialer, hello, () => 1000, () => 0.5, false);
+                if (!_live) Host.NetOpen = (address, hello) => Link = new NetLink(Dialer, hello, () => LinkMs, () => 0.5, false);
                 Host.LoadAll(mods);
                 Assert.That(Mod.Running, Is.True, Mod.Error);
                 Assert.That(Host.RunAction(Id, "window"), Is.Null);
@@ -665,6 +667,7 @@ end
                 {
                     p.Hear(Offer(epoch, (ushort)(frame + 1), battle ? Battle : ""));
                     while (p.Link.Stats().Waiting < 60) p.Hear(Noise(n++, count, battle));
+                    p.LinkMs += 100;
                     p.Frame(1, 100);
                 }
                 if (epoch < 11) p.Hear(Settled(epoch, Kept, 7));
