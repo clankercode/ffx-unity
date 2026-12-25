@@ -779,7 +779,7 @@ namespace FFXU.Runtime.UI
                 EquipmentMarks.AutoSaleMarks.Tick(game, s);
                 bool saveBlocking = _ownSaves && TickOwnedSave(host, game, now);
                 TickCharRename(host, game);
-                if (!saveBlocking) NameEntry.Tick(host, game, Pause.Blocking && !NameEntry.ManualOpen, now);
+                if (!saveBlocking) NameEntry.Tick(host, game, NameEntryBlocked(Pause.Blocking, NameEntry.ManualOpen), now);
                 if (_menuSaves) UpdateSavesPage(game);
                 else if (!_menuRename && !SelfEnding && !PcMenuRouting.Claimed && FfxuKeys.PressedFree(host, FfxuAction.QuickSave))
                     QuickSaveKey(game, s.Menus.MainMask != 0 || s.Menus.EscMenu);
@@ -1223,7 +1223,7 @@ namespace FFXU.Runtime.UI
 
         /// <summary>"Undo a load": whether a load from the Saves page first keeps the current progress as a quick save.</summary>
         private bool KeepsProgress() => !_stoppedSaves && GameHost.Instance is { GameStopped: false, Game: { IsRunning: true } game }
-            && SaveRules.KeepsProgress(UserSettings.Current.AnywhereSaves, game.SaveAvailability, UnsavedProgress);
+            && SaveRules.KeepsProgress(UserSettings.Current.AnywhereSaves, game.SaveAvailability, UnsavedProgress, game.SaveBorrowed);
 
         private void LoadFromMenu(SaveEntry entry)
         {
@@ -1354,10 +1354,16 @@ namespace FFXU.Runtime.UI
                 KeepMenuAbove(Pause.Layer.parent, Pause.Layer, _saves, _noticeLayer);
         }
 
+        /// <summary>
+        /// Name entry waits under the Esc menu (not the rename that was opened from it), and under a mod's question (API 66):
+        /// the Enter that answers must not send the password off, and once it is over the field has the keys again.
+        /// </summary>
+        internal static bool NameEntryBlocked(bool pauseBlocking, bool manual) => pauseBlocking && !manual || ModKeys.QuestionHasKeys;
+
         internal void TickStoppedInput(GameHost host, FfxGame game)
         {
             if (!host.GameStopped) return;
-            if (BugReports.Active || ModKeys.TextInputFocused) return; // lane B597: the line the player was typing goes on
+            if (BugReports.Active || ModKeys.TextInputFocused) return; // lane B597: the line the player was typing goes on; a mod's question keeps its keys
             if (!host.Focused) return;
             if (_stoppedSaves)
             {

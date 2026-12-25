@@ -4,6 +4,8 @@ using FFXU.Runtime;
 using FFXU.Runtime.UI;
 using UnityEngine;
 using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.Controls;
+using UnityEngine.InputSystem.LowLevel;
 using UnityEngine.UIElements;
 
 namespace FFXU.Modding
@@ -24,6 +26,9 @@ namespace FFXU.Modding
             internal ModTextInput Input;
             internal TextField Box;
             internal int TextVersion;
+            /// <summary>API 66: how it was last drawn (<see cref="Style66"/>).</summary>
+            internal ModUiLook Look;
+            internal bool Focus, Empty, Off;
         }
 
         private readonly ModHost _host;
@@ -36,15 +41,22 @@ namespace FFXU.Modding
         private double _mouseUsed = double.NegativeInfinity;
         /// <summary>The field that had the keys at the end of the last frame, unless the player or its mod let them go.</summary>
         private Field _kept;
+        /// <summary>The field a mod's question (<c>ffxu.ui.confirm</c>) took the keys from: it has them again when that is over.</summary>
+        private Field _asked;
 
         /// <summary>How long a mod must have asked for nothing before its asks are heard again, once the player left its field.</summary>
         internal const double QuietSeconds = 1;
 
-        /// <summary>The last character typed into a field, or the last frame the game ran in, whichever is later.</summary>
+        /// <summary>The last key a field got (any but Esc, Enter and Tab), or the last frame the game ran in, whichever is later.</summary>
         private double _typedAt;
 
         /// <summary>How long the player must have typed nothing before a field gives the keys to the stopped game's screen.</summary>
         internal const double StoppedSeconds = 1;
+
+        /// <summary>The keys that were down when a field got the keys, until they are up or another key goes down (lane B610).</summary>
+        private readonly List<Key> _heldBefore = new List<Key>(8);
+        /// <summary>The Input System's update they were read in: "pressed this frame" is counted in those.</summary>
+        private uint _heldUpdate;
 
         /// <summary>The windows' clock (seconds), set each frame before they are laid out.</summary>
         internal double Now;
@@ -82,11 +94,28 @@ namespace FFXU.Modding
                 place.Add(f.Box);
             }
             place.style.width = item.Width > 0 ? new StyleLength(item.Width) : new StyleLength(StyleKeyword.Auto);
+            // API 66: its place says how wide it is, and gives that up where there is less (ffxu.uss has a least width, which stood out of it)
+            if (w.Modern) f.Box.style.minWidth = 0f;
             var input = f.Input;
             if (f.Box.maxLength != input.Max) f.Box.maxLength = input.Max;
             if (f.Box.isPasswordField != input.Password) f.Box.isPasswordField = input.Password;
             if (f.Box.textEdition.placeholder != input.Placeholder) f.Box.textEdition.placeholder = input.Placeholder;
             TakeText(f);
+        }
+
+        /// <summary>API 66: the field is a control of the theme table: in the look the game has now, gold where the keys are. (An older
+        /// mod's field has its colours in ffxu.uss.)</summary>
+        private void Style66(Field f)
+        {
+            var look = ModUiTheme.Current;
+            bool focus = _focused == f, empty = string.IsNullOrEmpty(f.Box.value), off = f.Input.Off;
+            if (ReferenceEquals(f.Look, look) && f.Focus == focus && f.Empty == empty && f.Off == off) return;
+            f.Look = look; f.Focus = focus; f.Empty = empty; f.Off = off;
+            var box = f.Box.Q(className: TextField.inputUssClassName);
+            if (box == null) return;
+            ModUiTheme.StyleControl(box, look, off ? ModUiState.Disabled : focus ? ModUiState.Focus : ModUiState.Normal);
+            if (empty && !off) box.style.color = look[ModUiColor.Muted];
+            if (f.Box.Q<TextElement>() is { } words) words.style.color = box.style.color;
         }
 
         private Field Make(ModWindow w, ModTextInput input)
@@ -101,6 +130,7 @@ namespace FFXU.Modding
             box.RegisterCallback<PointerDownEvent>(e =>
             {
                 if (e.button != 0) return;
+                if (input.Off) { e.StopImmediatePropagation(); return; }
                 bool had = _focused == f;
                 PlayerEnters(f);
                 // the click that gives the keys puts the caret at the end; the next ones put it where they are
@@ -148,6 +178,7 @@ namespace FFXU.Modding
 
         private void Typed(Field f, string text)
         {
+            _typedAt = Now; // a paste too
             Look(f);
             int caret = f.Box.cursorIndex;
             string clean = ModTextInput.Clean(text, f.Input.Max);
@@ -169,7 +200,9 @@ namespace FFXU.Modding
 
         private void KeyDown(Field f, KeyDownEvent e)
         {
-            if (e.character != '\0' && !char.IsControl(e.character)) _typedAt = Now;
+            if (BugReportUp) return;
+            if (!EndsALine(e)) _typedAt = Now;
+            if (RepeatsAHeldKey()) { Swallow(e); return; }
             if (f.Input.Password && Copies(e)) { Swallow(e); return; }
             if (Composing) return; // an input method is composing: Enter, Tab and Esc are its own
             switch (e.keyCode)
@@ -182,6 +215,57 @@ namespace FFXU.Modding
             bool control = e.character != '\0' && char.IsControl(e.character);
             bool plain = e.keyCode == KeyCode.None && control; // a key's second event, with its character alone
             if (plain) Swallow(e);
+        }
+
+        /// <summary>Esc, Enter or Tab, by the key or by its second event, which has the character alone. Every other key is
+        /// typing: a held Backspace and the caret's keys too.</summary>
+        private static bool EndsALine(KeyDownEvent e) => e.keyCode == KeyCode.None
+            ? e.character is '\u001b' or '\n' or '\r' or '\u0003' or '\t'
+            : e.keyCode is KeyCode.Escape or KeyCode.Return or KeyCode.KeypadEnter or KeyCode.Tab;
+
+        /// <summary>A field gets the keys from the game: what is down now was not pressed for it (the bound key that opened a
+        /// chat, a key the player walks with), and the keyboard goes on repeating it.</summary>
+        private void NoteHeldKeys()
+        {
+            _heldBefore.Clear();
+            _heldUpdate = InputState.updateCount;
+            if (Keyboard.current is not { } k) return;
+            var all = k.allKeys;
+            for (int i = 0; i < all.Count; i++)
+            {
+                // (asked first: the first read turns on the count of presses shorter than a frame)
+                if (CanRepeat(all[i]) && (all[i].wasPressedThisFrame || all[i].isPressed)) _heldBefore.Add(all[i].keyCode);
+            }
+        }
+
+        /// <summary>Not Shift and its like, and not the Input System's "an input method is on", which is in the list as a key.</summary>
+        private static bool CanRepeat(KeyControl key) => key != null && !key.synthetic && !IntroSkipRules.IsModifierOrSystemKey(key.keyCode);
+
+        /// <summary>A key event now is the repeat of a key held since before the field had the keys. A keyboard repeats only
+        /// the key pressed last, so the first key to go down after that ends it, whatever else is still held.</summary>
+        private bool RepeatsAHeldKey()
+        {
+            if (_heldBefore.Count == 0) return false;
+            if (Keyboard.current is not { } k) { _heldBefore.Clear(); return false; }
+            bool later = InputState.updateCount != _heldUpdate;
+            var all = k.allKeys;
+            for (int i = 0; i < all.Count; i++)
+            {
+                var key = all[i];
+                if (!CanRepeat(key) || !(later && key.wasPressedThisFrame) && !(key.isPressed && !_heldBefore.Contains(key.keyCode))) continue;
+                _heldBefore.Clear();
+                return false;
+            }
+            return true;
+        }
+
+        /// <summary>Each frame, after its key events: a key that went up is no longer held. (Its last repeat may have come in
+        /// this very frame.)</summary>
+        private void ReadHeldKeys()
+        {
+            if (BugReportUp || !RepeatsAHeldKey()) return;
+            var k = Keyboard.current;
+            for (int i = _heldBefore.Count - 1; i >= 0; i--) if (!k[_heldBefore[i]].isPressed) _heldBefore.RemoveAt(i);
         }
 
         /// <summary>Enter: the mod hears it once a press, and the field keeps the keys unless the mod does something about it.</summary>
@@ -201,7 +285,7 @@ namespace FFXU.Modding
             for (int n = 1; at >= 0 && n < count; n++)
             {
                 var item = w.Items[((at + step * n) % count + count) % count];
-                if (item.Kind != ModItemKind.TextInput || Of(item.Input) is not { } next) continue;
+                if (item.Kind != ModItemKind.TextInput || item.Input is not { Off: false } || Of(item.Input) is not { } next) continue;
                 Enter(next);
                 next.Box.GetFirstAncestorOfType<ScrollView>()?.ScrollToIfChild(next.Box);
                 return;
@@ -239,6 +323,7 @@ namespace FFXU.Modding
         private void Enter(Field f)
         {
             if (_focused == f && HasKeys(f)) return;
+            if (_focused == null) NoteHeldKeys(); // from field to field the typing goes on
             _focused = f; // before the old field hears of it: the keys go from one to the other without being let go
             FfxuKeys.FocusField(f.Box); // inside an event the change is still to come: Settle checks that it did
             f.Box.SelectRange(f.Box.value.Length, f.Box.value.Length);
@@ -296,7 +381,18 @@ namespace FFXU.Modding
             if (f.Box.value != f.Input.Text) Show(f, f.Input.Text.Length); // half a character typed
             if (_focused != f) return;
             _focused = null;
+            if (ModKeys.QuestionHasKeys) _asked = f;
             Hold();
+        }
+
+        /// <summary>The question is over and the player types on where they were, unless its handler gave the keys to another field
+        /// or took them away, or the field is gone, off or out of sight.</summary>
+        private void AfterQuestion(ModWindows view)
+        {
+            var f = _asked;
+            _asked = null;
+            if (f == null || _focused != null || !view.Has(f.Window) || !f.Window.Inputs.Contains(f.Input)) return;
+            if (OnScreen(view, f.Window) && !f.Input.Off && !BugReportUp) Enter(f);
         }
 
         /// <summary>Holds the player's input from the game while a field has the keys. The keys down when it lets go
@@ -305,7 +401,8 @@ namespace FFXU.Modding
         {
             bool on = _focused != null;
             ModKeys.SetTextInput(on);
-            var host = on ? HostForTest != null ? HostForTest : GameHost.Instance : null;
+            // (under a question too: between its end and the field's next frame the game would hear a key)
+            var host = on || _asked != null && ModKeys.QuestionHasKeys ? HostForTest != null ? HostForTest : GameHost.Instance : null;
             if (ReferenceEquals(_held, host)) return;
             if (_held != null) { _held.Capture(this, false); GameInput.BlockHeldInput(); }
             _held = host;
@@ -340,7 +437,12 @@ namespace FFXU.Modding
         {
             var w = ask.Window;
             m.FocusWaiting = default;
-            if (ask.Input == null) { if (_focused?.Window == w) Leave(); return; }
+            if (ask.Input == null)
+            {
+                if (_asked?.Window == w) _asked = null;
+                if (_focused?.Window == w) Leave();
+                return;
+            }
             if (m.FocusShut)
             {
                 bool quiet = Now - m.FocusShutAt >= QuietSeconds;
@@ -348,7 +450,7 @@ namespace FFXU.Modding
                 if (!quiet) return;
                 m.FocusShut = false;
             }
-            var f = view.Has(w) && OnScreen(view, w) ? Of(ask.Input) : null;
+            var f = view.Has(w) && OnScreen(view, w) && !ask.Input.Off ? Of(ask.Input) : null;
             if (_focused != null) { if (f != null && _focused.Window.ModId == w.ModId) Enter(f); }
             else if (f != null && InputFree()) Enter(f);
             else if (ask.Waits) m.FocusWaiting = ask;
@@ -358,17 +460,19 @@ namespace FFXU.Modding
         {
             var (w, input) = (m.FocusWaiting.Window, m.FocusWaiting.Input);
             if (_focused != null && _focused.Input != input || !input.WantsKeys || !view.Has(w) || !w.Inputs.Contains(input)) m.FocusWaiting = default;
-            else if (OnScreen(view, w) && Of(input) is { } f && InputFree()) { m.FocusWaiting = default; Enter(f); }
+            else if (OnScreen(view, w) && !input.Off && Of(input) is { } f && InputFree()) { m.FocusWaiting = default; Enter(f); }
         }
 
         private static bool OnScreen(ModWindows view, ModWindow w) => view.IsShown(w) && !w.Collapsed;
+
+        private static bool BugReportUp => FfxuKeys.BugReportUpOverrideForTest != null ? FfxuKeys.BugReportUpOverrideForTest() : BugReports.Active;
 
         /// <summary>Nothing of FFXU's holds the player's input or types with it: no screen or dialog, not the Esc menu (a
         /// "pc_menu" window is on the screen over it), not the screen of a game that stopped.</summary>
         private bool InputFree()
         {
             var host = HostForTest != null ? HostForTest : GameHost.Instance;
-            return (host == null || !host.Captured && !host.PcCaptured && !host.GameStopped) && FfxuKeys.ScreenInputFree() && !FfxuKeys.BindingKey();
+            return !BugReportUp && (host == null || !host.Captured && !host.PcCaptured && !host.GameStopped) && FfxuKeys.TypingFree() && !FfxuKeys.BindingKey();
         }
 
         // ---- the mouse and the pad -------------------------------------------------------------------------------------
@@ -396,7 +500,7 @@ namespace FFXU.Modding
         internal void ReadPad(bool confirm, bool cancel, Vector2 pointer, bool used)
         {
             if (_focused != null) { if (cancel) PlayerLeaves(); }
-            else if (confirm && used && At(pointer) is { } f) PlayerEnters(f);
+            else if (confirm && used && At(pointer) is { } f && !f.Input.Off) PlayerEnters(f);
         }
 
         private void ReadPad(bool confirm, bool cancel)
@@ -446,12 +550,16 @@ namespace FFXU.Modding
         internal void Settle(ModWindows view)
         {
             if (_entered && !FfxuKeys.EnterHeld()) _entered = false;
+            ReadHeldKeys();
             ReadMouse();
             LeaveStopped();
             // a movie or the Esc menu took the window away: with focus = true it has the keys again when it is back
             if (_kept is { } kept && kept.Input.WantsKeys && view.Has(kept.Window) && !view.IsShown(kept.Window)
                 && _host.Find(kept.Window.ModId) is { } mod) mod.FocusWaiting = new ModHost.FocusAsk { Window = kept.Window, Input = kept.Input, Waits = true };
+            bool over = _asked != null && !ModKeys.QuestionHasKeys;
+            if (over) Hold(); // the question's end lets go first: its handler may have given the keys to another field
             Answer(view); // before the fields that are gone let go: a window may hand its keys to the next one
+            if (over) AfterQuestion(view);
             for (int i = _fields.Count - 1; i >= 0; i--)
             {
                 var f = _fields[i];
@@ -464,8 +572,9 @@ namespace FFXU.Modding
             // (not from its FocusOut: a blur in the middle of a change of focus would undo the change)
             for (int i = 0; i < _fields.Count; i++)
                 if (_fields[i] != _focused && _fields[i].Box.focusable) FfxuKeys.SetInputFocusable(_fields[i].Box, false);
-            if (_focused is { } on && (!HasKeys(on) || !view.IsShown(on.Window) || on.Window.Collapsed)) Leave();
+            if (_focused is { } on && (BugReportUp || !HasKeys(on) || !view.IsShown(on.Window) || on.Window.Collapsed || on.Input.Off)) Leave();
             _kept = _focused;
+            for (int i = 0; i < _fields.Count; i++) if (_fields[i].Window.Modern) Style66(_fields[i]);
         }
 
         /// <summary>The stopped game's screen covers the windows, so a field there keeps the keys only for the rest of the
@@ -480,6 +589,8 @@ namespace FFXU.Modding
         internal void Dispose()
         {
             Leave();
+            _asked = null;
+            Hold();
             foreach (var f in _fields) f.Box.RemoveFromHierarchy();
             _fields.Clear();
             ModKeys.TextInputPad = null;

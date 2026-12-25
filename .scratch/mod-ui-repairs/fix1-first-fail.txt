@@ -1,0 +1,20 @@
+First full run after the fixes: two older tests and three cases of a new one
+FFXU compile ok
+test exit 8
+unity-EditMode.t4lVdlB6.xml {'result': 'Failed(Child)', 'total': '1490', 'passed': '1484', 'failed': '5', 'skipped': '1', 'inconclusive': '0'}
+FAIL FFXU.Tests.ModdingTests.Api35ATableReadsItsColumnsCellsBarsAndRowColours 
+     System.ArgumentException : The actual value must be an IEnumerable Parameter name: actual
+FAIL FFXU.Tests.ModdingTests.B610ReviewASecondMouseButtonDuringAPress("section") 
+     the left button is up: it acts (UI Toolkit's own buttons wait for the last one) Expected: 1 But was: 0
+FAIL FFXU.Tests.ModdingTests.B610ReviewASecondMouseButtonDuringAPress("card") 
+     the left button is up: it acts (UI Toolkit's own buttons wait for the last one) Expected: 1 But was: 0
+FAIL FFXU.Tests.ModdingTests.B610ReviewASecondMouseButtonDuringAPress("button") 
+     once, and it keeps no hold of the mouse Expected: (1, False) But was: (0, False)
+FAIL FFXU.Tests.ModdingTests.PanelsAndLogsAreKeptSmall 
+     Expected: 17 But was: 18
+
+A later one, on the code of b408caf20, at a load average near 200 (docs/lanes/BACKLOG.md lists this test); the next run passed
+test exit 8
+unity-EditMode.LsRKo9CQ.xml {'result': 'Failed(Child)', 'total': '1493', 'passed': '1491', 'failed': '1', 'skipped': '1', 'inconclusive': '0'}
+FAIL FFXU.Tests.ModdingTests.SmartAutobattle2ReviewDefaultProfileNoResumePassesTheFreeStepFloor 
+     took too long and was stopped; see Mods › Logs (loading: over its 500 ms budget) Expected: True But was: False

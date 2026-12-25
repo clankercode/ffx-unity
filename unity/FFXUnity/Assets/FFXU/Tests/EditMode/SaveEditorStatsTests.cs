@@ -481,6 +481,78 @@ namespace FFXU.Tests
             Assert.That(_services.Logged, Has.None.Matches<(string Mod, string Text, bool Error)>(l => l.Mod == "save-editor" && l.Error), "the window logged an error");
         }
 
+        /// <summary>Lane B610: a pick redraws a frame or more later. A press on what is still shown for the old character is
+        /// that character's, never the new one's, at every step of the redraw.</summary>
+        [Test]
+        public void PressesBeforeARedrawActOnTheDrawnCharacter([Values("abilities", "stats", "overdrive")] string view, [Values(0, 1, 2)] int slices)
+        {
+            _services.Allowed = true;
+            _services.GameLoaded = true;
+            _services.StatsJson = SampleStatsJson;
+            _services.AbilitiesJson = Abilities(secondLearned: true);
+            LoadBundled();
+            Assert.That(_host.RunActionButton("save-editor", "attributes", view == "stats" ? "attributes" : view), Is.Null);
+            Settle();
+            var win = _host.Windows[0];
+            _host.ClickTab(win, FindStrip(win, "c1"), "c1");
+            for (int i = 0; i < slices; i++) _host.ResumeTasks();
+            Assert.That(TabActive(win, "c0"), Is.True, "Tidus is still the one shown");
+            int applied = _services.Applied.Count;
+            if (view == "stats") _host.ClickTab(win, FindStrip(win, "hp:-1"), "hp:-1");
+            else _host.ClickCard(win, CardsIndex(win), view == "abilities" ? 2 : 3);
+            Assert.That(_services.Applied.Count, Is.EqualTo(applied + 1), "the press does what its card said");
+            Assert.That(_services.Applied[applied], Does.Contain("\"chr\":0,"), "to Tidus, for whom it was drawn");
+        }
+
+        /// <summary>Review 1 of B610: two quick presses are two steps, wherever in the first one's redraw the second falls: the
+        /// window shows the old value until the redraw's last slice.</summary>
+        [Test]
+        public void ASecondStepDuringTheRedrawIsAStepOfItsOwn([Values(0, 1, 2, 3)] int slices)
+        {
+            _services.Allowed = true;
+            _services.GameLoaded = true;
+            _services.StatsJson = SampleStatsJson;
+            _services.AbilitiesJson = Abilities(secondLearned: true);
+            LoadBundled();
+            Assert.That(_host.RunActionButton("save-editor", "attributes", "attributes"), Is.Null);
+            Settle();
+            var win = _host.Windows[0];
+            _host.ClickTab(win, FindStrip(win, "hp:-1"), "hp:-1");
+            Assert.That(_services.Applied, Is.EqualTo(new List<string> { "{\"op\":\"set_stat\",\"chr\":0,\"stat\":\"hp\",\"value\":7119}" }));
+            _services.StatsJson = SampleStatsJson.Replace("\"hp\":7120", "\"hp\":7119");
+            _services.Answers[1] = "{\"ok\":true,\"op\":\"set_stat\",\"chr\":0,\"name\":\"Tidus\",\"stat\":\"hp\",\"value\":7119,\"value_before\":7120,\"value_after\":7119,"
+                + "\"hp_before\":7120,\"hp_after\":7119,\"mp_before\":41,\"mp_after\":41,\"max_hp_before\":12040,\"max_hp_after\":12040,\"max_mp_before\":120,\"max_mp_after\":120,\"changed\":true}";
+            _host.PollCheats();
+            for (int i = 0; i < slices; i++) _host.ResumeTasks();
+            Assert.That(RowValue(win, "value"), Is.EqualTo(slices < 3 ? "7,120 of 12,040" : "7,119 of 12,040"), "what the window shows by then");
+            _host.ClickTab(win, FindStrip(win, "hp:-1"), "hp:-1");
+            Assert.That(_services.Applied.Count, Is.EqualTo(2));
+            Assert.That(_services.Applied[1], Is.EqualTo("{\"op\":\"set_stat\",\"chr\":0,\"stat\":\"hp\",\"value\":7118}"));
+        }
+
+        /// <summary>Lane B610: the same in the item list: a step pressed before the pick's redraw is the shown item's.</summary>
+        [Test]
+        public void AnItemStepBeforeARedrawIsTheDrawnItems()
+        {
+            _services.Allowed = true;
+            _services.GameLoaded = true;
+            LoadBundled();
+            Assert.That(_host.RunActionButton("save-editor", "lists", "items"), Is.Null);
+            Settle();
+            var win = _host.Windows[0];
+            var list = win.Items[CardsIndex(win)];
+            Assert.That((list.Selected, list.Cards[0].Badge), Is.EqualTo((1, "x5")), "the first item, five of it");
+            _host.ClickCard(win, CardsIndex(win), 3);
+            _host.ClickTab(win, FindStrip(win, "+1"), "+1");
+            Assert.That(_services.Applied, Is.EqualTo(new List<string> { "{\"op\":\"set_item_count\",\"item\":8192,\"count\":6}" }));
+        }
+
+        private static bool TabActive(ModWindow win, string id)
+        {
+            foreach (var t in win.Items[FindStrip(win, id)].Tabs) if (t.Id == id) return t.Active;
+            return false;
+        }
+
         // ---- helpers ------------------------------------------------------------------------------------------------
 
         private string SaveEditorLogs()

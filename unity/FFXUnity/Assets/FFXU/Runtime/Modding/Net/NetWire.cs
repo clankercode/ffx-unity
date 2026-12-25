@@ -149,6 +149,9 @@ namespace FFXU.Modding.Net
             catch (ArgumentException) { throw new NetFormatException("a text is not UTF-8"); }
         }
 
+        /// <summary>The bytes not read yet.</summary>
+        public int Left => _data.Length - _at;
+
         public void End() { if (_at != _data.Length) throw new NetFormatException("a message has trailing bytes"); }
     }
 

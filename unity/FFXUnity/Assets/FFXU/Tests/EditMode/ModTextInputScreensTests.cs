@@ -203,6 +203,54 @@ namespace FFXU.Tests
             Assert.That((s.FocusedId, s.Game.Captured, ModKeys.TextInputFocused), Is.EqualTo(((string)null, false, false)), "then the screen has the keys");
         }
 
+        // Lane B610 (B597's follow-up a): whoever holds Backspace or moves the caret is typing. Esc, Enter and Tab end a line.
+        [TestCase(KeyCode.Backspace, '\b', true)]
+        [TestCase(KeyCode.Delete, '\u007f', true)]
+        [TestCase(KeyCode.LeftArrow, '\0', true)]
+        [TestCase(KeyCode.Home, '\0', true)]
+        [TestCase(KeyCode.A, 'a', true)]
+        [TestCase(KeyCode.Return, '\n', false)]
+        [TestCase(KeyCode.KeypadEnter, '\n', false)]
+        [TestCase(KeyCode.Tab, '\t', false)]
+        [TestCase(KeyCode.Escape, '\u001b', false)]
+        public void ModTextInputEveryEditingKeyKeepsTheFieldWhenTheGameStops(KeyCode code, char c, bool keeps)
+        {
+            using var s = Room();
+            s.Click(s.Box("room", "code"));
+            s.Type("abc");
+            FrameCall.Set(s.Game, "<GameStopped>k__BackingField", true);
+            s.Tick();
+            for (int i = 0; i < 4; i++) // two and a half seconds of it, never one second without
+            {
+                s.Frame += 38;
+                s.Key(code, c);
+                s.Tick();
+            }
+            Assert.That(s.FocusedId, Is.EqualTo(keeps ? "code" : null), "while it is held");
+            s.Quiet();
+            s.Tick();
+            Assert.That(s.FocusedId, Is.Null, "one second after the last key the screen has them");
+        }
+
+        [Test]
+        public void ModTextInputAPasteKeepsTheFieldWhenTheGameStops()
+        {
+            using var s = Room();
+            var box = s.Box("room", "code");
+            s.Click(box);
+            FrameCall.Set(s.Game, "<GameStopped>k__BackingField", true);
+            s.Tick();
+            GUIUtility.systemCopyBuffer = "z";
+            for (int i = 0; i < 3; i++)
+            {
+                s.Frame += 38;
+                using (var e = ValidateCommandEvent.GetPooled("Paste")) { e.target = box.Q<TextElement>(); box.SendEvent(e); }
+                using (var e = ExecuteCommandEvent.GetPooled("Paste")) { e.target = box.Q<TextElement>(); box.SendEvent(e); }
+                s.Tick();
+            }
+            Assert.That((s.FocusedId, s.Input("room", "code").Text), Is.EqualTo(("code", "zzz")));
+        }
+
         // The game may stop while the player types a chat line: the rest of the line must not press the screen's buttons.
         [Test]
         public void ModTextInputTypingLeavesTheStoppedScreenAlone()

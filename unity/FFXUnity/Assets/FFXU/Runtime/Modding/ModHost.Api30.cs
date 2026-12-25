@@ -366,7 +366,7 @@ namespace FFXU.Modding
                 t.Set("character", DynValue.NewString(LivePartyName(sel.Chr, SavePartyNames[sel.Chr])));
             m.Args1[0] = DynValue.NewTable(t);
             PushState(m);
-            Invoke(m, action.Fn, m.Args1, EventBudgetMs, "abilities page action");
+            InvokeByPlayer(m, action.Fn, m.Args1, "abilities page action");
             if (!m.Running) return m.Error;
             return string.IsNullOrEmpty(m.LastRefusal) ? null : m.LastRefusal;
         }

@@ -194,6 +194,27 @@ enum Job {
     FullSummons,
 }
 
+impl Job {
+    /// Lane B601: whether it changes the save block (`g_SaveData`): refused while that is another player's, when it is
+    /// asked for and again when it is served. No wildcard, so that a new job has to say. A developer save replaces
+    /// the whole block and ends the borrow instead (`crate::save_borrow::replaced`).
+    fn writes_save(&self) -> bool {
+        match self {
+            Self::Party(_)
+            | Self::UnlockWakkaReels
+            | Self::Firestrike(_)
+            | Self::SeedArena(_)
+            | Self::Capture(_)
+            | Self::FullSummons => true,
+            Self::Request(_) | Self::FullGauge(..) | Self::WinBattle | Self::LoseBattle | Self::LeaveBattle => false,
+        }
+    }
+
+    fn refused(&self) -> bool {
+        self.writes_save() && crate::save_borrow::refuses(crate::save_borrow::Writer::GameEdit)
+    }
+}
+
 type Inbox = Arc<Mutex<Vec<Job>>>;
 type Results = Arc<Mutex<Vec<String>>>;
 
@@ -253,7 +274,13 @@ impl Boundary {
         let mut held_at = None;
         let mut wall_hold = None;
         let mut pause_wall_start = None;
-        while state.requested && !state.stopping && state.steps == 0 && state.pending.is_empty() {
+        // lane B611: the other games of a shared battle would wait with this one
+        while state.requested
+            && !state.stopping
+            && state.steps == 0
+            && state.pending.is_empty()
+            && !crate::battle_sync::enforced()
+        {
             // Lane B545: a job for the parked frame runs on it, here where the game thread is at
             // its boundary (the boundary lock is held, as for `Game::with_parked_boundary`): before
             // the thread parks, or right after a wake. Then the thread goes on parking.
@@ -421,6 +448,7 @@ fn run_frame_jobs(exec: &mut Exec, args: &Args, next: Next) -> Ret {
         crate::cloister::observe(exec);
         crate::heading::observe(exec);
         crate::battle_cameras::observe(exec); // lane B52
+        crate::scene_actors::observe(exec); // lane mp-scene-actors: what is released goes back in a menu too
     }
     next.call(exec, args)
 }
@@ -736,9 +764,14 @@ impl Game {
         crate::abilities::reset();
         crate::extra_menus::reset();
         crate::cursor_sound::reset();
+        crate::overdrive_sync::reset();
+        crate::menu_select::reset();
         crate::status_overdrive::reset();
         crate::mix::reset();
+        crate::save_borrow::stopped(shared_before_stop.as_ref().map(|s| &**s.arena())); // lane B601: only once the game's thread is gone
         crate::battle_sync::reset();
+        crate::encounter_gate::reset();
+        crate::scene_actors::DESK.reset(); // lane mp-scene-actors
         crate::host_cost::set_telemetry_enabled(false);
         true
     }
@@ -898,6 +931,9 @@ impl Game {
         if !self.running() {
             return self.fail(self.not_running_reason());
         }
+        if on && crate::battle_sync::enforced() {
+            return self.fail(crate::save_borrow::NOT_WHILE_BORROWED);
+        }
         let mut state = self.boundary.state();
         state.requested = on;
         if !on {
@@ -999,6 +1035,9 @@ impl Game {
     }
 
     fn enqueue(&mut self, job: Job) -> bool {
+        if job.refused() {
+            return self.fail(crate::save_borrow::NOT_WHILE_BORROWED);
+        }
         if self.shared().is_none() || !self.running() {
             return self.fail(self.not_running_reason());
         }
@@ -1051,6 +1090,26 @@ impl Game {
         self.enqueue_boundary_job(move |exec| {
             crate::map_jump::execute_on_game_thread(exec, target_map, target_entrance)
         })
+    }
+
+    /// Lane B614: takes the player to (`room`, `entrance`) for a mod, at the next frame boundary, or why not. The target
+    /// is checked against the room's own entrance table, and the field's state as it stands now: a mod asks once, on its
+    /// player's choice, so there is no gate read ahead for it (`map_jump::cached_gate`). The job checks both again.
+    pub(crate) fn field_warp(&mut self, room: i32, entrance: i32) -> Result<(), String> {
+        let entrances = u16::try_from(room).ok().and_then(|r| crate::classic::classic().room_entrances(r));
+        let (map, entrance) = crate::map_jump::check_mod_target(room, entrance, entrances.as_deref().map(Vec::as_slice))?;
+        let Some(shared) = self.shared().filter(|_| self.running()) else {
+            return Err(self.not_running_reason().into());
+        };
+        if self.is_paused() {
+            return Err("cannot warp while the game is paused".into());
+        }
+        crate::map_jump::check_gate(&crate::map_jump::read_gate(shared.arena()))?;
+        if self.enqueue_boundary_job(move |exec| crate::map_jump::execute_on_game_thread(exec, map, entrance)) {
+            Ok(())
+        } else {
+            Err(self.error.clone())
+        }
     }
 
     /// Live save-file fields for the room graph's visited, current, and airship-unlock indicators
@@ -1314,6 +1373,9 @@ fn ended_report(outcome: &str, notes: &[String]) -> String {
 }
 const ENDED_NOTES: usize = 6;
 
+/// Lane B606: the answer to a developer save asked for in game over while the battle tap is armed.
+const DEVSAVE_IN_GAME_OVER: &str = "developer save refused: the battle is in game over; dismiss its screen first";
+
 // The host invokes observers on the game main thread immediately before its
 // request queue. Dispatch both party and battle here so a request cannot slip
 // past its preceding party update between the observer and request processing.
@@ -1336,7 +1398,35 @@ fn install_dispatcher(shared: &Arc<Shared>, inbox: Inbox, results: Results, dev_
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .extend(later);
         }
-        for job in jobs {
+        let mut jobs = jobs.into_iter();
+        while let Some(job) = jobs.next() {
+            // Lane B601: asked for before the borrow.
+            if job.refused() {
+                if let Ok(mut v) = results.lock() {
+                    v.push(format!("err {}", crate::save_borrow::NOT_WHILE_BORROWED));
+                }
+                continue;
+            }
+            // lane B606: a developer save asked for in a battle waits until it is left (the tap armed), and what was
+            // asked for after it waits with it; in game over it is refused, since nothing here ends that
+            if matches!(job, Job::Request(Request::DevSave(_))) {
+                use crate::battle_sync::LeaveFirst;
+                match crate::battle_sync::leave_first(&shared) {
+                    LeaveFirst::Go => {}
+                    LeaveFirst::Wait => {
+                        let mut inbox = inbox.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                        inbox.splice(0..0, std::iter::once(job).chain(jobs));
+                        break;
+                    }
+                    LeaveFirst::GameOver => {
+                        eprintln!("ffx: {DEVSAVE_IN_GAME_OVER}");
+                        if let Ok(mut v) = results.lock() {
+                            v.push(format!("err {DEVSAVE_IN_GAME_OVER}"));
+                        }
+                        continue;
+                    }
+                }
+            }
             match job {
                 Job::FullGauge(actor, tries) => {
                     let mut mem = ffx_host::arena::ArenaMem {
@@ -1465,10 +1555,12 @@ fn install_dispatcher(shared: &Arc<Shared>, inbox: Inbox, results: Results, dev_
                     }
                 }
                 Job::LeaveBattle => {
+                    crate::overdrive_sync::leave(); // lane mp-overdrive: an Overdrive held for another player holds the battle
                     let mut mem = ffx_host::arena::ArenaMem {
                         arena: Arc::clone(shared.arena()),
                     };
-                    let line = match crate::battle_sync::leaving(&mut mem, crate::battle::leave_battle) {
+                    let now = shared.clock.frame();
+                    let line = match crate::battle_sync::leaving(&mut mem, now, crate::battle::leave_battle) {
                         Ok(ok) => ok,
                         Err(e) => format!("err {e}"),
                     };
@@ -1493,6 +1585,7 @@ fn install_dispatcher(shared: &Arc<Shared>, inbox: Inbox, results: Results, dev_
                         Box::new(move |r| {
                             if r.is_ok() && let Some(n) = devsave {
                                 crate::devboot::loaded(n);
+                                crate::save_borrow::replaced(); // lane B601
                             }
                             if let Ok(mut v) = results.lock() {
                                 v.push(r.unwrap_or_else(|e| format!("err {e}")));
@@ -1554,6 +1647,7 @@ fn run_game(
     census.track("shatter", &mut table, crate::shatter::register); // lane B23: the battle-entry transition's pieces
     census.track("battle_sync", &mut table, crate::battle_sync::register); // lane B603: the battle tap (before entry: its forced kind first)
     census.track("entry", &mut table, crate::entry::register); // lane B512: the story battles' entry effect (the swirl)
+    census.track("encounter_gate", &mut table, crate::encounter_gate::register); // lane B614: after battle_sync and entry, so it runs before them
     census.track("abi/pickups", &mut table, crate::abi::pickups::register);
     crate::mix::reset(); // lane B421: clear transient Mix pending/events before boot
     crate::devboot::reset(); // lane B490: no developer save's rebuild waits at a new run
@@ -1562,6 +1656,7 @@ fn run_game(
     census.track("input_timing", &mut table, crate::input_timing::register); // lane B333: real-time input repeat clock & edge continuity
     census.track("input_trace", &mut table, crate::input_trace::register); // lane B333: opt-in per-pad-tick trace (FFXU_INPUT_TRACE=1 only)
     census.track("msg_skip", &mut table, crate::msg_skip::register); // lane B98: message lock diagnostics and fast dismiss
+    census.track("menu_select", &mut table, crate::menu_select::register); // lane menu-instant-select: after msg_skip, which then sees its Confirm as a press
     census.track("voice_cue", &mut table, crate::voice_cue::register); // lane B510: a voice line whose window closes before its start
     census.track("orbit_camera", &mut table, crate::orbit_camera::register); // lane B380: ambient polar camera orbits at x1 speed
     census.track("ap_share", &mut table, crate::ap_share::register); // optional full-party AP share at battle end
@@ -1569,6 +1664,7 @@ fn run_game(
     census.track("aeon_place", &mut table, crate::aeon_place::register); // lane B576: aeon places past the stage's table moved onto it
     census.track("summon_wait", &mut table, crate::summon_wait::register); // lane B434: a summoner's approach that cannot arrive ends after a bound
     census.track("autobattle", &mut table, crate::autobattle::register); // lane B432: Smarter Autobattle pad hooks
+    census.track("overdrive_sync", &mut table, crate::overdrive_sync::register); // lane mp-overdrive: a shared battle's Overdrive mini-games
     census.track("speed_up", &mut table, crate::speed_up::register); // lane B351: speed above x1 folds ticks in every room (before host_cost, which counts its answer)
     census.track("host_cost", &mut table, crate::host_cost::register); // lane N3 + B433: always chained, atomic-gated (off = no recording)
     census.track("load_stalls", &mut table, crate::load_stalls::register); // lane B206: load-stall diagnostics & fixes
@@ -1585,6 +1681,7 @@ fn run_game(
     census.track("atel_shadow", &mut table, crate::atel_shadow::register); // lane C2: only after ffxu_enable_atel_shadow
     let _ = census.track("file_mods", &mut table, crate::file_mods::setup_at_boot); // lane B134: boot-time file mods + live overlay
     census.track("battle_routes", &mut table, crate::battle_routes::register); // lane B598: census-only links on the six multiplayer hooks
+    census.track("scene_actors", &mut table, crate::scene_actors::register); // lane mp-scene-actors: characters lent to a mod
     census.finish(&mut table); // lane B255: outer fire-count hooks only when --hook-census / FFXU_HOOK_CENSUS=1
     let mut exec = match ffx_host::boot_opts(&exe, table, &opts) {
         Ok(e) => e,
@@ -1725,12 +1822,42 @@ fn run_game(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    /// Lane B601: in a process of its own, the guard is the whole library's.
+    #[test]
+    fn a_job_that_writes_the_save_is_refused_while_it_is_borrowed() {
+        if !crate::test_support::alone("game::tests::a_job_that_writes_the_save_is_refused_while_it_is_borrowed") {
+            return;
+        }
+        let jobs = || {
+            [
+                (Job::Party([0xff; 8]), true),
+                (Job::UnlockWakkaReels, true),
+                (Job::Firestrike(vec![0]), true),
+                (Job::SeedArena(true), true),
+                (Job::Capture(vec![0]), true),
+                (Job::FullSummons, true),
+                (Job::WinBattle, false),
+                (Job::LeaveBattle, false),
+            ]
+        };
+        let mut g = unstarted_game();
+        for (job, _) in jobs() {
+            assert!(!g.enqueue(job));
+            assert_ne!(g.error, crate::save_borrow::NOT_WHILE_BORROWED);
+        }
+        crate::save_borrow::hold_for_self_check();
+        for (i, (job, writes)) in jobs().into_iter().enumerate() {
+            assert!(!g.enqueue(job));
+            assert_eq!(g.error == crate::save_borrow::NOT_WHILE_BORROWED, writes, "job {i}: {}", g.error);
+        }
+    }
 
     /// A game without a host (nothing started): `set_speed` then only stores the request and publishes it to a movie's
     /// cap and the mix's stretch.
-    fn unstarted_game() -> Game {
+    pub(crate) fn unstarted_game() -> Game {
         Game {
             bridge: Arc::new(Bridge::default()),
             shared: Arc::default(),

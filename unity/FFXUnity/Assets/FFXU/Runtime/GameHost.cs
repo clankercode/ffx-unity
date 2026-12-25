@@ -356,6 +356,7 @@ namespace FFXU.Runtime
             string why = StopReason(game, out string details);
             GameStopped = true;
             SceneHold.Clear();
+            LeaderVeil.Clear();
             StoppedReason = UI.GameStoppedRules.CleanReason(why);
             StoppedReport = UI.GameStoppedRules.BuildReport(StoppedReason, details, View.Current, BuildInfo.Line());
             _audio?.Detach();
@@ -410,6 +411,7 @@ namespace FFXU.Runtime
                     SettleFocus();
                     FfxuKeys.TickBlocked();
                     ModKeys.ReadTextInputPad(this); // lane B597: a mod window's text field takes its pad press before anything else
+                    ModKeys.ReadWindowKeys(this); // lane ui-api66-wire: and so does the control under the pointer
                     UI.Ui.Instance?.Pause?.ReadOpenInput(this, game);
                     UI.Ui.Instance?.ReadIntroSkipInput(this, game);
                     bool paused = game.IsPaused || (View.Current?.World.Paused ?? false);
@@ -422,7 +424,9 @@ namespace FFXU.Runtime
                     if (shopSuppressDir || battleGearSuppressDir) GameInput.SuppressDirectionalInput = true;
                     // lane B444: a scene the game plays through a hidden walker (a recorded sphere) keeps the player's
                     // directions from the walker: the game's own script moves it and its camera
-                    SceneHold.Tick(View.Current, game.SaveAvailability);
+                    // lane mp-scene-actors: a leader only a mod hides is still the one who walks, and whom the cameras follow
+                    Cameras.CameraModes.LeaderHiddenByMod = LeaderVeil.Tick(View.Current, game.IsLeaderHiddenByMod);
+                    SceneHold.Tick(View.Current, game.SaveAvailability, Cameras.CameraModes.LeaderHiddenByMod);
                     if (SceneHold.Holds) GameInput.SuppressDirectionalInput = true;
                     // lane B374: the battle gil entry's mouse and a Confirm at 0 gil stay FFXU's (live native read, zero frame lag)
                     UI.BattleMenuView.GuardGilInput(game, View.Current, inputBlocked, _input.IsScanTapBusy);
@@ -633,6 +637,8 @@ namespace FFXU.Runtime
         }
         /// <summary>A view other than the PC menu holds the player's input (the setup flow, a dialog).</summary>
         internal bool Captured => _captors.Count != 0;
+        /// <summary>A view other than <paramref name="who"/> holds the player's input too.</summary>
+        internal bool CapturedBesides(object who) => _captors.Count > (_captors.Contains(who) ? 1 : 0);
         /// <summary>The PC menu (Esc / Settings) holds the player's input.</summary>
         internal bool PcCaptured => _pcCaptured;
         /// <summary>True while FFXU's non-capturing hotkeys may fire (focused, uncaptured, and no UI Toolkit text field focused).</summary>

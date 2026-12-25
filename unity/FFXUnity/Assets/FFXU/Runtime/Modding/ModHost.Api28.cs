@@ -270,7 +270,7 @@ namespace FFXU.Modding
             PushState(m);
             m.Args2[0] = DynValue.NewNumber(Math.Round(x));
             m.Args2[1] = DynValue.NewNumber(Math.Round(y));
-            Invoke(m, w.OnMove, m.Args2, EventBudgetMs, "on_move");
+            InvokeByPlayer(m, w.OnMove, m.Args2, "on_move");
         }
 
         /// <summary>Lane B506 (API 50): the player finished resizing a resizable window to (<paramref name="w"/>, <paramref name="h"/>).
@@ -288,6 +288,7 @@ namespace FFXU.Modding
         /// <summary>The player clicked tab <paramref name="tabId"/> on a <see cref="ModItemKind.Tabs"/> item.</summary>
         public void ClickTab(ModWindow w, int index, string tabId)
         {
+            if (w.Modern) { Tab66(w, index, tabId); return; }
             var m = Find(w.ModId);
             if (m == null || !m.Running || !m.Windows.Contains(w) || index < 0 || index >= w.Count) return;
             var item = w.Items[index];
@@ -295,32 +296,31 @@ namespace FFXU.Modding
             PlayerActs(m);
             PushState(m);
             m.Args1[0] = DynValue.NewString(tabId ?? "");
-            Invoke(m, item.Handler, m.Args1, EventBudgetMs, "on_click");
+            InvokeByPlayer(m, item.Handler, m.Args1, "on_click");
         }
 
         /// <summary>The player clicked a <see cref="ModItemKind.Section"/> header.</summary>
         public void ToggleSection(ModWindow w, int index)
         {
+            if (w.Modern) { Fold66(w, index); return; }
             var m = Find(w.ModId);
             if (m == null || !m.Running || !m.Windows.Contains(w) || index < 0 || index >= w.Count) return;
             var item = w.Items[index];
-            if (item.Kind != ModItemKind.Section) return;
-            if (!item.Disabled)
-            {
-                item.Collapsed = !item.Collapsed;
-                item.Dirty = true;
-                w.Dirty = true;
-            }
+            if (item.Kind != ModItemKind.Section || item.Disabled) return; // lane B610: a disabled one tells its mod nothing
+            item.Collapsed = !item.Collapsed;
+            item.Dirty = true;
+            w.Dirty = true;
             if (item.Handler == null) return;
             PlayerActs(m);
             PushState(m);
             m.Args1[0] = DynValue.NewBoolean(item.Collapsed);
-            Invoke(m, item.Handler, m.Args1, EventBudgetMs, "on_toggle");
+            InvokeByPlayer(m, item.Handler, m.Args1, "on_toggle");
         }
 
         /// <summary>The player clicked row <paramref name="row"/> (1-based) on a <see cref="ModItemKind.Cards"/> item.</summary>
         public void ClickCard(ModWindow w, int index, int row)
         {
+            if (w.Modern) { Press66(w, index, row); return; }
             var m = Find(w.ModId);
             if (m == null || !m.Running || !m.Windows.Contains(w) || index < 0 || index >= w.Count) return;
             var item = w.Items[index];
@@ -330,7 +330,7 @@ namespace FFXU.Modding
             PlayerActs(m);
             PushState(m);
             m.Args1[0] = DynValue.NewNumber(row);
-            Invoke(m, item.Handler, m.Args1, EventBudgetMs, "on_select");
+            InvokeByPlayer(m, item.Handler, m.Args1, "on_select");
         }
 
         private DynValue ScrollItem(Mod m, CallbackArguments a)
@@ -535,9 +535,11 @@ namespace FFXU.Modding
 
         // ---- API 28 rich item parsers (called from ModHost.Api2.ReadItem) ----
 
-        private bool ReadTabsItem(Mod m, ModItem item, Table t, Where where)
+        private bool ReadTabsItem(Mod m, ModItem item, Table t, Where where) => ReadTabs(m, item, t.Get(2), where);
+
+        /// <summary>A tabs item's tabs: its second value, or what <c>ffxu.ui.set</c> gives it (lane B610).</summary>
+        private bool ReadTabs(Mod m, ModItem item, DynValue tabsVal, Where where)
         {
-            var tabsVal = t.Get(2);
             if (tabsVal.Type != DataType.Table)
                 throw new ScriptRuntimeException($"{where.Format()}: tabs requires a table of tab definitions");
             int n = Math.Min(tabsVal.Table.Length, MaxTabs);
@@ -545,7 +547,7 @@ namespace FFXU.Modding
             m.Budget.BeginHost();
             try
             {
-                bool changed = n != item.Tabs.Count;
+                bool changed = n != item.Tabs.Count | LeftOut(ref item.Cut, tabsVal.Table.Length - n);
                 for (int i = 0; i < n; i++)
                 {
                     var entryVal = tabsVal.Table.Get(i + 1);
@@ -574,7 +576,17 @@ namespace FFXU.Modding
 
         private bool ReadCardsItem(Mod m, ModItem item, Table t, Where where)
         {
-            var rowsVal = t.Get(2);
+            bool changed = ReadCards(m, item, t.Get(2), where);
+            int mh = (int)Clamp(Number(t, "max_height", 0), 0, 900);
+            if (mh != item.MaxHeight) { item.MaxHeight = mh; changed = true; }
+            int sel = (int)Clamp(Number(t, "selected", 0), 0, MaxCards);
+            if (sel != item.Selected) { item.Selected = sel; changed = true; }
+            return changed;
+        }
+
+        /// <summary>A cards item's rows: its second value, or what <c>ffxu.ui.set</c> gives it (lane B610).</summary>
+        private bool ReadCards(Mod m, ModItem item, DynValue rowsVal, Where where)
+        {
             if (rowsVal.Type != DataType.Table)
                 throw new ScriptRuntimeException($"{where.Format()}: cards requires a table of card rows");
             int n = Math.Min(rowsVal.Table.Length, MaxCards);
@@ -582,7 +594,7 @@ namespace FFXU.Modding
             m.Budget.BeginHost();
             try
             {
-                bool changed = n != item.Cards.Count;
+                bool changed = n != item.Cards.Count | LeftOut(ref item.Cut, rowsVal.Table.Length - n);
                 for (int i = 0; i < n; i++)
                 {
                     var rowVal = rowsVal.Table.Get(i + 1);
@@ -612,6 +624,7 @@ namespace FFXU.Modding
                     var chipsVal = rt.Get("chips");
                     int cn = chipsVal.Type == DataType.Table ? Math.Min(chipsVal.Table.Length, MaxCardChips) : 0;
                     if (cn != row.Chips.Count) changed = true;
+                    changed |= LeftOut(ref row.CutChips, chipsVal.Type == DataType.Table ? chipsVal.Table.Length - cn : 0);
                     for (int c = 0; c < cn; c++)
                     {
                         var cv = chipsVal.Table.Get(c + 1);
@@ -638,10 +651,6 @@ namespace FFXU.Modding
                     if (row.Chips.Count > cn) { row.Chips.RemoveRange(cn, row.Chips.Count - cn); changed = true; }
                 }
                 if (item.Cards.Count > n) { item.Cards.RemoveRange(n, item.Cards.Count - n); changed = true; }
-                int mh = (int)Clamp(Number(t, "max_height", 0), 0, 900);
-                if (mh != item.MaxHeight) { item.MaxHeight = mh; changed = true; }
-                int sel = (int)Clamp(Number(t, "selected", 0), 0, MaxCards);
-                if (sel != item.Selected) { item.Selected = sel; changed = true; }
                 return changed;
             }
             finally { m.Budget.EndHost(); }

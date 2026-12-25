@@ -300,6 +300,7 @@ namespace FFXU.Runtime.Cameras
             Asked = CameraMode.Game;
             _beforeFree = CameraMode.Game;
             ForcedBattleFree = null;
+            LeaderHiddenByMod = false;
         }
 #endif
 
@@ -736,16 +737,39 @@ namespace FFXU.Runtime.Cameras
             return (f, new Vector2(f.y, -f.x));
         }
 
-        /// <summary>The party leader drawn now: its place (interpolated), height and eyes.</summary>
+        /// <summary>Lane mp-scene-actors: a mod hides the leader (API 69), and the game itself would show him
+        /// (<see cref="LeaderVeil"/>; <see cref="GameHost"/> says so each frame).</summary>
+        internal static bool LeaderHiddenByMod { get; set; }
+
+        /// <summary>
+        /// Whom the own cameras follow, as an index of <paramref name="actors"/>; -1 for nobody. The leader drawn, or
+        /// hidden by a mod only. Lane B41: during a talk or cutscene with the camera lock on (<paramref name="locked"/>) the
+        /// game may stop marking the party leader as the player's: the one followed <paramref name="before"/> (a slot) is
+        /// kept while it is still shown.
+        /// </summary>
+        internal static int LeaderIn(GameStateView.ActorFrameList actors, bool locked, int before)
+        {
+            bool anyPlayer = false;
+            foreach (var f in actors) if (f.Actor.Player && Follows(f)) { anyPlayer = true; break; }
+            for (int i = 0; i < actors.Count; i++)
+            {
+                var f = actors[i];
+                if (Follows(f) && (f.Actor.Player || !anyPlayer && locked && before >= 0 && f.Actor.Slot == before)) return i;
+            }
+            return -1;
+        }
+
+        private static bool Follows(in GameStateView.ActorFrame f) =>
+            f.Shown || LeaderHiddenByMod && f.Actor.Player && LeaderVeil.Hides(f.Actor);
+
+        /// <summary>The party leader followed now (<see cref="LeaderIn"/>): its place (interpolated), height and eyes.</summary>
         private bool FindLeader(GameStateView view, StateView3D world)
         {
-            // lane B41: during a talk or cutscene (the camera lock on) the game may stop marking the party leader as the
-            // player's: the leader followed before is kept while it is still shown
-            bool anyPlayer = false;
-            foreach (var f in view.Actors()) if (f.Actor.Player && f.Shown) { anyPlayer = true; break; }
-            foreach (var f in view.Actors())
+            var actors = view.Actors();
+            int at = LeaderIn(actors, CameraLocked, LeaderSlot);
+            if (at >= 0)
             {
-                if (!f.Shown || !(f.Actor.Player || !anyPlayer && CameraLocked && LeaderSlot >= 0 && f.Actor.Slot == LeaderSlot)) continue;
+                var f = actors[at];
                 var a = f.Actor;
                 if (a.Slot != LeaderSlot || _leader == null || _leader.Model != a.Model) _eyeBone = -1;
                 LeaderSlot = a.Slot;
@@ -943,7 +967,7 @@ namespace FFXU.Runtime.Cameras
                 _yaw += d.x * LookDegreesPerPixel;
                 _pitch -= d.y * LookDegreesPerPixel;
             }
-            if (Gamepad.current is { } pad)
+            if (!ModWindowInput.RightStick && Gamepad.current is { } pad) // lane B610: a stick that scrolls a mod window turns nothing
             {
                 var r = pad.rightStick.ReadValue();
                 if (r.sqrMagnitude > .04f) { _yaw += r.x * PadLookDegrees * dt; _pitch -= r.y * PadLookDegrees * .6f * dt; }
@@ -973,7 +997,7 @@ namespace FFXU.Runtime.Cameras
                 {
                     var l = pad.leftStick.ReadValue();
                     if (l.sqrMagnitude > .04f) { move.x += l.x; move.z += l.y; }
-                    move.y += pad.rightTrigger.ReadValue() - pad.leftTrigger.ReadValue();
+                    move.y += (ModWindowInput.RightTrigger ? 0 : pad.rightTrigger.ReadValue()) - (ModWindowInput.LeftTrigger ? 0 : pad.leftTrigger.ReadValue());
                     fast |= FfxuKeys.PadHeldFree(host, pad, FfxuKeys.PadLeftStick);
                 }
                 var rotation = Quaternion.Euler(_pitch, _yaw, 0);
@@ -1147,9 +1171,10 @@ namespace FFXU.Runtime.Cameras
         }
 
         /// <summary>The wheel this frame, from every mouse (not only the last one used: a second mouse, or the self-check's
-        /// virtual one on a box whose own mouse moved, turns it too).</summary>
+        /// virtual one on a box whose own mouse moved, turns it too). None of it over a mod window (lane B610).</summary>
         private static float Wheel()
         {
+            if (ModWindowInput.Wheel) return 0;
             float sum = 0;
             foreach (var d in InputSystem.devices) if (d is Mouse m) sum += m.scroll.ReadValue().y;
             return sum;

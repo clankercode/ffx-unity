@@ -14,26 +14,34 @@ namespace FFXU.Runtime.Field
     {
         public readonly string Owner;
         public readonly RemoteFigurePlayout Playout = new RemoteFigurePlayout();
-        /// <summary>The party member, 1 Tidus ... 7 Rikku (<see cref="RemoteFigures.Supported"/>).</summary>
+        /// <summary>The party member, 1 Tidus ... 7 Rikku (<see cref="RemoteFigures.Supported"/>); 0 for a fiend.</summary>
         public int Model;
+        /// <summary>Lane mp-fiends-host: the monster it is, 1 to <see cref="RemoteFigures.MaxFiend"/>; 0 for a party member. A
+        /// figure stays what it was made as.</summary>
+        public int Fiend;
         public string Name = "";
         public Color32 Color = new Color32(255, 255, 255, 255);
         public bool Visible = true;
         public bool Removed { get; internal set; }
 
-        public RemoteFigure(string owner, int model) { Owner = owner; Model = model; }
+        public RemoteFigure(string owner, int model, int fiend = 0) { Owner = owner; Model = model; Fiend = fiend; }
     }
 
     internal static class RemoteFigures
     {
         /// <summary>Figures one mod may have, and all mods together (each is a skinned character drawn every frame).</summary>
         public const int MaxPerOwner = 8, MaxTotal = 16;
+        /// <summary>The same for fiends, counted apart: a mod that shows other players and fiends has room for both.</summary>
+        public const int MaxFiendsPerOwner = 16, MaxFiends = 24;
+        /// <summary>The highest number a monster's model can have (<c>mNNN</c>).</summary>
+        public const int MaxFiend = 999;
         public const int MaxNameLetters = 24;
         /// <summary>Characters of a given name that are read at all (a text of nothing but unseen ones is not walked through).</summary>
         public const int MaxNameScan = 256;
-        public const string TooMany = "too many figures", NoModel = "model not supported yet", Gone = "removed";
+        public const string TooMany = "too many figures", NoModel = "model not supported yet", Gone = "removed",
+            NoFiend = "fiend must be 1 to 999";
 
-        private static readonly List<RemoteFigure> Figures = new List<RemoteFigure>(MaxTotal);
+        private static readonly List<RemoteFigure> Figures = new List<RemoteFigure>(MaxTotal + MaxFiends);
 
         /// <summary>The live figures, in the order they were made.</summary>
         public static IReadOnlyList<RemoteFigure> All => Figures;
@@ -49,6 +57,15 @@ namespace FFXU.Runtime.Field
         {
             1 => "c001", 2 => "c002", 3 => "c003", 4 => "c004", 5 => "c005", 6 => "c006", 7 => "c007", _ => "",
         };
+
+        private static readonly string?[] FiendModels = new string?[MaxFiend + 1];
+
+        /// <summary>
+        /// A fiend's model, "" for a number that is none. Made here from the number alone: nothing a mod writes becomes part of a
+        /// name that reaches the archive. Both looks draw the same one, monsters have no other.
+        /// </summary>
+        public static string FiendModel(int fiend) => fiend < 1 || fiend > MaxFiend ? ""
+            : FiendModels[fiend] ??= "m" + fiend.ToString("000", System.Globalization.CultureInfo.InvariantCulture);
 
         /// <summary>The model drawn: the HD one while the high-detail field models are on (never in Classic).</summary>
         public static string DrawnModel(int model, bool highDetail) => !highDetail ? StandardModel(model) : model switch
@@ -70,11 +87,30 @@ namespace FFXU.Runtime.Field
         public static RemoteFigure? Add(string owner, int model, out string why)
         {
             if (!Supported(model)) { why = NoModel; return null; }
-            int own = 0;
-            for (int i = 0; i < Figures.Count; i++) if (Figures[i].Owner == owner) own++;
-            if (own >= MaxPerOwner || Figures.Count >= MaxTotal) { why = TooMany; return null; }
+            return Add(new RemoteFigure(owner, model), MaxPerOwner, MaxTotal, out why);
+        }
+
+        /// <summary>
+        /// A new fiend for <paramref name="owner"/>, or null with the reason. Whether the game has a monster of that number shows
+        /// when its model is read: one it has not is drawn as a mark on the ground (RemoteFigureStage).
+        /// </summary>
+        public static RemoteFigure? AddFiend(string owner, int fiend, out string why)
+        {
+            if (FiendModel(fiend).Length == 0) { why = NoFiend; return null; }
+            return Add(new RemoteFigure(owner, 0, fiend), MaxFiendsPerOwner, MaxFiends, out why);
+        }
+
+        private static RemoteFigure? Add(RemoteFigure f, int most, int mostOfAll, out string why)
+        {
+            int own = 0, all = 0;
+            for (int i = 0; i < Figures.Count; i++)
+            {
+                if ((Figures[i].Fiend != 0) != (f.Fiend != 0)) continue;
+                all++;
+                if (Figures[i].Owner == f.Owner) own++;
+            }
+            if (own >= most || all >= mostOfAll) { why = TooMany; return null; }
             why = "";
-            var f = new RemoteFigure(owner, model);
             Figures.Add(f);
             if (Application.isPlaying) RemoteFigureStage.Ensure();
             return f;

@@ -58,6 +58,44 @@ namespace FFXU.Tests
             Assert.That(ModWorldLabelRules.NextAlpha(alpha, new ModWorldLabelScene { Control = true }, 10), Is.EqualTo(1));
         }
 
+        /// <summary>After a load the game fades in from black: the labels come with the picture, not before it.</summary>
+        [Test]
+        public void TheLabelsAreSeenAsFarAsThePictureIs()
+        {
+            Assert.That(ModWorldLabelRules.DrawnAlpha(1, 0), Is.EqualTo(1));
+            Assert.That(ModWorldLabelRules.DrawnAlpha(1, 1), Is.Zero);
+            Assert.That(ModWorldLabelRules.DrawnAlpha(.5f, .5f), Is.EqualTo(.25f).Within(1e-5f));
+            Assert.That(ModWorldLabelRules.DrawnAlpha(1, 3), Is.Zero);
+            var host = new ModHost(null, new ModState(), null, () => 0);
+            using var view = new ModWorldLabelsView(host);
+            host.WorldLabels.Add(Label("Lulu"));
+            float Seen() => view.LayerForTest.style.opacity.value;
+            view.Draw(1, 1, p => p, Screen, Nothing, 0);
+            view.Cover(1);
+            Assert.That(Seen(), Is.Zero, "under the black");
+            view.Draw(1, 1, p => p, Screen, Nothing, 0);
+            Assert.That(Seen(), Is.Zero, "and no flash before this frame's cover is known");
+            float last = 0;
+            for (float black = .8f; black > -.1f; black -= .2f)
+            {
+                view.Draw(1, 1, p => p, Screen, Nothing, 0);
+                view.Cover(black);
+                Assert.That(Seen(), Is.EqualTo(1 - Mathf.Max(0, black)).Within(1e-4f));
+                Assert.That(Seen(), Is.GreaterThan(last));
+                last = Seen();
+            }
+            Assert.That(view.ShownLabels, Is.EqualTo(1));
+        }
+
+        [Test]
+        public void TheCoverIsReadAfterEverythingThatDecidesIt()
+        {
+            static int OrderOf(Type t) => ((DefaultExecutionOrder)Attribute.GetCustomAttribute(t, typeof(DefaultExecutionOrder))).order;
+            int cover = OrderOf(typeof(ModWorldLabelsCover));
+            Assert.That(cover, Is.GreaterThan(OrderOf(typeof(ModRuntime))), "after the labels were placed");
+            Assert.That(cover, Is.GreaterThan(OrderOf(typeof(FFXU.Runtime.Looks.Foliage.FoliageRuntime))), "after the room's black was decided");
+        }
+
         // ---- where ------------------------------------------------------------------------------------------------
 
         [Test]
@@ -200,6 +238,19 @@ namespace FFXU.Tests
             Assert.That(view.TextsForTest(), Is.EqualTo(new[] { "Wakka 99" }), "it keeps its element when one before it goes");
         }
 
+        /// <summary>A label moves nearly every frame: its element says so, or each move lays its vertices out again.</summary>
+        [Test]
+        public void ALabelsElementIsMadeToMove()
+        {
+            var host = new ModHost(null, new ModState(), null, () => 0);
+            using var view = new ModWorldLabelsView(host);
+            host.WorldLabels.Add(Label("Lulu")); host.WorldLabels.Add(Label("Wakka"));
+            view.Draw(1, 1, p => p, Screen, Nothing, 0);
+            Assert.That(view.LayerForTest.childCount, Is.EqualTo(2));
+            foreach (var root in view.LayerForTest.Children())
+                Assert.That(root.usageHints & UsageHints.DynamicTransform, Is.EqualTo(UsageHints.DynamicTransform));
+        }
+
         [Test]
         public void TheViewTakesNoPointer()
         {
@@ -307,12 +358,12 @@ namespace FFXU.Tests
                     local ok, why = pcall(ffxu.world.label, s)
                     if not ok and string.find(why, ""'"" .. key .. ""'"", 1, true) then n = n + 1 end
                 end
-                bad('x', 0/0) bad('y', '1') bad('z', false) bad('room', 1.5) bad('room', 70000) bad('text', {}) bad('text', '') bad('icon', 'sword') bad('size', 1/0) bad('color', -1)
+                bad('x', 0/0) bad('x', 1e39) bad('z', -1e39) bad('y', '1') bad('z', false) bad('room', 1.5) bad('room', 70000) bad('text', {}) bad('text', '') bad('icon', 'sword') bad('size', 1/0) bad('color', -1)
                 ffxu.log(n, pcall(ffxu.world.label), pcall(ffxu.world.label, 'x'))
             ", Toml("bad", 62));
             var host = Load();
             Assert.That(host.Find("bad").Running, Is.True, host.Find("bad").Error);
-            Assert.That(LastLine(_services, "bad"), Does.StartWith("10").And.Contain("false"));
+            Assert.That(LastLine(_services, "bad"), Does.StartWith("12").And.Contain("false"));
             Assert.That(host.WorldLabels.Labels, Is.Empty);
             host.UnloadAll();
         }

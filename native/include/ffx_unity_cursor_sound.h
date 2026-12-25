@@ -8,7 +8,8 @@
  *
  * The rule: the first tap of a walk FFXU makes for the player keeps the game's
  * cursor sound; the walk's other taps are fed quiet, and while such a tap is
- * being fed the game's cursor sound (SE 1) is not queued to its FMOD thread.
+ * being fed the game's cursor sound (SE 1; 0x47 in the airship's list) is not
+ * queued to its FMOD thread.
  * Nothing else changes: other sounds, and every cursor sound the player's own
  * key presses make. A window that is open when the game stops is closed
  * with it. */

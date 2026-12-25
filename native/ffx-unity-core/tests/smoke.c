@@ -100,5 +100,19 @@ int ffxu_c_smoke(void) {
     if (ffxu_save_editor_state(NULL, "party", buf, sizeof buf) != -1) return 45;
     if (ffxu_save_editor_apply(NULL, "{\"op\":\"set_party_join\",\"chr\":0,\"can_join\":true}") != 0) return 46;
     if (ffxu_save_editor_result(NULL, 1, buf, sizeof buf) != -1) return 47;
+    /* lane menu-instant-select: no game, no menu, nothing selected */
+    ffxu_game_menu menu = { 9, 9, 9, 9, 9, 9, 9 };
+    if (sizeof menu != 28 || ffxu_game_menu_state(NULL, &menu) != 0 || menu.kind != FFXU_GAME_MENU_NONE) return 48;
+    if (ffxu_game_menu_select(NULL, FFXU_GAME_MENU_AIRSHIP_LIST, 1, 1) != 0) return 49;
+    if (ffxu_game_menu_select_result(NULL, 1, buf, sizeof buf) != -2) return 50;
+    /* lane mp-scene-actors: no game, nobody to lend */
+    ffxu_actor_pose pose = { 0 };
+    ffxu_scene_actors actors = { 9, 9, 9, 9 };
+    ffxu_scene_actor lent = { 9, 9, 9 };
+    if (sizeof pose != 48 || sizeof actors != 16 || sizeof lent != 12) return 51;
+    if (ffxu_scene_actor_borrow(NULL, 2, 0x2017) != 0 || ffxu_scene_actor_pose(NULL, &pose) != 0) return 52;
+    if (ffxu_scene_actor_release(NULL, 2) != 0 || ffxu_scene_actors_release_all(NULL, 1) != 0) return 53;
+    if (ffxu_scene_leader_hide(NULL, 1) != 0 || ffxu_scene_actors_beat(NULL) != 0) return 54;
+    if (ffxu_scene_actors_state(NULL, &actors, &lent, 1) != 0 || actors.count != 9 || lent.slot != 9) return 55;
     return 0;
 }

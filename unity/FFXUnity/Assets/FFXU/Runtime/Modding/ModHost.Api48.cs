@@ -25,16 +25,20 @@ namespace FFXU.Modding
         /// Reads a flow item's second value (<c>{ width, height, nodes, edges, path, on_click }</c>) into the item.
         /// Reading the same nodes and edges again keeps the graph the item holds (no layout, no new boxes for the
         /// view); a changed graph is laid out, and only a changed graph or path marks the item dirty.
+        /// <paramref name="set"/>: the graph comes from <c>ffxu.ui.set</c>, so what it does not name of the item's own (its
+        /// <c>on_click</c>, its <c>width</c>, the <c>height</c> asked for) stays as it was (lane B610).
         /// </summary>
-        private bool ReadFlowItem(Mod m, ModItem item, Table t, Where where)
+        private bool ReadFlowItem(Mod m, ModItem item, Table t, Where where, bool set = false)
         {
             var specValue = t.Get(2);
             if (specValue.Type != DataType.Table)
                 throw new ScriptRuntimeException($"{where.Format()}: a flow's second value must be its graph, a table");
             var spec = specValue.Table;
-            int width = (int)Clamp(Number(spec, "width", 300), 120, 900);
-            int height = (int)Clamp(Number(spec, "height", 0), 0, 1200);
+            int width = (int)Clamp(Number(spec, "width", set && item.FlowWidth > 0 ? item.FlowWidth : 300), 120, 900);
+            int height = (int)Clamp(Number(spec, "height", set ? item.FlowAskedHeight : 0), 0, 1200);
+            int asked = height;
             var handler = Function(spec, "on_click", where);
+            if (set && handler == null) handler = item.Handler;
 
             var nodesValue = spec.Get("nodes");
             if (nodesValue.Type != DataType.Table)
@@ -50,6 +54,7 @@ namespace FFXU.Modding
             bool cut = nodeTotal > nodeCount || edgeTotal > edgeCount;
             m.Budget.Charge((nodeCount + edgeCount) * 12L);
 
+            bool modern = m.Manifest.Api >= UiApi; // checked before: a colour is kept as its name, and a number is a step too
             var graph = new FlowGraph();
             for (int i = 0; i < nodeCount; i++)
             {
@@ -62,15 +67,18 @@ namespace FFXU.Modding
                     throw new ScriptRuntimeException($"{where.Format()}: flow node {i + 1} needs an id of 1 to 32 characters");
                 if (graph.Node(id) != null)
                     throw new ScriptRuntimeException($"{where.Format()}: flow node id '{id}' is used twice");
+                string label = Clip(OneLine(Text(nt, "label", id)), ItemTextLength);
+                int w = (int)Clamp(Number(nt, "w", 120), 40, 400);
                 graph.AddNode(new FlowNode
                 {
                     Id = id,
-                    Label = Clip(OneLine(Text(nt, "label", id)), ItemTextLength),
+                    Label = label,
                     Shape = (FlowShape)Choice(nt, "shape", FlowShapeNames, (int)FlowShape.Box, where),
-                    Color = Color(nt, "color", where),
+                    Color = modern ? Paint66(nt.Get("color")) : Color(nt, "color", where),
                     Muted = nt.Get("muted").CastToBool(),
-                    W = (int)Clamp(Number(nt, "w", 120), 40, 400),
-                    H = (int)Clamp(Number(nt, "h", 26), 18, 80),
+                    W = w,
+                    // API 66's words are larger: without a height of its own a box is as tall as they need
+                    H = modern && nt.Get("h").IsNil() ? FlowView.HeightFor(label, w) : (int)Clamp(Number(nt, "h", 26), 18, 80),
                 });
             }
             // Both ends of an edge must name a node. In a cut graph an edge to a node that was cut goes with it, and is
@@ -96,13 +104,14 @@ namespace FFXU.Modding
                 throw new ScriptRuntimeException($"{where.Format()}: flow edge names unknown node '{unknown}'");
             graph.CutNodes = nodeTotal - nodeCount;
             graph.CutEdges = (edgeTotal - edgeCount) + dropped;
-            var path = ReadFlowPath(spec.Get("path"), where);
+            var path = ReadFlowPath(spec.Get("path"), where, modern);
 
             // B464 review: the same nodes and edges, in the same width, as the item holds are the graph the item
             // holds, laid out already. A mod shows its chart again for every turn's route, so this is the common
             // case: the view keeps its boxes and lights the new route (it rebuilt every box on each turn: 13.6 ms
             // for a 119-rule chart).
-            bool sameGraph = item.Flow != null && item.FlowWidth == width && item.Flow.SameAs(graph);
+            // (Lane B610: not when an asked height goes: the height the layout needs is worked out again.)
+            bool sameGraph = item.Flow != null && item.FlowWidth == width && (asked > 0 || item.FlowAskedHeight == 0) && item.Flow.SameAs(graph);
             if (sameGraph)
             {
                 graph = item.Flow;
@@ -119,12 +128,13 @@ namespace FFXU.Modding
             item.Flow = graph;
             item.FlowWidth = width;
             item.FlowHeight = height;
+            item.FlowAskedHeight = asked;
             item.FlowPath = path;
             item.Handler = handler;
             return changed;
         }
 
-        private static string[] ReadFlowPath(DynValue value, Where where)
+        private static string[] ReadFlowPath(DynValue value, Where where, bool numbers)
         {
             if (value.IsNil()) return Array.Empty<string>();
             if (value.Type != DataType.Table)
@@ -134,9 +144,9 @@ namespace FFXU.Modding
             for (int i = 0; i < n; i++)
             {
                 var v = value.Table.Get(i + 1);
-                if (v.Type != DataType.String)
+                if (v.Type != DataType.String && !(numbers && v.Type == DataType.Number))
                     throw new ScriptRuntimeException($"{where.Format()}: a flow's path must be a table of node ids");
-                path[i] = v.String;
+                path[i] = v.Type == DataType.String ? v.String : v.ToPrintString();
             }
             return path;
         }
@@ -156,10 +166,15 @@ namespace FFXU.Modding
             var item = w.Items[index];
             if (item.Kind != ModItemKind.Flow || item.Handler == null || item.Flow == null) return;
             if (item.Flow.Node(nodeId) == null) return;
+            if (w.Modern)
+            {
+                if (!item.Dim) Tell66(m, item, item.Handler, DynValue.NewString(nodeId), "flow on_click");
+                return;
+            }
             PlayerActs(m);
             PushState(m);
             m.Args1[0] = DynValue.NewString(nodeId);
-            Invoke(m, item.Handler, m.Args1, EventBudgetMs, "flow on_click");
+            InvokeByPlayer(m, item.Handler, m.Args1, "flow on_click");
         }
 
         /// <summary>EditMode tests: calls one of a mod's plain Lua globals (its own test hook) under the event budget.</summary>

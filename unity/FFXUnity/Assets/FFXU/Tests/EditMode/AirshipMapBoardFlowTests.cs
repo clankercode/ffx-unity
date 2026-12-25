@@ -2,6 +2,7 @@
 // (METHOD.md step 3): shown only on the list, the player's input held only while the board is up, the game's
 // cursor driven to the chosen row before one Confirm, the game's own question left to the player, and a locked
 // or lost pick returning to the board instead of confirming anything.
+using FFXU.Runtime;
 using FFXU.Runtime.AirshipMap;
 using NUnit.Framework;
 
@@ -471,6 +472,158 @@ namespace FFXU.Tests
             Assert.That((ups, downs), Is.EqualTo((4, 0)), "straight up from the last row");
         }
 
+        // ---- lane menu-instant-select: a pick is one selection in the game's list ----
+
+        /// <summary>The game's list of 24 rows (destination ids 1..24 but 12, then 26), read whole, with the native side's
+        /// answer to a selection a few frames later.</summary>
+        private sealed class JumpList
+        {
+            private readonly byte[] _ids = new byte[64];
+            public const int Rows = 24;
+            public int Row, Keys, Jumps, Confirms, Cancels;
+            public bool Refuses, Asks;
+            private int _asked = -1, _wait, _closing;
+
+            public JumpList()
+            {
+                for (int i = 0; i < Rows; i++) _ids[i] = (byte)(i < 11 ? i + 1 : i < 23 ? i + 2 : 26);
+            }
+
+            public int DestAt(int row) => _ids[row];
+
+            public BoardFacts Facts(bool selects = true, bool keysFree = true)
+            {
+                var jump = selects ? MenuJumpState.Free : MenuJumpState.Unavailable;
+                if (_asked >= 0)
+                {
+                    jump = --_wait > 0 ? MenuJumpState.Pending : Refuses ? MenuJumpState.Refused : MenuJumpState.Done;
+                    if (jump == MenuJumpState.Done) { Row = _asked; Asks = true; }
+                    if (jump != MenuJumpState.Pending) _asked = -1;
+                }
+                if (_closing > 0 && --_closing == 0) Asks = false; // the question goes a few frames after its No
+                if (Asks) return new BoardFacts(true, true, true, default, keysFree, jump: jump);
+                return new BoardFacts(true, true, false, new NavMapRead(true, Row, Rows - 1, _ids[Row]), keysFree, _ids, Rows, jump);
+            }
+
+            public void Take(in BoardAction a)
+            {
+                if (a.TriggerRow >= 0) { Jumps++; _asked = a.TriggerRow; _wait = 3; }
+                if (a.TapScan == NavMapLockStep.DownScan) { Keys++; Row++; }
+                if (a.TapScan == NavMapLockStep.UpScan) { Keys++; Row--; }
+                if (a.TapScan == NavMapBoardFlow.ConfirmScan) { Confirms++; Asks = true; }
+                if (a.TapScan == NavMapBoardFlow.CancelScan) { Cancels++; _closing = 4; }
+            }
+        }
+
+        private static void Drive(NavMapBoardFlow flow, JumpList list, ref double t, bool selects = true)
+        {
+            for (int f = 0; f < 400 && flow.Phase == BoardPhase.Driving; f++)
+            {
+                t += 1.0 / 60.0;
+                list.Take(flow.Tick(list.Facts(selects), t));
+            }
+        }
+
+        [Test]
+        public void APickManyRowsAwayIsOneSelectionAndNoKey()
+        {
+            foreach (int row in new[] { 0, 1, 13, 23 })
+            {
+                var flow = new NavMapBoardFlow();
+                var list = new JumpList { Row = 5 };
+                double t = 0;
+                flow.Tick(list.Facts(), t);
+                Assert.That(flow.Choose(list.DestAt(row)), Is.True);
+                Drive(flow, list, ref t);
+                Assert.That(flow.Phase, Is.EqualTo(BoardPhase.GameAsks), "row " + row);
+                Assert.That((list.Jumps, list.Keys, list.Confirms), Is.EqualTo((1, 0, 0)), "row " + row + ": one selection, no key");
+                Assert.That(list.Row, Is.EqualTo(row));
+                Assert.That(t, Is.LessThan(0.1), "row " + row + ": however far it is");
+                var a = flow.Tick(list.Facts(), t + 0.02);
+                Assert.That(a.ShowBoard || a.HoldInput || a.TapScan != 0 || a.TriggerRow >= 0, Is.False, "the question is the player's");
+                Assert.That(flow.TargetDest, Is.EqualTo(list.DestAt(row)));
+            }
+        }
+
+        [Test]
+        public void ADirectionStillOnItsWayIsWaitedOut()
+        {
+            // It would move the question's cursor, from Yes to No.
+            var flow = new NavMapBoardFlow();
+            var list = new JumpList();
+            flow.Tick(list.Facts(), 0);
+            flow.Choose(list.DestAt(9));
+            for (int f = 1; f < 5; f++)
+            {
+                var a = flow.Tick(list.Facts(keysFree: false), f / 60.0);
+                Assert.That((a.TriggerRow, a.TapScan), Is.EqualTo((-1, 0)));
+            }
+            Assert.That(flow.Tick(list.Facts(), 0.1).TriggerRow, Is.EqualTo(9));
+        }
+
+        [Test]
+        public void ARefusedSelectionGoesOnWithTheKeys()
+        {
+            var flow = new NavMapBoardFlow();
+            var list = new JumpList { Refuses = true };
+            double t = 0;
+            flow.Tick(list.Facts(), t);
+            flow.Choose(list.DestAt(9));
+            Drive(flow, list, ref t);
+            Assert.That(flow.Phase, Is.EqualTo(BoardPhase.GameAsks), flow.LastRefusal);
+            Assert.That((list.Jumps, list.Keys, list.Confirms, list.Row), Is.EqualTo((1, 9, 1, 9)), "asked once, then walked there");
+            // and the next pick asks for a selection again, once the question was answered
+            flow.Tick(list.Facts(), t += 0.02);
+            list.Asks = false;
+            list.Refuses = false;
+            flow.Tick(list.Facts(), t += 0.02);
+            Assert.That(flow.Phase, Is.EqualTo(BoardPhase.Board));
+            flow.Choose(list.DestAt(20));
+            Drive(flow, list, ref t);
+            Assert.That((list.Jumps, list.Keys, list.Row), Is.EqualTo((2, 9, 20)));
+        }
+
+        [Test]
+        public void AnOlderLibraryStillWalks()
+        {
+            var flow = new NavMapBoardFlow();
+            var list = new JumpList();
+            double t = 0;
+            flow.Tick(list.Facts(selects: false), t);
+            flow.Choose(list.DestAt(9));
+            Drive(flow, list, ref t, selects: false);
+            Assert.That((list.Jumps, list.Keys, list.Confirms, list.Row), Is.EqualTo((0, 9, 1, 9)));
+        }
+
+        [Test]
+        public void APlaceTheListLacksIsNeverSelected()
+        {
+            var flow = new NavMapBoardFlow();
+            var list = new JumpList();
+            double t = 0;
+            flow.Tick(list.Facts(), t);
+            flow.Choose(12);
+            Drive(flow, list, ref t);
+            Assert.That((list.Jumps, list.Keys, flow.Phase), Is.EqualTo((0, 0, BoardPhase.Board)));
+            Assert.That(flow.LastRefusal, Does.Contain("not in the game's list"));
+        }
+
+        [Test]
+        public void BackWhileTheGameIsAtItAnswersItsQuestionWithNo()
+        {
+            var flow = new NavMapBoardFlow();
+            var list = new JumpList();
+            double t = 0;
+            flow.Tick(list.Facts(), t);
+            flow.Choose(list.DestAt(9));
+            list.Take(flow.Tick(list.Facts(), t += 0.02));
+            Assert.That(list.Jumps, Is.EqualTo(1));
+            flow.Cancel();
+            for (int f = 0; f < 30; f++) list.Take(flow.Tick(list.Facts(), t += 1.0 / 60.0));
+            Assert.That((list.Cancels, list.Confirms, list.Keys), Is.EqualTo((1, 0, 0)));
+            Assert.That(flow.Phase, Is.EqualTo(BoardPhase.Board), "back on the board, nowhere travelled");
+        }
+
         [Test]
         public void ChooseIsRefusedOffTheBoard()
         {
@@ -480,6 +633,16 @@ namespace FFXU.Tests
             Assert.That(flow.Choose(0), Is.False, "no destination 0");
             Assert.That(flow.Choose(19), Is.True);
             Assert.That(flow.Choose(2), Is.False, "one pick at a time");
+        }
+
+        [Test]
+        public void TheLiveCheckAllowsNoKeyAndOnlyTheQuestionsOwnSound()
+        {
+            Assert.That(AirshipCursorSteps.Judge(18, 18, 0, 0), Is.Empty);
+            Assert.That(AirshipCursorSteps.Judge(18, 18, 0, AirshipCursorSteps.QuestionSounds), Is.Empty, "the question opening");
+            Assert.That(AirshipCursorSteps.Judge(5, 18, 0, 1), Does.Contain("asks about row 5"));
+            Assert.That(AirshipCursorSteps.Judge(18, 18, 13, 1), Does.Contain("13 direction keys"), "the old walk");
+            Assert.That(AirshipCursorSteps.Judge(18, 18, 0, 14), Does.Contain("14 cursor sounds"));
         }
     }
 }

@@ -36,11 +36,13 @@ mod file_mods; // lane B134 (enemy-editor): boot-time file mods and live file ov
 mod test_support; // lane B138: game-gated tests print a SKIP line tools/native.sh counts
 mod shatter; // lane B23 (screen-passes)
 mod entry; // lane B512 (battle-entry-effect): the story battles' entry effect
+mod encounter_gate; // lane B614 (mp-encounters): random battles as a mod may steer them
 mod encounters;
 mod esc;
 mod flash;
 mod fmod_trace;
 mod cursor_sound; // lane B476 (menu-cursor-sound): the game's cursor sound, one per move the player makes
+mod menu_select; // lane menu-instant-select: a game menu's cursor put on a row in one step
 mod formation; // lane B117 (formation): Triangle-menu Formation page state
 mod blitz; // lane B154 (blitz-ui): blitzball match state
 mod blitz_scorers; // lane B384 (blitz-top-scorers): league & tournament top scorers
@@ -68,6 +70,7 @@ mod load_stalls; // lane B206 (load-stalls): boot and room-load main-thread stal
 mod keys;
 mod layer_state; // lane B164 (water-edges): 2D layer runtime alpha, offset/scale, UI prerender flags
 mod cheats; // lane B290 (mod-actions): grant AP at the frame boundary
+mod save_borrow; // lane B601 (mp-save-borrow): the guest's own save during a shared battle, and the writer guard
 mod save_editor; // lane B416 (save-editor-1): live save-block reader and typed edit queue
 mod soundtrack; // lane B517 (soundtrack-toggle): Arranged/Original music switch
 mod map_jump; // lane B66 (room-warp)
@@ -79,6 +82,7 @@ mod minigame; // lane B163 (small-fixes): the game's timed mini-games, for game 
 mod mix; // lane B421 (mix-tracker): Rikku's Mix recipe table, live Mix observer, and item inventory snapshot
 mod lightning; // lane B248 (thunder-plains): the Thunder Plains' lightning dodges
 mod player_gait; // lane B599 (mp-field-read): the player character's own motion speed
+mod scene_actors; // lane mp-scene-actors: field characters lent to a mod, the leader hidden
 mod magic_urn; // lane B516 (magic-urn-helper): the live pick of the Magic Urn battles (m202/m255 shared storage)
 mod ronso; // lane B270 (ronso-hint): Kimahri's Ronso Rages and enemy Lancet learn commands
 mod rwtt; // lane B354 (ground-effects): Render World To Texture camera state observer
@@ -88,6 +92,7 @@ mod voice_cue; // lane B510 (voice-line-missing): a line whose window closes bef
 mod orbit_camera; // lane B380 (airship-navmap): ambient polar camera orbits at x1 speed independent of game speed
 mod cutscene_skip; // lane B344 (cutscene-skip-fast): the skip's Confirm, one press per two game updates
 mod overdrive; // lane B28 (battle-polish)
+mod overdrive_sync; // lane mp-overdrive (API 64): an Overdrive's mini-game in a shared battle
 mod parts; // lane B22 (baaj-models)
 mod primers; // lane B297 (minimap-fixes): the Al Bhed primers placed in the rooms
 mod jecht_spheres; // lane B436 (jecht-sphere-map): the Jecht Spheres placed in the rooms

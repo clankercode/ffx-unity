@@ -11,7 +11,7 @@ namespace FFXU.Runtime.EquipmentMarks
 {
     /// <summary>
     /// Lane B449 (owner request 2026-12-16): runs <see cref="AutoSaleWatch"/> once a frame. While the setting is
-    /// off or nothing is remembered it makes no native call and allocates nothing; while it watches it reads one
+    /// off or nothing is remembered it only asks whether the save is borrowed and allocates nothing; while it watches it reads one
     /// 64-bit stamp a frame and the 4,400-byte equipment table only after a change.
     /// </summary>
     public static class AutoSaleMarks
@@ -87,7 +87,9 @@ namespace FFXU.Runtime.EquipmentMarks
             try
             {
                 var store = EquipmentMarksStore.Current;
-                if (snapshot == null || !UserSettings.Current.AutoMarkGear || store.RememberedCount == 0)
+                // Lane B601: another player's gear is on the table. Counted down here whatever the setting says.
+                bool held = snapshot != null ? store.StepHold(snapshot.Update) : store.Held;
+                if (held || snapshot == null || !UserSettings.Current.AutoMarkGear || store.RememberedCount == 0)
                 {
                     Disarm(game);
                     return;
