@@ -40,12 +40,23 @@ end
 -- What a letter that is none is shown as: a control character, and what ends a line or a paragraph, as a space; the marks
 -- nobody sees, which turn the text around or join it, as nothing. Every letter is looked up in here: the classes of a
 -- pattern go by a letter's low byte, so "%c" takes the Japanese comma, U+3001, for a control character.
-local SHOWN = { ["\u{2028}"] = " ", ["\u{2029}"] = " " }
-for i = 0, 0x9F do
-  if i < 0x20 or i > 0x7E then SHOWN[string.char(i)] = " " end
-end
-for mark in ("\u{200B}\u{200C}\u{200D}\u{200E}\u{200F}\u{202A}\u{202B}\u{202C}\u{202D}\u{202E}"
-  .. "\u{2060}\u{2061}\u{2062}\u{2063}\u{2064}\u{2066}\u{2067}\u{2068}\u{2069}\u{FEFF}"):gmatch(".") do SHOWN[mark] = "" end
+local SHOWN = {
+  ["\u{2028}"] = " ", ["\u{2029}"] = " ", ["\u{0}"] = " ", ["\u{1}"] = " ", ["\u{2}"] = " ", ["\u{3}"] = " ",
+  ["\u{4}"] = " ", ["\u{5}"] = " ", ["\u{6}"] = " ", ["\u{7}"] = " ", ["\u{8}"] = " ", ["\u{9}"] = " ",
+  ["\u{A}"] = " ", ["\u{B}"] = " ", ["\u{C}"] = " ", ["\u{D}"] = " ", ["\u{E}"] = " ", ["\u{F}"] = " ",
+  ["\u{10}"] = " ", ["\u{11}"] = " ", ["\u{12}"] = " ", ["\u{13}"] = " ", ["\u{14}"] = " ", ["\u{15}"] = " ",
+  ["\u{16}"] = " ", ["\u{17}"] = " ", ["\u{18}"] = " ", ["\u{19}"] = " ", ["\u{1A}"] = " ", ["\u{1B}"] = " ",
+  ["\u{1C}"] = " ", ["\u{1D}"] = " ", ["\u{1E}"] = " ", ["\u{1F}"] = " ", ["\u{7F}"] = " ", ["\u{80}"] = " ",
+  ["\u{81}"] = " ", ["\u{82}"] = " ", ["\u{83}"] = " ", ["\u{84}"] = " ", ["\u{85}"] = " ", ["\u{86}"] = " ",
+  ["\u{87}"] = " ", ["\u{88}"] = " ", ["\u{89}"] = " ", ["\u{8A}"] = " ", ["\u{8B}"] = " ", ["\u{8C}"] = " ",
+  ["\u{8D}"] = " ", ["\u{8E}"] = " ", ["\u{8F}"] = " ", ["\u{90}"] = " ", ["\u{91}"] = " ", ["\u{92}"] = " ",
+  ["\u{93}"] = " ", ["\u{94}"] = " ", ["\u{95}"] = " ", ["\u{96}"] = " ", ["\u{97}"] = " ", ["\u{98}"] = " ",
+  ["\u{99}"] = " ", ["\u{9A}"] = " ", ["\u{9B}"] = " ", ["\u{9C}"] = " ", ["\u{9D}"] = " ", ["\u{9E}"] = " ",
+  ["\u{9F}"] = " ", ["\u{200B}"] = "", ["\u{200C}"] = "", ["\u{200D}"] = "", ["\u{200E}"] = "", ["\u{200F}"] = "",
+  ["\u{202A}"] = "", ["\u{202B}"] = "", ["\u{202C}"] = "", ["\u{202D}"] = "", ["\u{202E}"] = "", ["\u{2060}"] = "",
+  ["\u{2061}"] = "", ["\u{2062}"] = "", ["\u{2063}"] = "", ["\u{2064}"] = "", ["\u{2066}"] = "", ["\u{2067}"] = "",
+  ["\u{2068}"] = "", ["\u{2069}"] = "", ["\u{FEFF}"] = "",
+}
 
 -- { room, name } of a payload, the name on one line; nil for one that is cut short, too long or not UTF-8.
 function place.decode(payload)
