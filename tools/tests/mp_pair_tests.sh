@@ -44,7 +44,8 @@ for url in wss://relay.example/ffxmp ws://relay.example:80/ffxmp ws://10.0.0.2:4
 done
 refused "Runs the bundled multiplayer mod"
 refused "Runs the bundled multiplayer mod" --bot --what
-refused "one of --bot and --two" --bot --two
+refused "one of --bot, --two, --coop and --fiends" --bot --two
+refused "one of --bot, --two, --coop and --fiends" --coop --fiends
 refused "needs a value" --bot --relay
 refused "developer save" --bot --devsave 0
 refused "--host is" --bot --host relay.example
@@ -61,6 +62,13 @@ prepare_mod "$src" "$t/mods/multiplayer" PairB join QWER
 [[ $before == "$(find "$src" -type f -exec sha256sum {} + | sort)" ]] || bad "the checkout's mod changed"; ok
 grep -q '^enabled = false' "$src/mod.toml" && grep -q '^enabled = true' "$t/mods/multiplayer/mod.toml" || bad "the copy is not on"; ok
 grep -qF 'NAME, ROLE, CODE = "PairB", "join", "QWER"' "$t/mods/multiplayer/main.lua" || bad "no driver in the copy"; ok
+grep -qx 'local KIND = 4' "$t/mods/multiplayer/main.lua" || bad "a room is a Wander one unless said"; ok
+prepare_mod "$src" "$t/mods/multiplayer" PairA create '' "$(kind_of fiends)"
+grep -qx 'local KIND = 2' "$t/mods/multiplayer/main.lua" || bad "no Fiend Master room"; ok
+without_autobattle "$(dirname "$src")" "$t/mods" && grep -q '^enabled = false' "$t/mods/smart-autobattle/mod.toml" || bad "the auto-battle mod is not off"; ok
+grep -q '^enabled = true' "$(dirname "$src")/smart-autobattle/mod.toml" || bad "the checkout's auto-battle mod changed"; ok
+rm -r "$t/mods/smart-autobattle"
+[[ $(kind_of bot) == 4 && $(kind_of two) == 4 && $(kind_of coop) == 1 ]] || bad "the modes' numbers"; ok
 for f in "$t"/mods/multiplayer/main.lua "$t"/mods/multiplayer/lib/*.lua; do
     n=$(head -n 1 "$f" | grep -cF 'local ffxu = require("lib.pair")' || true)
     if [[ $f == */pair.lua ]]; then [[ $n == 0 ]] || bad "pair.lua requires itself"
@@ -129,6 +137,23 @@ two; judged 0 PASS two "$d" yes
 sed -i /figure/d "$d/B.mod.log"; judged 1 "FAIL: first missing step: PairB shows PairA's figure" two "$d" yes
 two; sed -i 's/ABCD/WXYZ/' "$d/B.mod.log"; judged 1 'FAIL: first missing step: both are in one room' two "$d" yes
 two; rm "$d/B.mod.log"; judged 1 'FAIL: first missing step: PairB is in the field' two "$d" yes
+shared() { # KIND: two players and one shared battle
+    two; sed -i "s/mode=4/mode=$1/" "$d/A.mod.log" "$d/B.mod.log"
+    say 'armed host' 'no battle yet: a menu is open' 'begins 00080000' >> "$d/A.mod.log"; say 'armed guest' >> "$d/B.mod.log"
+    echo '[mod multiplayer] battle 00010001: over (1) after 9 turns, 9 hashes compared, 9 equal' | tee -a "$d/A.mod.log" >> "$d/B.mod.log"
+}
+shared 1; judged 0 PASS coop "$d" yes
+judged 1 'FAIL: first missing step: PairA is in a Fiend Master room' fiends "$d" yes
+shared 2; judged 0 PASS fiends "$d" yes
+shared 1; sed -i /begins/d "$d/A.mod.log"; judged 1 'FAIL: first missing step: PairA began a battle (a menu is open)' coop "$d" yes
+shared 1; sed -i /armed/d "$d/B.mod.log"; judged 1 'FAIL: first missing step: PairB may share battles' coop "$d" yes
+shared 1; sed -i /over/d "$d/B.mod.log"; judged 1 'FAIL: first missing step: PairB played the shared battle to its end' coop "$d" yes
+shared 1; sed -i 's/over (1)/over (4)/' "$d/A.mod.log"; judged 1 'FAIL: first missing step: PairA played the shared battle to its end' coop "$d" yes
+shared 1; sed -i 's/9 equal/8 equal/' "$d/B.mod.log"; judged 1 "FAIL: first missing step: PairB's game was the other's at every turn" coop "$d" yes
+shared 1; sed -i 's/9 hashes compared, 9 equal/0 hashes compared, 0 equal/' "$d/B.mod.log"; judged 1 "FAIL: first missing step: PairB's game was" coop "$d" yes
+shared 1; echo '[mod multiplayer] battle 00010001: DESYNC at turn 3 with PairB' >> "$d/A.mod.log"
+judged 1 "FAIL: first missing step: PairA's game was the other's at every turn (battle 00010001: DESYNC at turn 3" coop "$d" yes
+shared 1; sed -i 's/battle 00010001/battle 00010002/' "$d/B.mod.log"; judged 1 'FAIL: first missing step: both played the same battle' coop "$d" yes
 
 # ---- whole runs over stand-ins ---------------------------------------------------------------------------------------
 mkdir -p "$t/path" "$t/box"

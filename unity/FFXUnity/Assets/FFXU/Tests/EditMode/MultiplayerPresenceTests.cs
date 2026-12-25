@@ -421,10 +421,10 @@ namespace FFXU.Tests
             p.Frame(100);
             Assert.That(p.Poses().Count, Is.GreaterThan(0), "a new room has seen nothing of us");
             p.Poses();
-            p.Say(FakeRelay.RoomUpdated(1, "{}"));
+            p.Say(FakeRelay.RoomUpdated(9, "{}"));
             p.Poses();
             Walk(500);
-            Assert.That(p.Poses(), Is.Empty, "a room of shared battles is left, not walked in");
+            Assert.That(p.Poses(), Is.Empty, "a room this version cannot play is left, not walked in");
         }
 
         [Test]
@@ -465,14 +465,14 @@ during, after = lobby:typing(7999), lobby:typing(8000)
 
         /// <summary>An Error the relay sends about something else clears the wish to leave; the room is still not one to walk in (review 2).</summary>
         [Test]
-        public void ARoomOfSharedBattlesGetsNoPoseEvenWhenTheLeaveFails()
+        public void ARoomWeCannotPlayGetsNoPoseEvenWhenTheLeaveFails()
         {
             using var p = new Player(_dir);
             void Walk(int from) => p.Frames(30, 16, i => p.Leader(from + i, speed: 30, gait: 20));
             p.Say(p.From(7, 1, Pose()));
             Walk(0);
             Assert.That((p.Poses().Count > 0, RemoteFigures.All.Count), Is.EqualTo((true, 1)));
-            p.Say(FakeRelay.RoomUpdated(1, "{}"), FakeRelay.Error(7, "no"));
+            p.Say(FakeRelay.RoomUpdated(9, "{}"), FakeRelay.Error(7, "no"));
             p.Relays();
             p.Dialer.Say(p.Link, p.From(7, 1, Pose()), p.From(7, 2, Place(7, "Besaid")));
             Walk(100);
@@ -624,7 +624,7 @@ during, after = lobby:typing(7999), lobby:typing(8000)
                 case "kicked": p.Say(FakeRelay.RoomLeft(2)); break;
                 case "closed": p.Say(FakeRelay.RoomLeft(4)); break;
                 case "asked to leave": p.Click("Leave the room"); p.Frame(); break;
-                case "another mode": p.Say(FakeRelay.RoomUpdated(1, "{}")); break;
+                case "another mode": p.Say(FakeRelay.RoomUpdated(9, "{}")); break;
                 case "link lost": p.Heard = false; p.Frames(40, 1000); break;
                 case "disconnected": p.Click("Disconnect"); p.Frames(3); break;
                 case "mod stopped": p.Host.UnloadAll(); break;

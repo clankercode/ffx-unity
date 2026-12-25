@@ -62,8 +62,9 @@ namespace FFXU.Tests
             Assert.That(manifest, Is.Not.Null, error);
             Assert.That(manifest.Enabled, Is.False, "off by default, in every build");
             Assert.That(manifest.Net, Is.True);
+            Assert.That(manifest.SharedBattle, Is.True, "a guest plays on the host's save: the player's switch covers that too");
             Assert.That(manifest.Cheats, Is.False);
-            Assert.That(manifest.Api, Is.InRange(56, ModManifest.CurrentApi));
+            Assert.That(manifest.Api, Is.InRange(69, ModManifest.CurrentApi));
         }
 
         [Test]
@@ -722,7 +723,21 @@ function hear(id, payload) return announce:heard(room.members[id], payload) end
 
         private static readonly string ListRooms = "02";
         /// <summary>This version's announce: "FFXU", version 1, no features, no hash; sticky, to the others.</summary>
-        private static string Announce => FakeRelay.Hex(FakeRelay.Relay(0xF0, 0, 1, new byte[] { 0x46, 0x46, 0x58, 0x55, 1, 0, 0 }));
+        /// <summary>What this FFXU can share (API 61), and no hash: the tests' game has not read its battle data.</summary>
+        private static string Announce
+        {
+            get
+            {
+                var b = new List<byte> { 0x46, 0x46, 0x58, 0x55, 1, 5 };
+                foreach (string name in new[] { "coop", "parity1", "parity2", "hash_no_cues", "fiend_seats" })
+                {
+                    b.Add((byte)name.Length); b.Add(0);
+                    b.AddRange(System.Text.Encoding.ASCII.GetBytes(name));
+                }
+                b.Add(0);
+                return FakeRelay.Hex(FakeRelay.Relay(0xF0, 0, 1, b.ToArray()));
+            }
+        }
 
         [Test]
         public void TheWindowOpensFromTheModsPageAndConnectsOnlyWhenAsked()
@@ -799,7 +814,7 @@ function hear(id, payload) return announce:heard(room.members[id], payload) end
                 "LMNP|(no name)|Wander||1/2,password|", "BCDF|Besaid|Wander||2/8|",
                 "GHJK|Kilika|Co-op||1/4|muted", "QRST|Luca|Hunt||1/8|muted",
             }));
-            Assert.That(l.Has("Grey rooms need a later version of this mod."), l.Text);
+            Assert.That(l.Has("Grey rooms are for other games, or need a later version of this mod."), l.Text);
             l.Sent();
             l.Card("rooms", 3);
             l.Frame();
@@ -1164,11 +1179,28 @@ function hear(id, payload) return announce:heard(room.members[id], payload) end
             return b.ToArray();
         }
 
+        /// <summary>FFXU's own shared battles are played in Co-op and Fiend Master rooms: we stay, say what we can share, and the
+        /// window says why no battle is shared yet (nobody's game has read its battle data in these tests).</summary>
         [TestCase(1, "Co-op")]
         [TestCase(2, "Fiend Master")]
+        public void ARoomOfSharedBattlesIsJoinedAndAnnounced(byte mode, string name)
+        {
+            using var l = new Lobby(_dir);
+            l.Open();
+            l.Connect();
+            l.Type("code", "GHJK");
+            l.Click("Join");
+            l.Sent();
+            l.Relay(Joined(mode: mode), FakeRelay.Relayed(7, 0xF0, 1, 1, Features(0)), FakeRelay.ReplayDone(1));
+            Assert.That(l.Sent(), Is.EqualTo(new[] { Announce }));
+            l.Frame(30);
+            Assert.That(l.Sent(), Is.Empty, "and nobody leaves: its member plays FFXU");
+            Assert.That(l.Has("Row Mode " + name) && l.Has("Yuna's FFXU cannot share battles"), l.Text);
+        }
+
         [TestCase(3, "Hunt")]
         [TestCase(9, "That mode")]
-        public void ARoomThatIsNotWanderIsLeftAtOnceAndUnannounced(byte mode, string name)
+        public void ARoomThisVersionCannotPlayIsLeftAtOnceAndUnannounced(byte mode, string name)
         {
             using var l = new Lobby(_dir);
             l.Open();
@@ -1177,13 +1209,13 @@ function hear(id, payload) return announce:heard(room.members[id], payload) end
             l.Type("code", "GHJK");
             l.Click("Join");
             l.Sent();
-            // its member plays FFXU, but this version has no shared battles for anybody
+            // its member plays FFXU, but this version cannot play such a room with anybody
             l.Relay(Joined(mode: mode), FakeRelay.Relayed(7, 0xF0, 1, 1, Features(0)), FakeRelay.ReplayDone(1));
             Assert.That(l.Sent(), Is.EqualTo(new[] { "05" }), "LeaveRoom within the two frames, once, and no announce");
             l.Frame(30);
             Assert.That(l.Sent(), Is.Empty);
             l.Relay(FakeRelay.RoomLeft(0));
-            Assert.That(l.Has(name + " needs a later version: only Wander rooms for now."), l.Text);
+            Assert.That(l.Has(name + " needs a later version: only Wander, Co-op and Fiend Master rooms for now."), l.Text);
             // a Wander room whose host turns it into one, seen from inside
             l.Relay(Joined(), FakeRelay.ReplayDone(0));
             l.Frame(30);

@@ -420,7 +420,7 @@ end
         private sealed class Told : ModNetServices, IModServices
         {
             public readonly List<string> Toasts = new List<string>();
-            public new void Toast(string modId, string text, bool error) { if (!text.StartsWith("Multiplayer keys:", StringComparison.Ordinal)) Toasts.Add(text); }
+            public new void Toast(string modId, string text, bool error) { if (!text.StartsWith("Multiplayer keys:", StringComparison.Ordinal) && !text.StartsWith("Battles are not shared:", StringComparison.Ordinal)) Toasts.Add(text); }
         }
 
         /// <summary>The mod switched on and connected, every clock injected. <paramref name="more"/> is Lua at the end of main.lua.</summary>
@@ -682,7 +682,7 @@ end
         private Player Crowd(int count, bool battle)
         {
             var more = Enumerable.Range(20, count - 2).Select(i => new FakeRelay.Member((uint)i, "Player number " + i, spectator: (byte)(i > 25 ? 1 : 0))).ToArray();
-            var p = Alone(battle ? "Announce.FEATURES = { 'coop' } handover.game.in_battle = function() return " + Held + " end" : "",
+            var p = Alone(battle ? "Announce.FEATURES = { 'coop' } handover.game.battle_capable = nil handover.game.in_battle = function() return " + Held + " end" : "",
                 InRoom(mode: battle ? (byte)1 : (byte)4, more: more));
             // (everybody plays FFXU, or the mod would leave a room of shared battles)
             p.Hear(more.Select(m => m.Id).Append(7u).Select(id => FakeRelay.Relayed(id, 0xF0, 1, 1, new byte[] { 0x46, 0x46, 0x58, 0x55, 1, 0, 0 })).ToArray());
@@ -710,9 +710,9 @@ end
 
         /// <summary>For the tests to reach the mod's own handover.</summary>
         private const string Role = "host_role = handover\n";
-        /// <summary>A mod that shares battles, as a later version puts itself in: it holds `battle`.</summary>
+        /// <summary>A mod that shares battles, as lib/battle.lua puts itself in: it holds `held_battle`.</summary>
         private const string Shares = Role + "Announce.FEATURES = { 'coop' }\nhandover.game.battle_capable = function() return true end\n" +
-            "handover.game.in_battle = function() return battle end\n";
+            "handover.game.in_battle = function() return held_battle end\n";
         /// <summary>The same battle where its Start has not begun: the game is in a cutscene.</summary>
         private const string InAScene = "{ id = 0x00070003, start_applied = false, phase = 'loading', seats_replaced = false }";
 
@@ -974,8 +974,8 @@ end
             using var tidus = new Player(_dir, 9, "Tidus", Shares);
             using var wakka = new Player(_dir, 12, "Wakka", Shares);
             var room = new HandoverRoom(1, yuna, tidus, wakka);
-            foreach (var p in new[] { yuna, wakka }) Do(p, "battle = " + Held);
-            Do(tidus, "battle = " + InAScene);
+            foreach (var p in new[] { yuna, wakka }) Do(p, "held_battle = " + Held);
+            Do(tidus, "held_battle = " + InAScene);
             room.Run(500);
             Assert.That(room.Context, Is.EqualTo(Battle), "the host said which battle it is in");
             yuna.Click("Leave the room");
@@ -984,7 +984,7 @@ end
             Assert.That((tidus.Room, wakka.Room), Is.EqualTo(("Tidus Wakka*", "Tidus Wakka*")));
             Assert.That((tidus.Notice, wakka.Notice), Is.EqualTo(("Wakka hosts the room now.", "You host the room now.")));
             Assert.That(room.Contexts.Last(), Is.EqualTo((12u, Battle)));
-            Do(wakka, "battle = nil");
+            Do(wakka, "held_battle = nil");
             room.Run(500);
             Assert.That(room.Contexts.Last(), Is.EqualTo((12u, "")), "the battle is over");
             room.Steps("a guest in a cutscene, three players");
@@ -996,15 +996,15 @@ end
             using var yuna = new Player(_dir, 7, "Yuna", Shares);
             using var tidus = new Player(_dir, 9, "Tidus", Shares);
             var room = new HandoverRoom(1, yuna, tidus);
-            Do(yuna, "battle = " + Held);
-            Do(tidus, "battle = " + InAScene);
+            Do(yuna, "held_battle = " + Held);
+            Do(tidus, "held_battle = " + InAScene);
             room.Run(500);
             yuna.Click("Leave the room");
             room.Run(3500);
             Assert.That(room.Answers.Count, Is.InRange(3, 5), "about once a second");
             Assert.That(room.Answers, Is.All.EqualTo((9u, NotYet, (byte)2, Battle)));
             Assert.That(tidus.Notice, Is.EqualTo("The host left."));
-            Do(tidus, "battle = " + Held);
+            Do(tidus, "held_battle = " + Held);
             room.Until("a new host", () => room.Host == 9);
             Assert.That(room.Answers.Last(), Is.EqualTo((9u, Accept, (byte)0, Battle)));
             Assert.That((tidus.Room, room.Late), Is.EqualTo(("Tidus*", 0)));
@@ -1017,7 +1017,7 @@ end
             using var yuna = new Player(_dir, 7, "Yuna", Shares);
             using var tidus = new Player(_dir, 9, "Tidus", Shares);
             var room = new HandoverRoom(1, yuna, tidus);
-            Do(yuna, "battle = " + Held);
+            Do(yuna, "held_battle = " + Held);
             room.Run(500);
             yuna.Click("Leave the room");
             room.Until("a new host", () => room.Host == 9);
@@ -1070,8 +1070,8 @@ end
             using var yuna = new Player(_dir, 7, "Yuna", Shares);
             using var tidus = new Player(_dir, 9, "Tidus", Shares);
             var room = new HandoverRoom(1, yuna, tidus);
-            Do(yuna, "battle = " + Held);
-            Do(tidus, "battle = " + InAScene); // it says "not yet"
+            Do(yuna, "held_battle = " + Held);
+            Do(tidus, "held_battle = " + InAScene); // it says "not yet"
             room.Run(500);
             room.Still(yuna, true);
             room.Until("the handover", () => room.Reason == Unresponsive);
@@ -1108,7 +1108,7 @@ end
             using var tidus = new Player(_dir, 9, "Tidus", Shares);
             using var wakka = new Player(_dir, 12, "Wakka", Shares);
             var room = new HandoverRoom(1, yuna, tidus, wakka);
-            foreach (var p in new[] { yuna, wakka }) Do(p, "battle = " + Held);
+            foreach (var p in new[] { yuna, wakka }) Do(p, "held_battle = " + Held);
             room.Run(500);
             Assert.That(yuna.Lua("host_role:transfer(9)"), Is.EqualTo("true"));
             room.Until("the refusal", () => room.Answers.Count == 1 && room.Reason == 0);

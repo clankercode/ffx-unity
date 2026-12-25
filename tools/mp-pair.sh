@@ -3,6 +3,14 @@
 #
 #   FFXU_MP_BIN=DIR tools/mp-pair.sh --bot [options]    one player and ffxmp-bot, which walks a circle beside it
 #   FFXU_MP_BIN=DIR tools/mp-pair.sh --two [options]    two players: the first makes a Wander room, the second joins it
+#   FFXU_MP_BIN=DIR tools/mp-pair.sh --coop [options]   two players in a Co-op room, and one shared battle to its end
+#   FFXU_MP_BIN=DIR tools/mp-pair.sh --fiends [options] the same in a Fiend Master room: the second player has the fiends
+#
+# A shared battle is begun by the first player's mod (ffxu.battle_sync.begin): a random battle of the nearest room that has
+# any. Confirm is pressed in both games every 2 s, which picks the first command there is and ends the screens after the
+# battle; who has not chosen after 5 s acts on instinct, and so do the second player's fiends. It passes when both games played
+# it to its end and every hash they compared was equal. (The bundled Smarter Autobattle is off in these runs: FFXU shares no
+# battle while a mod plays the auto-battle.)
 #
 #   --host auto|test-box|local-box   where the players run (auto: test-box while it has a free hidden slot, else local-box)
 #   --player DIR                the player to sync (default: this checkout's .build/player/linux64)
@@ -23,7 +31,7 @@ set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 testbox=${MP_PAIR_XLEFT:-$root/tools/test-box.sh (not published)} # another program in the tests only
 quit_wait=${MP_PAIR_QUIT_WAIT:-30} term_wait=15 # seconds a player gets to quit when asked, and to go after a TERM
-usage() { sed -n '2,21p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '2,29p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 die() { printf 'mp-pair: %s\n' "$*" >&2; exit 2; }
 note() { printf '[%4ds] %s\n' "$SECONDS" "$*" | tee -a "$dir/steps.log"; }
 
@@ -57,9 +65,24 @@ end_pid() { # PID of a child of this script: TERM, then KILL after 5 s
     wait "$1" 2>/dev/null || true
 }
 
-# Copies the mod to DST, switched on, with the watch on figures and the driver: SRC DST NAME create|join CODE
+# FFXU shares no battle while a mod plays the auto-battle, and the bundled Smarter Autobattle, which does, is on by default:
+# a copy that is off takes its place in the player's mods. SRC (the bundled mods) DST
+AUTOBATTLE=smart-autobattle
+without_autobattle() {
+    local src=$1/$AUTOBATTLE dst=$2/$AUTOBATTLE
+    [[ -f $src/mod.toml ]] || src=$root/unity/FFXUnity/Assets/StreamingAssets/mods/$AUTOBATTLE
+    [[ -f $src/mod.toml ]] || return 1
+    mkdir -p "$2"; cp -r -- "$src" "$dst"
+    find "$dst" -name '*.meta' -delete
+    sed -i 's/^enabled = true/enabled = false/' "$dst/mod.toml"
+    grep -q '^enabled = false' "$dst/mod.toml"
+}
+
+kind_of() { case $1 in coop) echo 1 ;; fiends) echo 2 ;; *) echo 4 ;; esac; } # the protocol's number of a room's mode
+
+# Copies the mod to DST, switched on, with the watch on figures and the driver: SRC DST NAME create|join CODE [MODE]
 prepare_mod() {
-    local src=$1 dst=$2 name=$3 role=$4 code=$5 f
+    local src=$1 dst=$2 name=$3 role=$4 code=$5 kind=${6:-4} f
     [[ -f $src/mod.toml && -f $src/main.lua ]] || { echo "no mod at $src" >&2; return 1; }
     rm -rf -- "$dst"; mkdir -p "$(dirname -- "$dst")"; cp -r -- "$src" "$dst"
     find "$dst" -name '*.meta' -delete
@@ -103,9 +126,9 @@ if real.field and real.field.figure then
 end
 return setmetatable(seen, { __index = real })
 LUA
-    { printf '\ndo local NAME, ROLE, CODE = "%s", "%s", "%s"\n' "$name" "$role" "$code"; cat <<'LUA'; } >> "$dst/main.lua"
+    { printf '\ndo local NAME, ROLE, CODE = "%s", "%s", "%s"\nlocal KIND = %d\n' "$name" "$role" "$code" "$kind"; cat <<'LUA'; } >> "$dst/main.lua"
 -- tools/mp-pair.sh's driver: calls what the window's buttons call, one step at a time, and says so in the log.
-local step, since, notice, told = 0, 0, nil, {}
+local step, since, notice, told, fight, looked = 0, 0, nil, {}, nil, 0
 local function say(text) ffxu.log("PAIR " .. text) end
 local function on_to(text) step, since = step + 1, 0 say(text) end
 ffxu.on("frame", function()
@@ -125,12 +148,31 @@ ffxu.on("frame", function()
   elseif step == 2 then
     if room:joined() then on_to("in code=" .. room.code .. " mode=" .. room.mode)
     elseif since % 120 == 1 and not app.busy() then
-      if ROLE == "create" then app.create("mp-pair", "", 4) else app.join(CODE, "") end
+      if ROLE ~= "create" then app.join(CODE, "")
+      elseif KIND == 4 then app.create("mp-pair", "", 4, KIND)
+      else -- what app.create sends, with the shortest turn there is
+        ask({ type = "CreateRoom", name = Lobby.tagged("mp-pair"), password = "", mode = KIND, max_players = 4,
+          settings = assert(Room.write_settings(nil, { take_turns = false, turn_timeout_s = 5 }, to_json)) }, "Making the room...")
+      end
     end
   elseif step == 3 and #room:list() > 1 then
     local names = {}
     for _, m in ipairs(room:list()) do names[#names + 1] = m.name end
     on_to("with " .. table.concat(names, ","))
+    if KIND == 2 and ROLE == "join" then app.want_fiends(true) end
+  elseif step == 4 and KIND ~= 4 and battle.armed then on_to("armed " .. battle.armed)
+  elseif step == 5 and ROLE == "create" and not fight then -- a random battle of the nearest room that has any, by its number
+    local id = ffxu.state.map + (looked % 2 == 0 and looked / 2 or -(looked + 1) / 2)
+    looked = looked + 1
+    local zone = id >= 0 and ffxu.encounters.zone(id)
+    for _, group in ipairs(zone and zone.groups or {}) do
+      for _, f in ipairs(group.formations) do if not fight and group.rate > 0 and f.weight > 0 then fight = f.label end end
+    end
+    if fight then say(string.format("battle %08x is room %d's", fight, id)) end
+  elseif step == 5 and ROLE == "create" and since > 900 and since % 120 == 0 then -- (the other's game is armed by then)
+    local ok, why = ffxu.battle_sync.begin(fight)
+    if ok then on_to(string.format("begins %08x", fight))
+    elseif told.begin ~= why then told.begin = why say("no battle yet: " .. tostring(why)) end
   end
   for _, f in ipairs(ffxu.pair_figures) do
     if f.name and f.poses >= 3 and not told[f.name] then
@@ -159,13 +201,14 @@ mod_stopped() {
 
 draws_figures() { grep -rqE 'field[.]figure' --include='*.lua' "$1"; } # does this mod show others at all?
 
-# What the logs of a run folder show: MODE bot|two, DIR, yes|no (does the mod draw figures). Prints a line per step that is
+# What the logs of a run folder show: MODE bot|two|coop|fiends, DIR, yes|no (does the mod draw figures). Prints a line per step that is
 # met, then PASS or FAIL and the first step that is not; exits 0 or 1.
 verdict() {
     python3 -I - "$@" <<'PY'
 import json, os, re, struct, sys
 mode, folder, figures = sys.argv[1:4]
 A, B, BOT = "PairA", "PairB", "PairBot"
+KIND, ROOM = {"coop": ("1", "Co-op"), "fiends": ("2", "Fiend Master")}.get(mode, ("4", "Wander"))
 
 def text(name):
     try:
@@ -194,8 +237,20 @@ def entered(log, who):
     return [
         (who + " is in the field", bool(at), "room " + at.group(1) if at else ""),
         (who + " is connected to the relay", bool(said(log, "connected")), ""),
-        (who + " is in a Wander room", bool(code) and code.group(2) == "4",
+        (who + " is in a " + ROOM + " room", bool(code) and code.group(2) == KIND,
          "code %s, mode %s" % code.groups() if code else ""),
+    ]
+
+def fought(log, who):
+    """The shared battle in a player's log: its number, and the steps it met."""
+    over = re.search(r"\[mod multiplayer\] battle ([0-9a-f]{8}): over \((\d+)\) after (\d+) turns, (\d+) hashes compared, (\d+) equal", log)
+    apart = re.search(r"\[mod multiplayer\] (battle [0-9a-f]{8}: DESYNC.*)", log)
+    turns, compared, equal = map(int, over.groups()[2:]) if over else (0, 0, 0)
+    return over and over.group(1), [
+        (who + " played the shared battle to its end", bool(over) and over.group(2) != "4",
+         "result %s after %d turns" % (over.group(2), turns) if over else ""),
+        (who + "'s game was the other's at every turn", turns > 0 and compared >= turns - 1 and compared > 0 and equal == compared and not apart,
+         apart.group(1) if apart else "%d hashes compared, %d equal" % (compared, equal)),
     ]
 
 def shows(log, who, other):
@@ -205,7 +260,7 @@ def shows(log, who, other):
 
 a = text("A.mod.log")
 steps = entered(a, A)
-if mode == "two":
+if mode != "bot":
     b = text("B.mod.log")
     steps += entered(b, B)
     mine, theirs = (said(log, "in code=([A-Z]{4})") for log in (a, b))
@@ -214,6 +269,14 @@ if mode == "two":
         steps.append((who + " has " + other + " in its room", bool(said(log, "with .*" + other + r"\b")), ""))
     if figures == "yes":
         steps += [shows(a, A, B), shows(b, B, A)]
+    if mode != "two":
+        steps += [(who + " may share battles", bool(said(log, "armed " + role)), "") for log, who, role in ((a, A, "host"), (b, B, "guest"))]
+        began = said(a, "begins ([0-9a-f]{8})")
+        wait = said(a, "no battle yet: (.*)")
+        steps.append((A + " began a battle", bool(began), (began or wait).group(1) if began or wait else ""))
+        (one, met), (other, theirs) = fought(a, A), fought(b, B)
+        steps += met + theirs
+        steps.append(("both played the same battle", bool(one) and one == other, one or ""))
     sys.exit(finish(steps))
 
 joined, ids, poses, short, capped = None, set(), [], 0, []
@@ -271,7 +334,7 @@ pick_host() { # how many players it must have room for, those of this run that h
 }
 
 declare -A tunnel=() port_on=() remote_of=() synced=() launcher=() host_of=() run_of=() from=() waited=()
-leaked='' relay='' bot='' port='' path=/ffxmp scheme=ws
+leaked='' presses=0 relay='' bot='' port='' path=/ffxmp scheme=ws
 
 # Makes the relay reachable at 127.0.0.1 on HOST; port_on[HOST] is its port there.
 reach() {
@@ -308,7 +371,8 @@ start_player() { # A|B HOST create|join CODE
         note "player synced to $h"
     fi
     reach "$h" || { why="no tunnel to $h ($dir/tunnel-$h.log)"; return 1; }
-    prepare_mod "$mod" "$dir/$who.mods/multiplayer" "Pair$who" "$role" "$code" || { why="the mod did not copy"; return 1; }
+    prepare_mod "$mod" "$dir/$who.mods/multiplayer" "Pair$who" "$role" "$code" "$(kind_of "$mode")" || { why="the mod did not copy"; return 1; }
+    [[ $mode != coop && $mode != fiends ]] || without_autobattle "$(dirname -- "$mod")" "$dir/$who.mods" || { why="no $AUTOBATTLE to switch off beside the mod"; return 1; }
     mods=${remote_of[$h]}/.scratch/pair-$(basename -- "$dir")/$who
     on "$h" "mkdir -p '$mods'"
     rsync -a "$dir/$who.mods/" "$h:$mods/" || { why="the mod did not reach $h"; return 1; }
@@ -342,6 +406,16 @@ pull_log() { # the mod's lines of a player's log, whole at every look
 ask_quit() { # the lua-eval channel's quit request (docs/dev-tools.md, "Lua eval"), once its folder is there
     on "$1" "cd '$2/data/lua-eval' 2>/dev/null && [ ! -e req.json ] && umask 077 &&
         printf '%s' '{\"id\":\"quit-pair\",\"cmd\":\"quit\",\"code\":\"\",\"session\":\"\",\"budget\":0,\"timeout\":0}' > req.json.pair &&
+        mv -f req.json.pair req.json" 2>/dev/null || true
+}
+
+# Presses Confirm in a player's game, over the same channel: a menu's first choice in a battle, and the screens after one, which
+# only the player ends (a Game Over's too: the battle is over for the game once it is gone).
+confirm() { # A|B
+    find_run "$1" || return 0
+    presses=$((presses + 1))
+    on "${host_of[$1]}" "cd '${run_of[$1]}/data/lua-eval' 2>/dev/null && [ ! -e req.json ] && umask 077 && rm -f resp-pair-*.json &&
+        printf '%s' '{\"id\":\"pair-$presses\",\"cmd\":\"\",\"code\":\"ffxu.dev.tap(\\\"enter\\\")\",\"session\":\"\",\"budget\":0,\"timeout\":0}' > req.json.pair &&
         mv -f req.json.pair req.json" 2>/dev/null || true
 }
 
@@ -481,7 +555,7 @@ main() {
     mod=$root/unity/FFXUnity/Assets/StreamingAssets/mods/multiplayer
     while (( $# )); do
         case $1 in
-            --bot|--two) [[ -z $mode ]] || die "one of --bot and --two"; mode=${1#--}; shift; continue ;;
+            --bot|--two|--coop|--fiends) [[ -z $mode ]] || die "one of --bot, --two, --coop and --fiends"; mode=${1#--}; shift; continue ;;
             --no-sync) sync=0; shift; continue ;;
             --shot) shot=1; shift; continue ;;
             --host|--player|--mod|--devsave|--relay|--timeout) (( $# > 1 )) || die "$1 needs a value" ;;
@@ -505,7 +579,7 @@ main() {
     [[ -n $bin || -z ${FFXU_TEST_RELAY_BIN:-} ]] || bin=$(dirname -- "$FFXU_TEST_RELAY_BIN")
     [[ -n $bin ]] || die "set FFXU_MP_BIN to the folder with ffx-multiplayer-server and ffxmp-bot"
     [[ -n $url || -x $bin/ffx-multiplayer-server ]] || die "no relay at $bin/ffx-multiplayer-server"
-    [[ $mode == two || -x $bin/ffxmp-bot ]] || die "no bot at $bin/ffxmp-bot"
+    [[ $mode != bot || -x $bin/ffxmp-bot ]] || die "no bot at $bin/ffxmp-bot"
     (( ! sync )) || [[ -x $player/FFXUnity.x86_64 ]] || die "no player at $player: tools/unity.sh build linux64, or --no-sync"
     [[ -f $mod/mod.toml ]] || die "no mod at $mod"
 
@@ -525,7 +599,7 @@ main() {
         wait_port "$port" "$relay" || { echo "FAIL: the relay did not start ($dir/relay.log)"; exit 1; }
         note "relay on 127.0.0.1:$port (pid $relay)"
     fi
-    start_player A "$(pick_host "$([[ $mode == two ]] && echo 2 || echo 1)")" create '' || { echo "FAIL: $why"; exit 1; }
+    start_player A "$(pick_host "$([[ $mode == bot ]] && echo 1 || echo 2)")" create '' || { echo "FAIL: $why"; exit 1; }
 
     while :; do
         for who in "${!launcher[@]}"; do pull_log "$who"; note_waits "$who"; done
@@ -545,6 +619,7 @@ main() {
                 else start_player B "$(pick_host 1)" join "$code" || break; fi
             fi
         fi
+        if [[ $mode == coop || $mode == fiends ]] && grep -qs 'PAIR begins' "$dir/A.mod.log"; then confirm A; confirm B; fi
         why=$(gone) && break
         (( SECONDS < timeout )) || { why="$timeout s are over"
             for who in "${!waited[@]}"; do [[ -z ${waited[$who]} ]] || why+="; Pair$who still waits on ${host_of[$who]}: ${waited[$who]}"; done
