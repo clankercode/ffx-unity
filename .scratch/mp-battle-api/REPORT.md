@@ -1,15 +1,15 @@
-ready 4633e4006
+ready 3f5362b45
 
 # B611 mp-battle-api: merged, ParityV2 on, `bs.begin`
 
-Merged: `ffxu-dev` at 62e4849bc and `lane/mp-ai-stream` at 984f6a1d2. Review 2 passed before this round; **what is below has had no review**.
+Merged: `ffxu-dev` at d71fcf605 (`mp-fiends-host`, API 68, and `mp-replay-check`) and `lane/mp-ai-stream` at 984f6a1d2.
+Review 2 passed before this round; **what is below has had no review**.
 
-## Before landing: one patch by hand
+## The last merge
 
-`ffxu-dev` has moved to d71fcf605. The merge has no conflict, but one test breaks silently: `tests/desktop_replay.rs` (from
-`mp-replay-check`) starts a guest's battle without borrowing the save first, which this lane refuses. Apply
-`.scratch/mp-battle-api/after-merge.patch` (in this worktree, not in git) after the merge. I only checked that it applies: that merge was
-not built or tested here.
+392b52539 merges `ffxu-dev` at d71fcf605 without a conflict; `CurrentApi` is 68. Its `tests/desktop_replay.rs` started a guest's
+battle without borrowing the save first, which this lane refuses. 3f5362b45 adds the borrow. That test is the only file under
+`native/` that differs from 4633e4006.
 
 ## What changed
 
@@ -20,6 +20,7 @@ not built or tested here.
 | ParityV2 | 3b7f3f0dd | `supported().parity2` is true, `arm` takes 2, a guest plays a Start that has it |
 | `bs.begin` | 3f7223092 | below. New export `ffxu_battle_sync_begin`, new refusal 12 `NO_CONTROL` |
 | R2 minor B | 3f7223092 | `own_battle` holds only if the tap's generation is still the one of the battle's start |
+| Merge `ffxu-dev` again | 392b52539, 3f5362b45 | above |
 | Follow-ups | aa0bcf7b7, 3893ee6bc, 4633e4006 | two lints, a setting's text over its 120 characters, the live test |
 
 ## `bs.begin(label [, first_strike])`: `true`, or `false, why`
@@ -42,21 +43,33 @@ not built or tested here.
 
 ## Checks
 
-Native at 4633e4006. Unity at 3893ee6bc; the one commit after it changes only a native test.
+At 3f5362b45, after the last merge:
 
 | Command | Result |
 |---|---|
+| `check-privacy.py` | clean |
 | `tools/native.sh clippy` | exit 0 |
-| `build linux`, `install-unity linux`, `build windows` | exit 0; 381 `ffxu_` exports, the same names on both; the installed plug-in is this build |
+| `build linux`, `install-unity linux`, `build windows` | exit 0; 381 `ffxu_` exports, the same names on both |
 | `test linux --lib -- battle_sync save_borrow encounter` | 130 passed, 0 failed |
+| `--test desktop_replay`, no recording named | 10 passed; the two that need a recording do nothing |
+| `--test desktop_replay` with each of B613's nine battles (real game) | exit 0 each; **157 of 157 turns equal**, every row as in B613's own logs. ParityV2: joint12 9 of 9, coop5 15 of 15, coop10 8 of 8 |
+| `tools/unity.sh check` | exit 0 |
+| EditMode, with the vectors and a test relay | 1218 total, 1215 passed, 0 failed, 3 skipped (they need `FFX_GAME_DIR`, one an import cache too) |
+| `check-test-filter.py` with the filter that ran | exit 0 |
+
+The test only prints where a replay splits and passes all the same, so the turns were counted from its tables.
+The EditMode filter: `SharedBattleTests|StartCodecTests|ModFiendsHostTests|SaveBorrowTests|ModBattleSync|ModEncountersTests|`
+`ModdingTests|ModManifest|PauseViewPolishTests|RemoteFigure|WalkMeshFloorTests`. The tests in `ModFiendsHostTests.cs` belong to
+the class `ModdingTests`.
+
+Before that merge, at 4633e4006, and not run again:
+
+| Command | Result |
+|---|---|
 | `--test battle_sync_drive` (real game) | 22 passed, 0 failed |
 | `--test battle_sync_ai_stream` (real game) | 3 passed; its real-clock part was not run. ParityV2: 31 of 31 turns equal |
 | `--test save_borrow` (real game) | 23 passed, 0 failed |
-| `tools/unity.sh check` | exit 0 |
-| EditMode, with the vectors and a test relay | 1251 total, 1250 passed, 0 failed, 1 skipped (needs `FFX_GAME_DIR`) |
-| `check-test-filter.py` with the brief's filter | **exit 1**: it leaves out `SaveBorrowTests` and `PauseViewPolishTests`. The filter that ran adds them, `ModNet`, `NoAutoLife` and `OptionsPanelDescriptions`: exit 0 |
-| `check-privacy.py` | clean |
-| `git merge-tree` with 62e4849bc, 984f6a1d2 and d71fcf605 | exit 0 each |
+| EditMode at 3893ee6bc, with `ModNet`, `NoAutoLife` and `OptionsPanelDescriptions` too | 1251 total, 1250 passed, 0 failed, 1 skipped |
 
 **Failed first:** 42 EditMode tests and 6 native ones, minor B's among them (it held a battle for nobody). In most of the `begin` tests
 that was only the missing call.
@@ -70,4 +83,4 @@ battle's own, a host's waited at the barrier, a guest's did not. A menu refused 
 - **A talk, a cutscene and an event's effect** were refused in unit tests with made-up memory, not in a real scene.
 - The whole native suite was not run on the merged code.
 
-Left in `.scratch/mp-battle-api/wire/`: the logs (`red-*`, `green-*`, `final-*`) and scripts of this round.
+Left in `.scratch/mp-battle-api/`, not in git: the logs and scripts of this round (`wire/`) and of the last merge (`sync/`).
