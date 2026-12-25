@@ -217,6 +217,12 @@ namespace FFXU.Tests
                 foreach (string name in names) FakeRelay.Str(w, name);
                 w.Write(new byte[] { 4, 1, 2, 255, 0 });
             }))));
+            // Overdrives are named only when both FFXU and the mod share them, Rally never, whatever FFXU says
+            lua.DoString("Proto.advertise(Announce, { parity1 = true, parity2 = true, overdrives = true, rally = true, rally_call = true })");
+            Assert.That(Lua(lua, "table.concat(Announce.FEATURES, ' ')"), Is.EqualTo("coop parity1 parity2"));
+            lua.DoString("Proto.advertise(Announce, { parity1 = true, parity2 = true, overdrives = true, rally = true, rally_call = true }, true)");
+            Assert.That(Lua(lua, "table.concat(Announce.FEATURES, ' ')"), Is.EqualTo("coop parity1 parity2 overdrives"));
+            lua.DoString("Proto.advertise(Announce, " + Able + ")");
             Assert.That(Lua(lua, "table.concat({ tostring(Announce.plays(1, 4)), tostring(Announce.plays(2, 4)), tostring(Announce.plays(3, 4)), tostring(Announce.plays(4, 4)) }, ' ')"),
                 Is.EqualTo("true false false true"), "Co-op and Wander, no fiend modes");
             lua.DoString("Proto.advertise(Announce, { parity1 = true, parity2 = true })");
@@ -453,10 +459,12 @@ function game(players, host, take_turns) return assert(Seats.new(Seats.plan(play
         /// <summary>Puts a made-up ffxu.battle_sync under the mod: every call goes to the test's own SIM.</summary>
         private const string Prelude = @"
 local calls = {}
-for _, name in ipairs{ 'supported', 'acquire', 'release', 'arm', 'set_seats', 'start_message', 'read_start', 'apply_start', 'go', 'command', 'plain', 'fiend', 'fiend_command', 'poll', 'status', 'abort' } do
+for _, name in ipairs{ 'supported', 'acquire', 'release', 'arm', 'set_seats', 'start_message', 'read_start', 'apply_start', 'go', 'command', 'plain', 'fiend', 'fiend_command', 'poll', 'status', 'abort', 'bring_in', 'party', 'cheer' } do
   calls[name] = function(...) return SIM(name, ...) end
 end
-ffxu = setmetatable({ battle_sync = calls }, { __index = ffxu })
+-- (ffxu.overdrive_sync is the test's OD, asked for only where the made-up FFXU says that it shares Overdrives)
+local scores = setmetatable({}, { __index = function(_, name) return OD[name] end })
+ffxu = setmetatable({ battle_sync = calls, overdrive_sync = scores }, { __index = ffxu })
 local battle_lib = require('lib.battle')
 local made = battle_lib.new
 battle_lib.new = function(o)
@@ -478,9 +486,19 @@ end
             private static readonly Dictionary<string, int> Costs = new Dictionary<string, int>
             {
                 ["supported"] = 16, ["acquire"] = 8, ["release"] = 8, ["arm"] = 32, ["set_seats"] = 32, ["start_message"] = 64, ["read_start"] = 64,
-                ["apply_start"] = 64, ["go"] = 8, ["command"] = 16, ["plain"] = 16, ["fiend"] = 64, ["fiend_command"] = 64, ["poll"] = 8, ["status"] = 32, ["abort"] = 16,
+                ["apply_start"] = 64, ["go"] = 8, ["command"] = 16, ["plain"] = 16, ["fiend"] = 64, ["fiend_command"] = 64, ["poll"] = 8, ["status"] = 32, ["abort"] = 16, ["bring_in"] = 16, ["party"] = 32, ["cheer"] = 8,
             };
             private const string NotHeld = "this mod does not hold the shared battle", None = "no shared battle runs";
+            /// <summary>This FFXU shares Overdrives too (API 64), and they are here: a command <see cref="Overdrive"/> opens a
+            /// mini-game, the battle waits for its result, and that counts for the hash.</summary>
+            public MultiplayerOverdriveTests.Native Scores;
+            /// <summary>An FFXU as there is none yet: members may come later, by this plan (slot, character, turn), and cry out.</summary>
+            public int[][] Plan;
+            /// <summary>(and with a plan: they may cry out)</summary>
+            public bool Cry = true;
+            public readonly List<string> Came = new List<string>();
+            public const byte Overdrive = 0x77;
+            private int _dealt;
             public Script Lua;
             public ModBudget Budget;
             /// <summary>FFXU's own word to the player: with every fault, whatever the mod says.</summary>
@@ -574,7 +592,8 @@ end
                     // these four ask nobody whose the battle is
                     case "supported":
                         var t = new Table(Lua);
-                        t["parity1"] = true; t["parity2"] = Parity2; t["hash_no_cues"] = NoCues; t["fiend_seats"] = FiendSeats; t["overdrives"] = false;
+                        t["parity1"] = true; t["parity2"] = Parity2; t["hash_no_cues"] = NoCues; t["fiend_seats"] = FiendSeats; t["overdrives"] = Scores != null;
+                        if (Plan != null) (t["rally"], t["rally_call"]) = (true, Cry);
                         if (DataHash != 0) t["data_hash"] = (double)DataHash;
                         return DynValue.NewTable(t);
                     case "status":
@@ -607,6 +626,12 @@ end
                 if (!Held) return No(NotHeld);
                 switch (name)
                 {
+                    case "bring_in": Came.Add(Turn + ": " + a[1].Number + "/" + a[2].Number); return Yes;
+                    case "cheer": Came.Add(Turn + ": cheer " + a[1].Number + " " + a[2].Number); return Yes;
+                    case "party":
+                        var there = new Table(Lua);
+                        there.Append(DynValue.NewTable(new Table(Lua) { ["slot"] = 0, ["cheer"] = 1, ["exists"] = true, ["in_battle"] = true, ["ko"] = false, ["escaped"] = false }));
+                        return DynValue.NewTable(there);
                     case "release": LetGo(); return Yes;
                     case "arm":
                         if (a.Count < 2 || a[1].IsNil()) { End("the mod let it go"); return Yes; }
@@ -708,6 +733,7 @@ end
                 (Menu, Waits, Aborted) = (-1, -1, null);
                 _given.Clear();
                 _count.Clear();
+                Scores?.Battle();
             }
 
             /// <summary>The host's player walks into a battle.</summary>
@@ -724,7 +750,7 @@ end
                 Battle = (uint)plan.Get("battle").Number;
                 byte[] body = Bytes(w =>
                 {
-                    w.Write((byte)1); w.Write(Battle); w.Write(50u); w.Write((byte)plan.Get("flags").Number); w.Write((byte)Rules);
+                    w.Write((byte)1); w.Write(Battle); w.Write(50u); w.Write((byte)((int)plan.Get("flags").Number | (Plan != null ? 64 : 0))); w.Write((byte)(Rules | (Plan != null && Cry ? 4u : 0)));
                     for (int i = 0; i < 31; i++) w.Write((uint)plan.Get("seats").Table.Get(Slot(i)).Number);
                     w.Write(new byte[StartSize - 11 - 124]);
                 });
@@ -742,6 +768,14 @@ end
                 var seats = new Table(Lua);
                 for (int i = 0; i < 31; i++) seats.Set(Slot(i), DynValue.NewNumber(r.ReadUInt32()));
                 t["seats"] = seats;
+                if (Plan != null)
+                {
+                    var late = new Table(Lua);
+                    foreach (int[] m in Plan) late.Append(DynValue.NewTable(new Table(Lua) { ["slot"] = m[0], ["chr"] = m[1], ["arrive"] = m[2] }));
+                    var front = new Table(Lua);
+                    foreach (int chr in new[] { 0, 1, 2 }) front.Append(DynValue.NewNumber(chr));
+                    t["front"] = front; t["late"] = late;
+                }
                 return DynValue.NewTable(t);
             }
 
@@ -816,6 +850,7 @@ end
             public void Finish()
             {
                 InBattle = false;
+                Scores?.Over();
                 if (Borrowed) { Borrowed = false; Tell(_lent, "restored", ("exit", "abort"), ("spoils", 0)); }
             }
 
@@ -826,6 +861,7 @@ end
                 foreach (char c in Turn + ":" + actor + ":" + block + ":" + gil) Hash = unchecked((Hash ^ c) * 0x01000193);
                 Played.Add(Turn + ":" + actor + ":" + (block.Skip(1).All(c => c == '\0') ? "instinct" : ((int)block[8]).ToString("x")));
                 Menu = Waits = -1;
+                if (Scores != null && block[8] == Overdrive && actor is 0 or 2 or 4 or 5) Scores.Open(actor);
             }
 
             /// <summary>The player picks something in the open menu.</summary>
@@ -881,6 +917,12 @@ end
                     return;
                 }
                 if (!Going) return;
+                if (Scores != null)
+                {
+                    for (; _dealt < Scores.Dealt.Count; _dealt++)
+                        foreach (char c in Scores.Dealt[_dealt].Chr + ":" + Scores.Dealt[_dealt].Result) Hash = unchecked((Hash ^ c) * 0x01000193);
+                    if (Scores.Up >= 0) return;
+                }
                 if (Turn == 0 && Waits < 0) Tell("began");
                 if (Waits < 0)
                 {
@@ -891,6 +933,7 @@ end
                     {
                         Tell("ended", ("result", "victory"), ("turn", (double)Turn), ("hash", (double)Hash));
                         (Shared, InBattle, Over, Battle) = (false, false, true, 0);
+                        Scores?.Over();
                         if (Borrowed) { Borrowed = false; Tell(_lent, "restored", ("exit", "win"), ("spoils", 250)); }
                         return;
                     }
@@ -993,6 +1036,7 @@ end
 
             public void Frame(double now)
             {
+                Game.Scores?.Step(now - _now);
                 _now = now;
                 if (Link != null && now - _heardMs >= 1000)
                 {
@@ -1008,8 +1052,7 @@ end
                 Game.Late = Late ? (() => { if (Game.Menu >= 0) Game.Choose(Pick, late: true); }) : (Action)null;
                 Host.BeginFrame();
                 Host.PollNet();
-                Host.Fire(ModEvent.Frame, 0.016);
-                MostSteps = Math.Max(MostSteps, Mod.Budget.Steps);
+                MostSteps = Math.Max(MostSteps, ModFrames.Fire(Host, Mod));
                 Assert.That(Mod.Running, Is.True, Name + ": " + Mod.Error);
                 Link?.Pump();
             }

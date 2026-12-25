@@ -1,7 +1,9 @@
 # FFXU's own Lua mod (docs/modding.md, API 69): multiplayer over an ffx-multiplayer relay. So far the lobby (list, create,
 # join and leave rooms), the other players as figures and arrows in the same room of the game, pings and waypoints, chat,
+# visible fiends in place of the random battles where the room's rules ask for them, the people of another player's scene,
 # and shared battles (Co-op and Fiend Master rooms), which a guest plays on the host's save and gets their own back after.
-# In a room it sends where the player is, the room's name, the avatar, and the pings and waypoints the player sets. Chat is a
+# In a room it sends where the player is, the room's name, the avatar, the pings and waypoints the player sets, and where the
+# people around them stand during a scene; a host also sends the fiends that walk about and how its battles start. Chat is a
 # setting of its own, off until the player turns it on; with it on the relay also gets the region, the room of the game and
 # what is written. Off by default in every build: Settings › Mods turns the mod on, and it reaches the network only while
 # "Allow network mods" is on too and the player has set a relay address (Settings, or --net-relay=URL).

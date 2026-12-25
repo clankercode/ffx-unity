@@ -242,8 +242,7 @@ namespace FFXU.Tests
                 }
                 Host.BeginFrame();
                 Host.PollNet();
-                Host.Fire(ModEvent.Frame, 0.016);
-                MostSteps = Math.Max(MostSteps, Mod.Budget.Steps);
+                MostSteps = Math.Max(MostSteps, ModFrames.Fire(Host, Mod));
                 Assert.That(Mod.Running, Is.True, Mod.Error);
             }
 
@@ -961,7 +960,7 @@ namespace FFXU.Tests
                 p.Join();
                 p.Say(FakeRelay.RoomLeft(0));
                 p.Join();
-                Assert.That(p.Services.Bound, Is.EqualTo(new[] { "ping=Comma", "waypoint=Semicolon", "follow=F10" }), "once");
+                Assert.That(p.Services.Bound, Is.EqualTo(new[] { "ping=Comma", "waypoint=Semicolon", "follow=F10", "walk_as=Y" }), "once");
             }
             foreach (string name in new[] { "Comma", "Semicolon", "Digit9", "Digit0" })
                 Assert.That(FFXU.Runtime.ModKeys.Parse(name).ToString(), Is.EqualTo(name), "a key by that name");
@@ -969,7 +968,7 @@ namespace FFXU.Tests
             foreach (var key in new[] { UnityEngine.InputSystem.Key.Comma, UnityEngine.InputSystem.Key.Semicolon, UnityEngine.InputSystem.Key.Digit9, UnityEngine.InputSystem.Key.Digit0 })
                 Assert.That(FFXU.Runtime.FfxuKeys.ModConflict(prefs, key), Is.Null, key + " is nobody's by default");
             using var q = new Player(_dir, true, "Comma", "Semicolon");
-            Assert.That(q.Services.Bound, Is.EqualTo(new[] { "ping=Digit9", "waypoint=Digit0", "follow=F10" }));
+            Assert.That(q.Services.Bound, Is.EqualTo(new[] { "ping=Digit9", "waypoint=Digit0", "follow=F10", "walk_as=Y" }));
             Assert.That(q.Services.Toasts.Single(), Is.EqualTo("Multiplayer keys: ping [9], waypoint [0]"), "the player is told which");
         }
 

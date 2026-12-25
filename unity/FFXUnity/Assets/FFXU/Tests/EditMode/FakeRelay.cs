@@ -4,9 +4,43 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Text;
+using FFXU.Modding;
+using MoonSharp.Interpreter;
+using NUnit.Framework;
 
 namespace FFXU.Tests
 {
+    /// <summary>
+    /// A frame of the multiplayer mod, each of its handlers in a round of its own. Each has a budget of its own, and
+    /// <see cref="ModBudget.Steps"/> tells of the last call only: fired together, all but the last would go unseen.
+    /// </summary>
+    internal static class ModFrames
+    {
+        /// <summary>The least any handler may leave of its free steps: a tenth.</summary>
+        internal const long Most = ModBudget.FreeSteps * 9 / 10;
+
+        /// <summary>Fires the frame; answers what the first handler took (main.lua's, the core). The others are held to <see cref="Most"/>.</summary>
+        internal static long Fire(ModHost host, ModHost.Mod mod, double seconds = 0.016)
+        {
+            ref var all = ref mod.Handlers[(int)ModEvent.Frame];
+            if (all == null || all.Count < 2) { host.Fire(ModEvent.Frame, seconds); return mod.Budget.Steps; }
+            var list = all.ToArray();
+            long core = 0;
+            try
+            {
+                for (int i = 0; i < list.Length && mod.Running; i++)
+                {
+                    all = new List<DynValue> { list[i] };
+                    host.Fire(ModEvent.Frame, seconds);
+                    if (i == 0) core = mod.Budget.Steps;
+                    else Assert.That(mod.Budget.Steps, Is.LessThan(Most), "the steps of frame handler " + i);
+                }
+            }
+            finally { all = new List<DynValue>(list); }
+            return core;
+        }
+    }
+
     internal static class FakeRelay
     {
         /// <summary>One member of a room as the relay writes it.</summary>
