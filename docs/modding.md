@@ -4196,7 +4196,7 @@ end)
 
 `api = 69` in `mod.toml` (lane mp-scene-actors). Everything before stays; a mod at `api = 68` or
 lower does not see these calls. No permission is needed: they change who is seen where in this room, for as long as the
-mod holds them. Nothing of it is written to a save, and the story goes on as it would.
+mod holds them. Nothing of it is written to a save, and the scripts of the room do not notice (below).
 
 A mod may **borrow** characters of the room, **pose** them, and **hide the player's own character**: to show here what a
 friend's game shows (its people at their marks, playing their motions), or to walk about as somebody of the room.
@@ -4215,9 +4215,9 @@ friend's game shows (its people at their marks, playing their motions), or to wa
 | `x`, `y`, `z`, `yaw` | Needed. Place and facing, in the coordinates and radians of `ffxu.state.leader`: at most 100,000 from 0 on each axis, and 4 pi. |
 | `motion` | The motion to play, `character * 65536 + number`, as `actors()` gives it. A motion this room has not loaded is not played: the character keeps the one it has, and `no_motion` says so. |
 | `gait` | 0 to 200, as `ffxu.state.leader.gait`: the character's own stand, walk or run for that speed, wherever `motion` is not given or not loaded. -1 is as if it was not given. |
-| `frame` | Where in the motion it is, in frames. Set once for each pose, and only when it lies inside the clip that plays; between poses the motion goes on by itself. |
-| `clip_start`, `clip_end` | Both or neither: the clip `frame` and `loops` are meant for (its end is one past the last frame). While another one plays they are left out. |
-| `loops` | Rounds left to play, 0 for ever, up to 32,767. |
+| `frame` | Where in the motion it is, in frames. Set once for each pose, and only when it lies inside what plays; between poses the motion goes on by itself. |
+| `clip_start`, `clip_end` | Both or neither, in frames: only this part of the motion plays, from `clip_start` to just before `clip_end`. It starts at `clip_start` when the motion or the part is another one than in the last pose, and goes on when both are the same. An end past the motion's own is its end; a part with none of its frames is the whole motion. Left out: the whole motion as the game plays it. Without a `motion` it is a part of the one the character has; a `gait` always plays whole. |
+| `loops` | Rounds left to play, 0 for ever, up to 32,767. Set once for each pose. After the last one the character stands still on the last whole frame: with 1 a clip plays once and holds, also when it is posed again and again. Not given: a part plays for ever, a whole motion as it is made. |
 | `hidden` | `true` hides it, `false` shows it, also when its script hides it. Not given: as its script has it. |
 
 | Field of `borrowed_actors()` | What it is |
@@ -4237,12 +4237,17 @@ Refused: a slot with somebody else in it than `id`, the player's own character, 
 animates outside its motions. `true` means it was asked: if it went away in that very moment the row is gone from
 `borrowed_actors()` in the next update.
 
-**While it is borrowed** the character's script goes on, but it neither moves nor turns the character. Nobody bumps into
-it, it stands on no ground (`y` is taken as it is), and it cannot be talked to. A pose is not smoothed: send one each
-`update` for a smooth walk. A slot can be given to another character later: match on `slot` and `id`.
+**While it is borrowed** the character's script goes on, but it neither moves nor turns the character, and what it plays is
+not seen. From the first pose with a motion on, the script's own motion stands still at the frame it was at. A script that
+waits for its motion to end therefore waits, and does not run ahead. Nobody bumps into the character, it stands on no ground
+(`y` is taken as it is), and it cannot be talked to. A pose is not smoothed: send one each `update` for a smooth walk. A slot
+can be given to another character later: match on `slot` and `id`.
 
 **Giving back** puts the character where its script wants it by then, which is where it stood unless the script moved it.
-Its motion starts again from the beginning.
+Its own motion goes on where it stood still: the same frame, the same part of the motion, the same rounds left. If the script
+started another one meanwhile, that one plays.
+
+**The hidden leader** is still followed by FFXU's own cameras (Third person, First person), and WASD still walks him there.
 
 **Everything goes back by itself**, and the leader is seen again:
 

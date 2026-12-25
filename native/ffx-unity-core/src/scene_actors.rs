@@ -17,13 +17,19 @@
 //! | | |
 //! | --- | --- |
 //! | only during the step | speed 0, motion type 1 (the step then picks no walk or stand of its own), no ground, no collision |
-//! | while lent | place, facing, the hide bit of the event scripts, the motion; the step of its script's worker (`Atel_WorkerFrame`: walking, turning, the talk and touch checks) waits |
+//! | while lent | place, facing, the hide bit of the event scripts; the step of its script's worker (`Atel_WorkerFrame`: walking, turning, the talk and touch checks) waits |
+//! | except while the room's scripts run | the motion: they find their own ([`Tracks`]) |
 //! | the hidden leader | that hide bit, and `+0x181`, which keeps the step running for who is hidden: he walks, and doors, triggers and encounters find him. What he carries is hidden with him |
+//!
+//! **Two motions.** A script waits for its motion's end (`Native_ChrWaitMotion`: `+0x736`), asks for its number and frame
+//! and starts the next. So what says which motion plays, and how far it is, exists twice for one who is posed: the
+//! script's own is in the record while the scripts run (`AtelExec`), the pose's at any other time. The script's own stands
+//! still meanwhile, so whoever waits for its end waits until the character is given back.
 //!
 //! **Given back is what the game wants now**, not what it was at the start: before every pose the values are held against
 //! the ones left there last, and one that differs is the script's own newer wish, kept for the end. A wish equal to ours
-//! cannot be told that way, so the two calls that hide a character are hooked too. A motion starts again from its
-//! beginning.
+//! cannot be told that way, so the two calls that hide a character are hooked too. The motion is the script's own one, at
+//! the frame, in the part of it and with the rounds it had.
 //!
 //! **Everything goes back by itself** when the field stops being the player's: a room change, a battle, a cutscene
 //! (the player's control or character goes, or a movie; a talk and the game's menus are the same), the title, and
@@ -77,11 +83,25 @@ const REMOVE_FOR_BATTLE: u32 = 0x0086_5dc0;
 /// `Ch_Dispose(chr)` and `Ch_DisposeAll()`.
 const DISPOSE: u32 = 0x0082_66f0;
 const DISPOSE_ALL: u32 = 0x0082_68e0;
-/// `Ch_SetSequence(chr, motion)`, `Ch_ResetMotion(chr)`, `Ch_MotionSetNull(chr)` (none at all), `Ch_ClothReset(chr)`.
+/// `AtelExec()`: the field's scripts, some time before the characters' step of the same tick.
+const ATEL_EXEC: u32 = 0x0086_66d0;
+/// `Ch_MgrpMove(new, old)` and `SG_DisposeMotionGroup(a, b, key)`: a motion group moves in memory, or goes.
+const GROUP_MOVE: u32 = 0x0083_70c0;
+const GROUP_DISPOSE: u32 = 0x0083_6e20;
+/// `SG_FindMotionGroup(a, b, key)`: the one that is loaded, or 0.
+const GROUP_FIND: u32 = 0x0083_6f10;
+/// `Ch_SetSequence(chr, motion)`, `Ch_ResetMotion(chr)`, `Ch_ClothReset(chr)`.
 const SET_SEQUENCE: u32 = 0x0083_7ac0;
 const RESET_MOTION: u32 = 0x0082_b080;
-const NO_MOTION: u32 = 0x0083_7540;
 const CLOTH_RESET: u32 = 0x0082_4650;
+/// `Ch_SeqGetFastMotion(chr)`: the first clip a motion's program plays. `Ch_SetMotionSeq(chr, clip, loops, start, end)`
+/// plays a part of a clip (8.8 fixed, the end one past the last value); `Ch_MotionSetupFcurve(chr, clip)` alone makes the
+/// character's channels for it. `Chr_PlayMotion*`, which scripts play a part of a motion with, are made of the first two.
+const FAST_MOTION: u32 = 0x0083_7860;
+const SET_MOTION_SEQ: u32 = 0x0083_9b80;
+const SETUP_CHANNELS: u32 = 0x0083_9980;
+/// The program `Chr_PlayMotion*` leave a character with: at its end already.
+const NO_PROGRAM: u32 = 0x00c4_9789;
 /// `Ch_MoveMotion(chr)`: the stand, walk or run of a character by its speed, looping.
 const MOVE_MOTION: u32 = 0x0083_5bb0;
 /// `JobScheduleWait_Ch_CalcMiddle_Batch()`: until the jobs the step queued are done. They read a character's hide bytes
@@ -103,15 +123,32 @@ const MOST_SEQUENCES: u32 = 100;
 const WORKER_CHR: u32 = 0x9c;
 const WORKER_BOUND: u32 = 0xaa;
 
-/// Of a character: the clip's first and last frame, whether a new motion has not reached its first clip yet, the
-/// motion's program, the fall rate.
+/// Of a character: the clip's first and last value, whether a new motion has not reached its first clip yet, whether it
+/// plays a part of a motion (`Chr_PlayMotion*`: its program does not move with its group then).
 const CLIP_START: u32 = 0x718;
 const CLIP_LAST: u32 = 0x71c;
 const MOTION_NEW: u32 = 0x73e;
-const MOTION_PROGRAM: u32 = 0x714;
+const MOTION_PART: u32 = 0x738;
 /// `i16` 8.8: how far the clip goes in a tick; 0 once its rounds are over.
 const CLIP_SPEED: u32 = 0x754;
 const CLIP_RUNS: u16 = 0x100;
+/// The motion's entry in its sequences, those, its program, and the group they are all in.
+const MOTION_ENTRY: u32 = 0x70c;
+const MOTION_SEQ: u32 = 0x710;
+const MOTION_PROGRAM: u32 = 0x714;
+const MOTION_GROUP: u32 = 0x7e8;
+/// The ticks left of the blend from the last motion, and what `Ch_SetSequence` gives one.
+const BLEND_LEFT: u32 = 0x752;
+const BLEND: u16 = 4;
+/// The bone list for another character's motion.
+const BONE_LIST: u32 = 0x758;
+/// The clip's frame rate, its events (footsteps), their count with the frame they are heard up to (`i16` each).
+const FRAME_RATE: u32 = 0x7e0;
+const EVENTS: u32 = 0x7f4;
+const EVENTS_COUNT: u32 = 0x7f0;
+/// The frame the channels were run to (`i32`): only the character's step reads it, and whoever makes channels sets it.
+const CHANNELS_AT: u32 = 0x7dc;
+const UNTOUCHED: i32 = i32::MIN;
 /// [`l::FLAGS`]: it plays a clip of its own, outside the motion sequences.
 const F_RAW_CLIP: u32 = 1 << 6;
 /// [`l::DIRTY`]: draw it anew without a blend, as the game sets when it shows a character.
@@ -125,7 +162,7 @@ pub const POSE_HIDE: u32 = 1;
 pub const POSE_SHOW: u32 = 2;
 /// `frame` is given.
 pub const POSE_FRAME: u32 = 4;
-/// `clip_start` and `clip_end` are given.
+/// `clip_start` and `clip_end` are given: only that part of the motion plays.
 pub const POSE_CLIP: u32 = 8;
 /// `loops` is given.
 pub const POSE_LOOPS: u32 = 16;
@@ -148,7 +185,8 @@ pub struct Pose {
     pub yaw: f32,
     /// `character << 16 | number`; 0: the one it has.
     pub motion: u32,
-    /// 8.8 fixed, as the two ends of the clip (`clip_end` is one past the last value, as `Ch_SetMotionSeq` takes it).
+    /// 8.8 fixed, as the two ends of the part that plays (`clip_end` is one past the last value, as `Ch_SetMotionSeq` takes
+    /// it).
     pub frame: i32,
     pub clip_start: i32,
     pub clip_end: i32,
@@ -201,12 +239,18 @@ pub const ROW_POSED: u32 = 2;
 /// The motion last asked for is not loaded here: it keeps the one it had.
 pub const ROW_NO_MOTION: u32 = 4;
 
+/// The leader is to be hidden.
+pub const LEADER_ASKED: u32 = 1;
+/// The game's thread hides him, and the game itself would show him (a moment longer than he is asked to be hidden).
+pub const LEADER_BY_US: u32 = 2;
+
 /// `ffxu_scene_actors`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Status {
     /// Characters lent.
     pub count: u32,
+    /// `LEADER_*`.
     pub leader_hidden: u32,
     /// The last [`End`].
     pub ended: u32,
@@ -321,24 +365,28 @@ fn check_pose(p: &Pose) -> Result<(), &'static str> {
     Ok(())
 }
 
+/// The list by which `chr` plays the motions of the character `key`, of those in its model.
+fn bone_list(src: &impl Source, chr: u32, key: u32) -> Option<u32> {
+    let block = peek::<u32>(src, chr + l::BLK)?;
+    let (list, count) = if peek::<u8>(src, block.checked_add(0x70)?)? & 1 == 0 {
+        let t = peek::<u32>(src, block + 0x10c).filter(|&t| t != 0)?;
+        (t.checked_add(0x10)?, peek::<i32>(src, t + 4)?)
+    } else {
+        let list = peek::<u32>(src, block + 0x114).filter(|&t| t != 0)?;
+        (list, i32::from(peek::<i16>(src, block + 0x110)?))
+    };
+    let count = u32::try_from(count).unwrap_or(0).min(4096);
+    (0..count)
+        .filter_map(|i| peek::<u32>(src, list.wrapping_add(4 * i)))
+        .find(|&at| peek::<i16>(src, at).is_some_and(|k| u32::try_from(k) == Ok(key)))
+}
+
 /// Whether `Ch_SetSequence(chr, motion)` would find the motion: asked first, since a miss marks the character.
 fn has_motion(src: &impl Source, chr: u32, motion: u32) -> bool {
     let (key, number) = (motion >> 16, motion & 0xffff);
     let is_key = |at: u32| peek::<i16>(src, at).is_some_and(|k| u32::try_from(k) == Ok(key));
     // another character's motions need this one's bone list for them
-    let foreign = || -> Option<bool> {
-        let block = peek::<u32>(src, chr + l::BLK)?;
-        let (list, count) = if peek::<u8>(src, block.checked_add(0x70)?)? & 1 == 0 {
-            let t = peek::<u32>(src, block + 0x10c).filter(|&t| t != 0)?;
-            (t.checked_add(0x10)?, peek::<i32>(src, t + 4)?)
-        } else {
-            let list = peek::<u32>(src, block + 0x114).filter(|&t| t != 0)?;
-            (list, i32::from(peek::<i16>(src, block + 0x110)?))
-        };
-        let count = u32::try_from(count).unwrap_or(0).min(4096);
-        Some((0..count).any(|i| peek::<u32>(src, list.wrapping_add(4 * i)).is_some_and(is_key)))
-    };
-    if peek::<u16>(src, chr + l::ID).map(u32::from) != Some(key) && foreign() != Some(true) {
+    if peek::<u16>(src, chr + l::ID).map(u32::from) != Some(key) && bone_list(src, chr, key).is_none() {
         return false;
     }
     let next = |at: u32| peek::<u32>(src, at).unwrap_or(0);
@@ -357,26 +405,6 @@ fn has_motion(src: &impl Source, chr: u32, motion: u32) -> bool {
         }
         s = next(s.wrapping_add(8));
         left -= 1;
-    }
-    false
-}
-
-/// Whether the motion that was just started plays at most one clip: a count of rounds is for that clip then.
-fn one_clip(src: &impl Source, chr: u32) -> bool {
-    let mut at = peek::<u32>(src, chr + MOTION_PROGRAM).unwrap_or(0);
-    let mut clips = 0;
-    for _ in 0..32 {
-        let Some(op) = peek::<u8>(src, at) else { return false };
-        at = at.wrapping_add(match op {
-            0 | 5 => return clips <= 1,
-            1 => {
-                clips += 1;
-                9
-            }
-            2 => 1,
-            3 | 6 => 3,
-            _ => return false,
-        });
     }
     false
 }
@@ -438,7 +466,6 @@ struct Values {
     rot: u32,
     dir: u32,
     hide: bool,
-    motion: u32,
 }
 
 impl Values {
@@ -448,30 +475,213 @@ impl Values {
             rot: get(h, chr + l::ROT),
             dir: get(h, chr + l::DIR),
             hide: hidden(h, chr),
-            motion: get(h, chr + l::MOTION_ID),
         }
     }
 }
 
-/// How a motion goes on after it was started again.
+/// Which motion a character plays and how far it is. Not in here is how (its speed `+0x750`, the moves of its gaits), which
+/// is the script's to say while a pose plays too, and the bones of the picture, which go on from where they are.
 #[derive(Clone, Copy)]
-struct Playing {
-    /// `Ch_MoveMotion` leaves it alone.
-    scripted: u8,
-    loops: u16,
+struct Track {
+    /// `+0x70c`: the group of the motion and the program that plays it, the clip's ends and rounds, the motion's number,
+    /// "still playing", how it blends in, the frame and what was seen of it.
+    main: [u8; Self::MAIN],
+    /// `+0x752`: the rest of the blend, the clip's speed and step, the bone list for another character's motion.
+    rest: [u8; Self::REST],
+    /// `+0x7e0`: the clip's frame rate, the motion's group, and `+0x7ed`.
+    group: [u8; Self::GROUP],
+    /// `+0x7f0`: the clip's events, and the frame they are heard up to.
+    events: [u8; Self::EVENTS],
 }
 
-impl Playing {
+impl Track {
+    const MAIN: usize = 0x3c;
+    const REST: usize = 0xa;
+    const GROUP: usize = 0xf;
+    const EVENTS: usize = 8;
+    /// Where the four are in the record; `+0x748` and `+0x74c` (its channels) are not copied but made anew.
+    const AT: [u32; 4] = [0x70c, 0x752, 0x7e0, 0x7f0];
+
     fn read(h: &impl Mem, chr: u32) -> Self {
-        // the count asked for, until the clip has it
-        let asked: u16 = get(h, chr + l::MOTION_LOOP);
-        let left: u16 = get(h, chr + l::MOTION_LOOPS_LEFT);
-        let loops = match (asked, left) {
-            (0xffff, 0) if get::<u16>(h, chr + CLIP_SPEED) == 0 => 1, // over, not endless
-            (0xffff, left) => left,
-            (asked, _) => asked,
+        let [main, rest, group, events] = Self::AT.map(|o| chr + o);
+        Self { main: get(h, main), rest: get(h, rest), group: get(h, group), events: get(h, events) }
+    }
+    fn write<H: Field>(&self, h: &mut H, chr: u32) {
+        let [main, rest, group, events] = Self::AT.map(|o| chr + o);
+        h.write(main, self.main);
+        h.write(rest, self.rest);
+        h.write(group, self.group);
+        h.write(events, self.events);
+        if get::<u32>(h, chr + BONE_LIST) != 0 {
+            // it is in the character's model, which may have moved in memory
+            let motion: u32 = get(h, chr + l::MOTION_ID);
+            h.write(chr + BONE_LIST, bone_list(h, chr, motion >> 16).unwrap_or(0));
+        }
+    }
+    /// The word at `+offset` of the record, which is inside the copy.
+    fn word(&mut self, offset: u32) -> &mut [u8] {
+        let (part, at): (&mut [u8], u32) = match offset {
+            0x70c..0x748 => (&mut self.main, Self::AT[0]),
+            0x752..0x75c => (&mut self.rest, Self::AT[1]),
+            0x7e0..0x7ef => (&mut self.group, Self::AT[2]),
+            _ => (&mut self.events, Self::AT[3]),
         };
-        Self { scripted: get(h, chr + l::MOTION_SCRIPTED), loops }
+        &mut part[(offset - at) as usize..][..4]
+    }
+    fn u(&mut self, offset: u32) -> u32 {
+        u32::from_bytes(self.word(offset))
+    }
+    fn set(&mut self, offset: u32, value: u32) {
+        value.to_bytes(self.word(offset));
+    }
+    /// Whether it plays a part of a motion.
+    const fn part(&self) -> bool {
+        self.main[(MOTION_PART - Self::AT[0]) as usize] != 0
+    }
+
+    /// What `Ch_MoveMgrp` does in the record. (The channels are made anew when this is put back.)
+    fn group_moved(&mut self, new: u32, old: u32) {
+        if self.u(MOTION_GROUP) != old {
+            return;
+        }
+        let by = new.wrapping_sub(old);
+        let program = if self.part() { None } else { Some(MOTION_PROGRAM) };
+        for at in [Some(MOTION_GROUP), Some(MOTION_ENTRY), Some(MOTION_SEQ), program, Some(EVENTS)].into_iter().flatten() {
+            let v = self.u(at);
+            if v != 0 {
+                self.set(at, v.wrapping_add(by));
+            }
+        }
+    }
+    /// And `Ch_MotionSetNull`.
+    fn none(&mut self) {
+        for at in [MOTION_PROGRAM, l::MOTION_ID, MOTION_GROUP] {
+            self.set(at, 0);
+        }
+    }
+}
+
+/// Puts a motion into the record, its channels with it: they read the clip's data as a stream, and the next step of the
+/// character runs them from the clip's beginning to its frame. False when it is no motion. (With the step's jobs done: they
+/// write the flags too.)
+fn put_track<H: Field>(h: &mut H, chr: u32, track: &mut Track) -> bool {
+    track.write(h, chr);
+    let Some(clip) = clip_of(h, chr) else { return false };
+    h.call(SETUP_CHANNELS, &[chr, clip]);
+    // it took these from the clip, too: a motion that waits for its first clip still has the last one's
+    for at in [FRAME_RATE, EVENTS, EVENTS_COUNT] {
+        h.write(chr + at, track.u(at));
+    }
+    // as for a motion that starts: what stands still in a clip is put on the bones once more
+    let flags: u32 = get(h, chr + l::FLAGS);
+    h.write(chr + l::FLAGS, flags & !l::F_HOKAN_16);
+    true
+}
+
+/// The clip of the motion the record has, wherever its program is by now: the first one it plays. (All clips a motion
+/// plays are parts of one: so it is for the 1,024 motions of ten rooms.)
+fn clip_of<H: Field>(h: &mut H, chr: u32) -> Option<u32> {
+    if get::<u32>(h, chr + l::MOTION_ID) == 0 {
+        return None;
+    }
+    let entry = peek::<u32>(h, chr + MOTION_ENTRY).filter(|&e| e != 0)?;
+    let program = peek::<u32>(h, entry.wrapping_add(0xc)).filter(|&p| p != 0)?;
+    let now: u32 = get(h, chr + MOTION_PROGRAM);
+    h.write(chr + MOTION_PROGRAM, program);
+    let clip = h.call(FAST_MOTION, &[chr]);
+    h.write(chr + MOTION_PROGRAM, now);
+    peek::<u32>(h, clip.wrapping_add(0xc)).filter(|&c| clip != 0 && c != 0)
+}
+
+/// The part of a motion that plays, when it is only a part.
+fn part_of(h: &impl Mem, chr: u32) -> Option<Part> {
+    let last: i32 = get(h, chr + CLIP_LAST);
+    (get::<u8>(h, chr + MOTION_PART) != 0).then(|| (get(h, chr + CLIP_START), last.wrapping_add(1)))
+}
+
+/// The two motions of a lent character: one is in its record, the other one here.
+#[derive(Default)]
+struct Tracks {
+    /// The script's own, and while the scripts run the pose's. `None` until a pose needs a motion: there is one then.
+    other: Option<Track>,
+    /// While the scripts run: the channels, which stay the pose's.
+    channels: Option<Channels>,
+}
+
+#[derive(Clone, Copy)]
+struct Channels {
+    /// The frame they are at. Meanwhile the record has [`UNTOUCHED`], to see whether a script makes its own.
+    at: i32,
+    /// A motion group moved: they may read where nothing is any more.
+    moved: bool,
+}
+
+impl Tracks {
+    /// The scripts are about to run (`on`), or have run.
+    fn scripts<H: Field>(&mut self, h: &mut H, chr: u32, on: bool) {
+        if on == self.channels.is_some() {
+            return;
+        }
+        let Some(mut next) = self.other.take() else { return };
+        if on {
+            self.other = Some(Track::read(h, chr));
+            self.channels = Some(Channels { at: get(h, chr + CHANNELS_AT), moved: false });
+            next.write(h, chr);
+            h.write(chr + CHANNELS_AT, UNTOUCHED);
+            return;
+        }
+        let good = self.settle(h, chr) == Some(false);
+        self.other = Some(Track::read(h, chr));
+        if good {
+            next.write(h, chr);
+        } else {
+            h.call(STEP_JOBS_WAIT, &[]);
+            put_track(h, chr, &mut next);
+        }
+    }
+
+    /// After the scripts: whether the channels are the pose's no more (else they are as they were). `None` at another time.
+    fn settle(&mut self, h: &mut impl Mem, chr: u32) -> Option<bool> {
+        let channels = self.channels.take()?;
+        let untouched = get::<i32>(h, chr + CHANNELS_AT) == UNTOUCHED;
+        if untouched {
+            h.write(chr + CHANNELS_AT, channels.at);
+        }
+        Some(!untouched || channels.moved)
+    }
+
+    /// The script's own motion into the record, for good.
+    fn give_back<H: Field>(&mut self, h: &mut H, chr: u32) {
+        let moved = self.channels.is_some_and(|c| c.moved);
+        let Some(mut own) = self.other.take() else { return };
+        if let Some(changed) = self.settle(h, chr) {
+            // a script that runs just now has it in the record
+            if changed && !moved {
+                return; // with channels it has just made
+            }
+            own = Track::read(h, chr);
+        }
+        if put_track(h, chr, &mut own) {
+            let left: u16 = get(h, chr + BLEND_LEFT);
+            h.write(chr + BLEND_LEFT, left.max(BLEND)); // from the picture that is seen into this one
+        }
+    }
+
+    fn group_moved(&mut self, new: u32, old: u32) {
+        if let Some(track) = &mut self.other {
+            track.group_moved(new, old);
+        }
+        if let Some(channels) = &mut self.channels {
+            channels.moved = true;
+        }
+    }
+
+    fn group_freed(&mut self, group: u32) {
+        if let Some(track) = &mut self.other
+            && track.u(MOTION_GROUP) == group
+        {
+            track.none();
+        }
     }
 }
 
@@ -514,6 +724,9 @@ impl Aside {
     }
 }
 
+/// A part of a motion: its first value, and one past the last.
+type Part = (i32, i32);
+
 struct Held {
     loan: u64,
     slot: u32,
@@ -521,17 +734,15 @@ struct Held {
     chr: u32,
     /// The game's own values, for the end.
     own: Values,
-    playing: Playing,
+    tracks: Tracks,
     /// What was there when this module last looked: anything else since is the game's.
     left: Values,
     aside: Option<Aside>,
-    /// The last pose taken up, and whether its frame is still to be set.
+    /// The last pose taken up, and whether its frame and rounds are still to be set.
     serial: u32,
     seek: bool,
-    /// The game's own motion runs with a pose's rounds.
-    rounds: bool,
-    /// A pose played something: how the motion goes on is no longer the script's, even where it is the same one again.
-    played: bool,
+    /// The part of the motion the pose plays, as it was asked for; `None` for all of it.
+    part: Option<Part>,
     /// A motion the room did not have, and the ticks until it is looked for again.
     missing: Option<(u32, u8)>,
 }
@@ -579,13 +790,12 @@ impl Held {
             key: loan.key,
             chr,
             own: now,
-            playing: Playing::read(h, chr),
+            tracks: Tracks::default(),
             left: now,
             aside: None,
             serial: 0,
             seek: false,
-            rounds: false,
-            played: false,
+            part: None,
             missing: None,
         }
     }
@@ -596,7 +806,10 @@ impl Held {
 
     /// Still one that can be lent.
     fn stays(&self, src: &impl Source) -> bool {
-        self.present(src) && self.chr != player(src) && peek::<u32>(src, self.chr + l::BIND_PARENT) == Some(0)
+        self.present(src)
+            && self.chr != player(src)
+            && peek::<u32>(src, self.chr + l::BIND_PARENT) == Some(0)
+            && peek::<u32>(src, self.chr + l::FLAGS).is_some_and(|f| f & F_RAW_CLIP == 0)
     }
 
     /// What the game changed since the last look is what it wants back.
@@ -614,14 +827,6 @@ impl Held {
         if now.hide != self.left.hide {
             self.own.hide = now.hide;
         }
-        if now.motion != self.left.motion {
-            self.own.motion = now.motion;
-            self.playing = Playing::read(h, self.chr);
-            self.rounds = false;
-            self.played = false;
-        } else if !self.played && !self.rounds {
-            self.playing = Playing::read(h, self.chr); // still its own: how far it is by now
-        }
         self.left = now;
     }
 
@@ -632,25 +837,84 @@ impl Held {
         h.write(chr + l::ROT, yaw);
         h.write(chr + l::DIR, yaw);
         set_hidden(h, chr, p.flags & POSE_HIDE != 0 || p.flags & POSE_SHOW == 0 && self.own.hide);
+        self.play(h, p, serial);
+    }
+
+    /// The pose's motion, beside the script's own.
+    fn play<H: Field>(&mut self, h: &mut H, p: &Pose, serial: u32) {
+        let chr = self.chr;
+        if self.tracks.other.is_none() {
+            if p.motion == 0 && p.flags & (POSE_GAIT | POSE_FRAME | POSE_CLIP | POSE_LOOPS) == 0 {
+                return; // it goes on with its own
+            }
+            self.tracks.other = Some(Track::read(h, chr));
+            self.part = part_of(h, chr);
+        }
         if self.serial != serial {
             self.serial = serial;
             self.seek = p.flags & (POSE_FRAME | POSE_LOOPS) != 0;
         }
-        let plays = |h: &H| (get::<u32>(h, chr + l::MOTION_ID), get::<u8>(h, chr + l::MOTION_SCRIPTED));
-        let before = plays(h);
         self.start(h, p.motion);
         if p.flags & POSE_GAIT != 0 && (p.motion == 0 || self.missing.is_some()) {
+            self.whole(h);
             // the step's own speed is 0 (see `Aside`), or it would walk away from the pose
             let speed: u32 = get(h, chr + l::SP);
             h.write(chr + l::SP, p.gait);
             h.write(chr + l::MOTION_SCRIPTED, 0u8);
             h.call(MOVE_MOTION, &[chr]);
             h.write(chr + l::SP, speed);
+        } else if self.missing.is_none() {
+            if p.flags & POSE_CLIP != 0 {
+                self.play_part(h, (p.clip_start, p.clip_end), p);
+            } else if p.motion != 0 {
+                self.whole(h);
+            }
         }
-        self.played |= plays(h) != before;
-        if self.seek && self.missing.is_none() && get::<u8>(h, chr + MOTION_NEW) == 0 {
+        // a motion that starts has no clip before the character's next step, one that plays in part has it at once
+        let waits = get::<u8>(h, chr + MOTION_NEW) != 0 && get::<u8>(h, chr + MOTION_PART) == 0;
+        if self.seek && self.missing.is_none() && !waits {
             self.seek = false;
-            self.rounds |= seek(h, chr, p) && self.own.motion == get::<u32>(h, chr + l::MOTION_ID);
+            seek(h, chr, p);
+        }
+    }
+
+    /// Plays `part` of the motion the record has, unless it does already. What lies past the clip's end is left out, and a
+    /// part with none of its frames is the whole motion.
+    fn play_part<H: Field>(&mut self, h: &mut H, part: Part, p: &Pose) {
+        let chr = self.chr;
+        if self.part.replace(part) == Some(part) {
+            return;
+        }
+        let Some(clip) = clip_of(h, chr) else { return };
+        let length = peek::<i16>(h, clip).map_or(0, |n| i32::from(n) << 8);
+        let (start, end) = (part.0, part.1.min(length));
+        if start >= end {
+            if get::<u8>(h, chr + MOTION_PART) != 0 {
+                self.restart(h);
+            }
+            return;
+        }
+        let loops = if p.flags & POSE_LOOPS != 0 { p.loops } else { 0 };
+        h.write(chr + l::MOTION_LOOP, 0xffffu16); // else a gait's count would win
+        h.call(SET_MOTION_SEQ, &[chr, clip, loops.cast_unsigned(), start.cast_unsigned(), end.cast_unsigned()]);
+        // as `Chr_PlayMotion*` leave it
+        h.write(chr + MOTION_PROGRAM, NO_PROGRAM);
+        h.write(chr + MOTION_PART, 1u8);
+    }
+
+    /// All of the motion the record has, where only a part of it plays.
+    fn whole<H: Field>(&mut self, h: &mut H) {
+        if self.part.take().is_some() && get::<u8>(h, self.chr + MOTION_PART) != 0 {
+            self.restart(h);
+        }
+    }
+
+    /// The motion the record has, from its beginning, as its program plays it.
+    fn restart<H: Field>(&mut self, h: &mut H) {
+        let motion: u32 = get(h, self.chr + l::MOTION_ID);
+        if motion != 0 && has_motion(h, self.chr, motion) {
+            h.call(RESET_MOTION, &[self.chr]);
+            h.call(SET_SEQUENCE, &[self.chr, motion]);
         }
     }
 
@@ -669,6 +933,7 @@ impl Held {
         }
         if has_motion(h, chr, motion) {
             h.call(SET_SEQUENCE, &[chr, motion]);
+            self.part = None;
         }
         self.missing = (get::<u32>(h, chr + l::MOTION_ID) != motion).then_some((motion, LOOK_AGAIN));
     }
@@ -686,45 +951,22 @@ impl Held {
         h.write(chr + l::ROT, own.rot);
         h.write(chr + l::DIR, own.dir);
         set_hidden(h, chr, own.hide);
-        if self.played {
-            h.call(RESET_MOTION, &[chr]);
-            if own.motion == 0 {
-                // one that waits unseen never played anything
-                h.call(NO_MOTION, &[chr]);
-                h.write(chr + l::MOTION_SCRIPTED, self.playing.scripted);
-            } else if has_motion(h, chr, own.motion) {
-                // without it the step after picks a stand or a walk by itself
-                h.call(SET_SEQUENCE, &[chr, own.motion]);
-                if one_clip(h, chr) {
-                    h.write(chr + l::MOTION_LOOP, self.playing.loops);
-                }
-                h.write(chr + l::MOTION_SCRIPTED, self.playing.scripted);
-            }
-        } else if self.rounds {
-            h.write(chr + l::MOTION_LOOPS_LEFT, self.playing.loops);
-            h.write(chr + CLIP_SPEED, CLIP_RUNS);
-        }
+        self.tracks.give_back(h, chr);
     }
 }
 
-/// Puts the pose's frame and rounds into the clip that plays, when it is the pose's own. Whether the rounds were set.
-fn seek(h: &mut impl Mem, chr: u32, p: &Pose) -> bool {
+/// Puts the pose's frame and rounds into the clip that plays; a frame outside of it is left out.
+fn seek(h: &mut impl Mem, chr: u32, p: &Pose) {
     let (start, last): (i32, i32) = (get(h, chr + CLIP_START), get(h, chr + CLIP_LAST));
-    if p.flags & POSE_CLIP != 0 && (p.clip_start, p.clip_end) != (start, last.wrapping_add(1)) {
-        return false;
-    }
-    let mut rounds = false;
     if p.flags & POSE_LOOPS != 0
         && let Ok(loops) = u16::try_from(p.loops)
     {
         h.write(chr + l::MOTION_LOOPS_LEFT, loops);
         h.write(chr + CLIP_SPEED, CLIP_RUNS); // one that was over plays again
-        rounds = true;
     }
     if p.flags & POSE_FRAME != 0 && (start..=last).contains(&p.frame) {
         h.write(chr + l::MOTION_FRAME, p.frame);
     }
-    rounds
 }
 
 /// One hidden character: the leader, or what he carries.
@@ -840,6 +1082,8 @@ pub struct Desk {
     /// Something is asked for or held: the hooks' one load otherwise. Changed only under `asked`.
     active: AtomicBool,
     asked: Mutex<Asked>,
+    /// Only this module hides the leader (see [`LEADER_BY_US`]).
+    by_us: AtomicBool,
     /// The game thread's; Unity's thread locks it only to forget it, with the game stopped.
     kept: Mutex<Kept>,
 }
@@ -850,7 +1094,12 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 
 impl Desk {
     pub const fn new() -> Self {
-        Self { active: AtomicBool::new(false), asked: Mutex::new(Asked::new()), kept: Mutex::new(Kept::new()) }
+        Self {
+            active: AtomicBool::new(false),
+            asked: Mutex::new(Asked::new()),
+            by_us: AtomicBool::new(false),
+            kept: Mutex::new(Kept::new()),
+        }
     }
 
     pub fn active(&self) -> bool {
@@ -956,7 +1205,8 @@ impl Desk {
         }
         Status {
             count: u32::try_from(asked.loans.len()).unwrap_or(0),
-            leader_hidden: u32::from(asked.leader),
+            leader_hidden: if asked.leader { LEADER_ASKED } else { 0 }
+                | if self.by_us.load(Ordering::Acquire) { LEADER_BY_US } else { 0 },
             ended: asked.ended as u32,
             ends: asked.ends,
         }
@@ -970,6 +1220,7 @@ impl Desk {
         self.active.store(false, Ordering::Release);
         drop(asked);
         *lock(&self.kept) = Kept::new();
+        self.by_us.store(false, Ordering::Release);
     }
 
     // ---- the game's thread
@@ -978,6 +1229,7 @@ impl Desk {
     fn with_kept<R>(&self, f: impl FnOnce(&mut Kept) -> R) -> R {
         let mut kept = std::mem::replace(&mut *lock(&self.kept), Kept::new());
         let r = f(&mut kept);
+        self.by_us.store(kept.leader.as_ref().is_some_and(|k| !k.who.own), Ordering::Release);
         *lock(&self.kept) = kept;
         r
     }
@@ -1126,15 +1378,41 @@ impl Desk {
         }
     }
 
-    /// The game frees `chr`: it is lent no more, and not touched again.
-    fn disposed(&self, chr: u32) {
+    /// The room's scripts are about to run (`on`), or have run: they find their own motions. (They change a motion themselves
+    /// without a wait for the step's jobs, which read nothing of it.)
+    fn scripts(&self, h: &mut impl Field, on: bool) {
+        if !self.active() {
+            return;
+        }
+        self.with_kept(|kept| {
+            for held in &mut kept.held {
+                if held.tracks.other.is_some() && held.present(h) {
+                    held.tracks.scripts(h, held.chr, on);
+                }
+            }
+        });
+    }
+
+    /// The game moves a motion group. It looks after what is in the records by itself.
+    fn group_moved(&self, new: u32, old: u32) {
+        lock(&self.kept).held.iter_mut().for_each(|a| a.tracks.group_moved(new, old));
+    }
+
+    /// The game frees a motion group: who played from it has no motion.
+    fn group_freed(&self, group: u32) {
+        lock(&self.kept).held.iter_mut().for_each(|a| a.tracks.group_freed(group));
+    }
+
+    /// The game frees `chr`: it is lent no more, and not touched again. What a hidden leader carried is seen again.
+    fn disposed(&self, h: &mut impl Field, chr: u32) {
         self.with_kept(|kept| {
             if let Some(i) = kept.held.iter().position(|a| a.chr == chr) {
                 let held = kept.held.swap_remove(i);
                 lock(&self.asked).drop_loan(held.loan);
             }
-            if kept.leader.as_ref().is_some_and(|k| k.who.chr == chr) {
-                kept.leader = None;
+            if let Some(leader) = kept.leader.take_if(|k| k.who.chr == chr) {
+                h.call(STEP_JOBS_WAIT, &[]);
+                leader.carried.iter().for_each(|v| v.unveil(h));
             } else if let Some(leader) = &mut kept.leader {
                 leader.carried.retain(|v| v.chr != chr);
             }
@@ -1209,8 +1487,11 @@ type Hook = fn(&mut Exec, &Args, Next) -> Ret;
 
 /// Hooks the characters' step and what must not find one lent (before the boot).
 pub fn register(table: &mut Table) {
-    let hooks: [(u32, Hook); 9] = [
+    let hooks: [(u32, Hook); 12] = [
         (CALC_MAIN, on_calc_main),
+        (ATEL_EXEC, on_atel_exec),
+        (GROUP_MOVE, on_group_move),
+        (GROUP_DISPOSE, on_group_dispose),
         (WORKER_FRAME, on_worker_frame),
         (SET_HIDE_EVENT, on_set_hide_event),
         (SET_HIDE_CALC, on_set_hide_calc),
@@ -1237,6 +1518,33 @@ fn on_calc_main(e: &mut Exec, args: &Args, next: Next) -> Ret {
     let ret = next.call(e, args);
     DESK.after(&mut Live(e));
     ret
+}
+
+fn on_atel_exec(e: &mut Exec, args: &Args, next: Next) -> Ret {
+    if !busy(e) {
+        return next.call(e, args);
+    }
+    DESK.scripts(&mut Live(e), true);
+    let ret = next.call(e, args);
+    DESK.scripts(&mut Live(e), false);
+    ret
+}
+
+fn on_group_move(e: &mut Exec, args: &Args, next: Next) -> Ret {
+    if busy(e) {
+        DESK.group_moved(args.arg(Conv::Cdecl, 0), args.arg(Conv::Cdecl, 1));
+    }
+    next.call(e, args)
+}
+
+fn on_group_dispose(e: &mut Exec, args: &Args, next: Next) -> Ret {
+    if busy(e) {
+        let group = Live(e).call(GROUP_FIND, &[0, 1, 2].map(|i| args.arg(Conv::Cdecl, i)));
+        if group != 0 {
+            DESK.group_freed(group);
+        }
+    }
+    next.call(e, args)
 }
 
 fn on_worker_frame(e: &mut Exec, args: &Args, next: Next) -> Ret {
@@ -1287,7 +1595,8 @@ fn on_dispose_all(e: &mut Exec, args: &Args, next: Next) -> Ret {
 
 fn on_dispose(e: &mut Exec, args: &Args, next: Next) -> Ret {
     if busy(e) {
-        DESK.disposed(args.arg(Conv::Cdecl, 0));
+        let chr = args.arg(Conv::Cdecl, 0);
+        DESK.disposed(&mut Live(e), chr);
     }
     next.call(e, args)
 }

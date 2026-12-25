@@ -634,6 +634,8 @@ int32_t ffxu_field_warp(ffxu_game *g, int32_t room, int32_t entrance, char *buf,
  * default. The game's thread applies a pose right before its own step of the characters, once a world tick,
  * and the last pose holds until the next one. While a character is lent its script neither moves nor turns
  * it, and it cannot be talked to or bumped into; what the script wants for it meanwhile is what it gets back.
+ * Its own motion waits beside the pose's: a script that waits for its end waits until it is given back, and
+ * then it goes on from the very frame, in the part of it and with the rounds it had.
  *
  * Everything goes back by itself, and the leader is seen again: at a room change, a battle, when the player
  * loses the control (a scene, a talk, a game menu), at the title, and after 10 s without any of these calls
@@ -644,7 +646,7 @@ int32_t ffxu_field_warp(ffxu_game *g, int32_t room, int32_t entrance, char *buf,
 #define FFXU_POSE_HIDE 1u  /* hide it */
 #define FFXU_POSE_SHOW 2u  /* show it, also when its script hides it; neither: as its script has it */
 #define FFXU_POSE_FRAME 4u /* frame is given */
-#define FFXU_POSE_CLIP 8u  /* clip_start and clip_end are given: frame and loops count only in that clip */
+#define FFXU_POSE_CLIP 8u  /* clip_start and clip_end are given: only that part of the motion plays */
 #define FFXU_POSE_LOOPS 16u /* loops is given */
 #define FFXU_POSE_GAIT 32u /* gait is given */
 typedef struct ffxu_actor_pose {
@@ -652,9 +654,10 @@ typedef struct ffxu_actor_pose {
     float x, y, z;      /* the game's own coordinates, at most 1e5 from 0 on each axis */
     float yaw;          /* radians, at most 4 pi from 0 */
     uint32_t motion;    /* character << 16 | number; 0 keeps the one it has. Not loaded here: keeps it too */
-    int32_t frame;      /* 8.8 fixed; set once a pose, when it is inside the clip that plays */
-    int32_t clip_start, clip_end; /* 8.8 fixed; the end is one past the last value */
-    int32_t loops;      /* rounds left, 0 for ever; 0 to 32767 */
+    int32_t frame;      /* 8.8 fixed; set once a pose, when it is inside what plays */
+    int32_t clip_start, clip_end; /* 8.8 fixed; the end is one past the last value. What lies past the motion's
+                         * own end is left out; a part with none of its frames is the whole motion */
+    int32_t loops;      /* rounds left, 0 for ever; 0 to 32767. After the last one it stands on the last whole frame */
     float gait;         /* 0 to 200, a motion speed (ffxu_player_gait): its own stand, walk or run for it, where
                          * motion is 0 or not loaded */
     uint32_t flags;     /* FFXU_POSE_* */
@@ -683,9 +686,11 @@ typedef struct ffxu_scene_actor { uint32_t slot, key, flags; } ffxu_scene_actor;
 #define FFXU_SCENE_END_CONTROL 3u /* the player lost the control: a scene, a talk, a menu */
 #define FFXU_SCENE_END_NO_FIELD 4u
 #define FFXU_SCENE_END_SILENCE 5u /* 10 s without a call */
+#define FFXU_SCENE_LEADER_ASKED 1u /* he is to be hidden */
+#define FFXU_SCENE_LEADER_BY_US 2u /* he is hidden now, and only by this: the game would show him */
 typedef struct ffxu_scene_actors {
     uint32_t count;          /* characters lent */
-    uint32_t leader_hidden;
+    uint32_t leader_hidden;  /* FFXU_SCENE_LEADER_* */
     uint32_t ended, ends;    /* why everything last went back by itself, and how often it did */
 } ffxu_scene_actors;
 /* Writes the state, and up to max lent characters into rows (null with max 0). */
