@@ -9,6 +9,7 @@ name = "Multiplayer"
 version = "0.1.0"
 author = "FFXU"
 api = 65
+shared_battle = true       # no random battles for a guest, and going to the host's room (API 63)
 enabled = false
 net = true
 keep_store = true         # the player's name, colour and avatar; never a password
