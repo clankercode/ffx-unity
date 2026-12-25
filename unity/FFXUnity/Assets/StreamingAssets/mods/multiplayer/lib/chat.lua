@@ -25,26 +25,25 @@ local ROW = { { "id", "u32", U32 }, { "handle", "str", chat.HANDLE_BYTES }, { "c
   { "flags", "u8", U8 } }
 
 local TYPES = {
-  Say = { 0x12, { "scope", "u8", chat.DM }, { "to", "u32", U32 }, { "cid", "u32", U32 }, { "flags", "u8", 3 },
-    { "text", "str", chat.WIRE_BYTES }, { "spot", SPOT, tail = chat.SAY_SPOT }, { "quick", QUICK, tail = chat.SAY_QUICK } },
-  ChatSub = { 0x13, { "listen", "u8", 15 }, { "region", "u8", chat.REGION_MOST }, { "room", "u16", U16 }, { "have_world", "u64" },
-    { "have_region", "u64" } },
-  Who = { 0x14, { "prefix", "str", chat.PREFIX_BYTES }, { "region", "u8", chat.REGION_MOST } },
-  Block = { 0x15, { "id", "u32", U32 }, { "on", "u8", 1 } },
-  Said = { 0x95, { "scope", "u8", chat.DM }, { "flags", "u8", 15 }, { "mid", "u64" }, { "seq", "u64" }, { "server_ms", "u64" },
+  Say = { 0x12, { { "scope", "u8", chat.DM }, { "to", "u32", U32 }, { "cid", "u32", U32 }, { "flags", "u8", 3 },
+    { "text", "str", chat.WIRE_BYTES }, { "spot", SPOT, tail = chat.SAY_SPOT }, { "quick", QUICK, tail = chat.SAY_QUICK } } },
+  ChatSub = { 0x13, { { "listen", "u8", 15 }, { "region", "u8", chat.REGION_MOST }, { "room", "u16", U16 }, { "have_world", "u64" },
+    { "have_region", "u64" } } },
+  Who = { 0x14, { { "prefix", "str", chat.PREFIX_BYTES }, { "region", "u8", chat.REGION_MOST } } },
+  Block = { 0x15, { { "id", "u32", U32 }, { "on", "u8", 1 } } },
+  Said = { 0x95, { { "scope", "u8", chat.DM }, { "flags", "u8", 15 }, { "mid", "u64" }, { "seq", "u64" }, { "server_ms", "u64" },
     { "from", "u32", U32 }, { "to", "u32", U32 }, { "cid", "u32", U32 }, { "region", "u8", chat.REGION_MOST },
     { "handle", "str", chat.HANDLE_BYTES }, { "color", "u32", U32 }, { "text", "str", chat.WIRE_BYTES },
-    { "spot", SPOT, tail = chat.SPOT }, { "quick", QUICK, tail = chat.QUICK } },
-  ChatRefused = { 0x96, { "cid", "u32", U32 }, { "reason", "u8", U8 }, { "retry_ms", "u32", U32 } },
-  WhoList = { 0x97, { "total", "u16", U16 }, { "entries", ROW, count = chat.ROWS_MOST } },
-  ContactState = { 0x98, { "id", "u32", U32 }, { "state", "u8", 2 } },
-  ChatHistoryDone = { 0x99, { "scope", "u8", chat.WORLD }, { "region", "u8", chat.REGION_MOST }, { "seq", "u64" } },
+    { "spot", SPOT, tail = chat.SPOT }, { "quick", QUICK, tail = chat.QUICK } } },
+  ChatRefused = { 0x96, { { "cid", "u32", U32 }, { "reason", "u8", U8 }, { "retry_ms", "u32", U32 } } },
+  WhoList = { 0x97, { { "total", "u16", U16 }, { "entries", ROW, count = chat.ROWS_MOST } } },
+  ContactState = { 0x98, { { "id", "u32", U32 }, { "state", "u8", 2 } } },
+  ChatHistoryDone = { 0x99, { { "scope", "u8", chat.WORLD }, { "region", "u8", chat.REGION_MOST }, { "seq", "u64" } } },
 }
 local by_id = {}
 for name, t in pairs(TYPES) do
-  local entry = { id = t[1], name = name, fields = {} }
-  for i = 2, #t do entry.fields[i - 1] = t[i] end
-  TYPES[name], by_id[entry.id] = entry, entry
+  t.id, t.name, t.fields = t[1], name, t[2]
+  by_id[t[1]] = t
 end
 
 -- The type byte of a message's name.
@@ -321,11 +320,23 @@ end
 -- What another player wrote or is called, as the relay says it. The rules are the relay's to keep, so here only what could
 -- make one line look like another is taken out: control characters, what turns the text around or has no width, line ends.
 -- In UTF-8 bytes, since a pattern sees the low byte alone of any other character. (A joiner stays: it holds emoji together.)
-local UNSEEN = { ["\216\156"] = "", ["\225\160\142"] = "", ["\239\187\191"] = "", ["\226\129\160"] = "", ["\226\128\168"] = " ", ["\226\128\169"] = " " }
-for i = 0, 31 do UNSEEN[string.char(i)] = (i == 9 or i == 10 or i == 13) and " " or "" end
-for i = 127, 159 do UNSEEN[i == 127 and "\127" or "\194" .. string.char(i)] = "" end
-for _, last in ipairs({ 139, 140, 142, 143, 170, 171, 172, 173, 174 }) do UNSEEN["\226\128" .. string.char(last)] = "" end
-for last = 166, 169 do UNSEEN["\226\129" .. string.char(last)] = "" end
+-- (written out: tables that are filled in loops took most of what loading the mod may)
+local UNSEEN = {
+  ["\216\156"] = "", ["\225\160\142"] = "", ["\239\187\191"] = "", ["\226\129\160"] = "", ["\226\128\168"] = " ",
+  ["\226\128\169"] = " ", ["\0"] = "", ["\1"] = "", ["\2"] = "", ["\3"] = "", ["\4"] = "", ["\5"] = "", ["\6"] = "",
+  ["\7"] = "", ["\8"] = "", ["\9"] = " ", ["\10"] = " ", ["\11"] = "", ["\12"] = "", ["\13"] = " ", ["\14"] = "",
+  ["\15"] = "", ["\16"] = "", ["\17"] = "", ["\18"] = "", ["\19"] = "", ["\20"] = "", ["\21"] = "", ["\22"] = "",
+  ["\23"] = "", ["\24"] = "", ["\25"] = "", ["\26"] = "", ["\27"] = "", ["\28"] = "", ["\29"] = "", ["\30"] = "",
+  ["\31"] = "", ["\127"] = "", ["\194\128"] = "", ["\194\129"] = "", ["\194\130"] = "", ["\194\131"] = "",
+  ["\194\132"] = "", ["\194\133"] = "", ["\194\134"] = "", ["\194\135"] = "", ["\194\136"] = "", ["\194\137"] = "",
+  ["\194\138"] = "", ["\194\139"] = "", ["\194\140"] = "", ["\194\141"] = "", ["\194\142"] = "", ["\194\143"] = "",
+  ["\194\144"] = "", ["\194\145"] = "", ["\194\146"] = "", ["\194\147"] = "", ["\194\148"] = "", ["\194\149"] = "",
+  ["\194\150"] = "", ["\194\151"] = "", ["\194\152"] = "", ["\194\153"] = "", ["\194\154"] = "", ["\194\155"] = "",
+  ["\194\156"] = "", ["\194\157"] = "", ["\194\158"] = "", ["\194\159"] = "", ["\226\128\139"] = "",
+  ["\226\128\140"] = "", ["\226\128\142"] = "", ["\226\128\143"] = "", ["\226\128\170"] = "", ["\226\128\171"] = "",
+  ["\226\128\172"] = "", ["\226\128\173"] = "", ["\226\128\174"] = "", ["\226\129\166"] = "", ["\226\129\167"] = "",
+  ["\226\129\168"] = "", ["\226\129\169"] = "",
+}
 
 function chat.clean(text)
   local utf8 = bytes.to_utf8(text)

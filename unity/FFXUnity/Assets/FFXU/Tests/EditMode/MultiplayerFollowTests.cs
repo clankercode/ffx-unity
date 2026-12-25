@@ -24,9 +24,11 @@ namespace FFXU.Tests
         }
 
         [TearDown]
-        public void RemoveFolder() { if (Directory.Exists(_dir)) Directory.Delete(_dir, true); }
+        public void RemoveFolder() { _api = null; if (Directory.Exists(_dir)) Directory.Delete(_dir, true); }
 
         private static string Bundled => Path.Combine(Application.streamingAssetsPath, "mods");
+        /// <summary>Another mod API for the mod than its own, for a test of an FFXU that lacks a call.</summary>
+        private string _api;
 
         /// <summary>A host with the mod's libraries in a mod's sandbox and <paramref name="main"/> in place of its main.lua.</summary>
         private ModHost Load(string main, IModServices services = null, ModState state = null)
@@ -35,7 +37,8 @@ namespace FFXU.Tests
             Directory.CreateDirectory(Path.Combine(folder, "lib"));
             foreach (string file in Directory.GetFiles(Path.Combine(Bundled, Id, "lib"), "*.lua"))
                 File.Copy(file, Path.Combine(folder, "lib", Path.GetFileName(file)), true);
-            File.Copy(Path.Combine(Bundled, Id, ModManifest.FileName), Path.Combine(folder, ModManifest.FileName), true);
+            File.WriteAllText(Path.Combine(folder, ModManifest.FileName), System.Text.RegularExpressions.Regex.Replace(
+                File.ReadAllText(Path.Combine(Bundled, Id, ModManifest.FileName)), "(?m)^api = [0-9]+", m => _api == null ? m.Value : "api = " + _api));
             File.WriteAllText(Path.Combine(folder, "main.lua"), main);
             var host = new ModHost(services ?? new ModNetServices(), state ?? new ModState { Map = 7, Update = 1 }, id => id == Id, () => 0);
             host.LoadAll(Path.Combine(_dir, "mods"));
@@ -345,7 +348,7 @@ function take(list) local s = table.concat(list, ', ') for i = #list, 1, -1 do l
         [Test]
         public void WithoutTheGamesSwitchNothingBreaks()
         {
-            // the mod's own ffxu, whose API is older than 63 here
+            _api = "62"; // the mod's own ffxu, older than the switch
             var lua = Lua("follow = Follow.new(room)");
             Assert.That(Get(lua, "ffxu.encounters"), Is.EqualTo("nil"), "this test is of an FFXU without it");
             Join(lua, Coop);
@@ -842,6 +845,7 @@ function take(list) local s = table.concat(list, ', ') for i = #list, 1, -1 do l
         [Test]
         public void AnFfxuWithoutJumpsSaysSo()
         {
+            _api = "62";
             var lua = Offered("deps.field = nil follow = Follow.new(room, deps)");
             Assert.That(Get(lua, "ffxu.field.warp"), Is.EqualTo("nil"), "this test is of an FFXU without it");
             Assert.That((Accept(lua), Get(lua, "take(toasts)")), Is.EqualTo(("false this FFXU cannot jump", "Multiplayer: this FFXU cannot jump.")));
