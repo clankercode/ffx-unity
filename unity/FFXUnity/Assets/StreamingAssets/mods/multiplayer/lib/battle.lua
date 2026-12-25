@@ -334,7 +334,7 @@ function battle:count_anew(said)
 end
 
 -- Looks at a message of the battle channel as it comes (lib/room.lua's listen(), which has looked at its length and at who
--- may say something): true when it may wait to be read; then also whether it was asked anew who is heard. For a Start
+-- may say something): true when it may wait to be read; then also whether it was asked anew who is heard. For a long one
 -- (set_aside) the bytes of the relay's clock come along: a look at it costs by its length.
 function battle:lets_in(id, body, start, a, b, c)
   if id == self.room.me then -- (our own word comes back: we act on it only then, and count anew where the others do)
@@ -344,7 +344,7 @@ function battle:lets_in(id, body, start, a, b, c)
   end
   if self.deaf[id] then return false end -- (while another host is on the way everybody's is shown to us)
   local said = self.said[id]
-  if not start then a, b, c = body:unicode(CLOCK, CLOCK + 2) end
+  if not a then a, b, c = body:unicode(CLOCK, CLOCK + 2) end
   local window = a - a % 32 + b * 0x100 + c * 0x10000
   if not said or said.window ~= window then
     said = { window = window, n = 0 }
@@ -376,7 +376,11 @@ function battle:hears(id) return not self.ear.ids or self.ear.ids[id] == true en
 battle.LONGEST, battle.CHANNEL = HEAD + Proto.START_MOST, Proto.CHANNEL
 function battle:set_aside(body, from)
   local h = { body:unicode(1, HEAD + 10) }
-  if h[HEAD + 1] ~= 1 or #body < HEAD + SMALLEST_START then return nil end
+  if h[HEAD + 1] ~= 1 or #body < HEAD + SMALLEST_START then
+    -- (it counts like any other message: it costs more than most, and who sends many is soon not heard any more)
+    local _, longer = self:lets_in(from, body, false, h[CLOCK], h[CLOCK + 1], h[CLOCK + 2])
+    return nil, longer
+  end
   local function u32(at) return h[at] + h[at + 1] * 0x100 + h[at + 2] * 0x10000 + h[at + 3] * 0x1000000 end
   local good, longer = self:lets_in(from, body, true, h[CLOCK], h[CLOCK + 1], h[CLOCK + 2])
   if not good then return nil, longer end

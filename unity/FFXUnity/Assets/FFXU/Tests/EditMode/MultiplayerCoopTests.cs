@@ -2593,5 +2593,141 @@ ffxu = setmetatable({ battle_sync = calls }, { __index = ffxu })
             }
             Assert.That(p.Game.Calls, Is.Empty, string.Join(" ", p.Game.Calls));
         }
+
+        // ---- review 3 ----
+
+        /// <summary>
+        /// Long messages on the battle channel that are no Start, at the relay's limits, from who is heard in a battle. Each costs
+        /// the most there is and counts like any other, so soon nobody hears the sender: no link closes, the host plays for a
+        /// player who does it, and a host who does it has no guests any more (D1).
+        /// </summary>
+        [Test]
+        public void LongMessagesThatAreNoStartCountForTheirSender([Values("player", "host")] string who, [Values(1500, 3440)] int size,
+            [Values("3 members, 10 fps", "3 members, 15 fps", "16 members, 15 fps")] string room)
+        {
+            const int seconds = 60;
+            int count = room.StartsWith("16") ? 16 : 3, fps = room.EndsWith("10 fps") ? 10 : 15;
+            using var t = new Table_(_dir, 3, "{\"turn_timeout_s\":10}", before: p => p.Game.Turns = 100000);
+            if (count > 3) t.Fill(count);
+            foreach (var p in t.Players) p.Game.TurnFrames = fps;
+            t.Fight();
+            Quiet(t);
+            uint from = who == "host" ? 9u : 7u;
+            var others = t.Players.Where(p => p.Id != from).ToList();
+            var payload = new byte[size - 27];
+            payload[0] = 5; // (a Hash, by its first byte, and far too long for one)
+            var allowed = new Allowance();
+            int n = 0, most = 0;
+            for (int f = 0; f < seconds * fps; f++)
+            {
+                for (; allowed.Take(size); n++) t.Relay(from, 0, 3, payload);
+                allowed.Pass(1.0 / fps);
+                if (count > 3) Walk(t, count, f, fps);
+                t.Frame(1000.0 / fps);
+                foreach (var p in t.Players) Assert.That(p.Link.Over, Is.False, $"{p.Name}: the link closed after {f / fps} s, {n} messages");
+                if (f >= seconds * fps / 2) most = Math.Max(most, others.Max(p => p.Link.Stats().Waiting));
+            }
+            InBudget(t, $"{size} bytes that are no Start from the {who}, {room}: {n} messages, waiting {most} at most in the second half, turns {string.Join(" ", t.Players.Select(p => p.Game.Turn))}");
+            Assert.That(most, Is.LessThan(200), "what waits does not grow");
+            foreach (var p in others) Assert.That(p.Services.Logs.Count(x => x.Contains("sends too much on the battle channel")), Is.EqualTo(1), p.Name + " hears no more of it:\n" + p.Log);
+            if (who == "host")
+            {
+                foreach (var p in others) Assert.That((p.Game.Shared, p.Said.Contains("The host's game sends too much.")), Is.EqualTo((false, true)), p.Name + " is let go and told why");
+                return;
+            }
+            Assert.That(t["Tidus"].Log, Does.Contain("Yuna sends too much: the host plays for them."));
+            foreach (var p in others)
+            {
+                Assert.That(p.Game.Shared, Is.True, p.Name + ": " + p.Game.Aborted);
+                Assert.That(p.Game.Turn, Is.GreaterThan(seconds / 5), p.Name + ": and the battle goes on");
+            }
+        }
+
+        /// <summary>
+        /// The host's settings at the relay's limits, with another mode each time, in a battle of a full room at 10 frames a second:
+        /// only the newest wait, whatever their mode is. No link closes, what waits does not grow, and the last mode counts (D2).
+        /// </summary>
+        [TestCase(3300, (byte)4)]
+        [TestCase(3440, CoopMode)]
+        [TestCase(3600, (byte)4)]
+        public void SettingsWhoseModeChangesEachTimeCloseNoLink(int size, byte last)
+        {
+            const int fps = 10, seconds = 150;
+            string text = "{\"turn_timeout_s\":10,\"x\":\"" + new string('a', size - 30) + "\"}";
+            using var t = new Table_(_dir, 3, "{\"turn_timeout_s\":10}", before: p => p.Game.Turns = 100000);
+            t.Fill(16);
+            foreach (var p in t.Players) p.Game.TurnFrames = fps;
+            t.Fight();
+            Quiet(t);
+            var allowed = new Allowance();
+            int n = 0, first = 0, most = 0;
+            for (int f = 0; f < seconds * fps; f++)
+            {
+                for (; ; n++)
+                {
+                    byte[] one = FakeRelay.RoomUpdated(n % 2 == 0 ? (byte)4 : CoopMode, text + new string(' ', n % 7));
+                    if (!allowed.Take(one.Length)) break;
+                    t.ToAll(one, 9);
+                }
+                allowed.Pass(1.0 / fps);
+                Walk(t, 16, f, fps);
+                t.Frame(1000.0 / fps);
+                foreach (var p in t.Players) Assert.That(p.Link.Over, Is.False, $"{p.Name}: the link closed after {f / fps} s, {n} messages, waiting {first} at most in the first 30 s, {most} after");
+                int waits = t.Players.Max(p => p.Link.Stats().Waiting);
+                if (f < 30 * fps) first = Math.Max(first, waits); else most = Math.Max(most, waits);
+            }
+            InBudget(t, $"settings of {size} bytes with another mode each time for {seconds} s: {n} messages, waiting {first} at most in the first 30 s, {most} after; turn {t.Players.Min(p => p.Game.Turn)}");
+            Assert.That(most, Is.LessThan(200), "what waits does not grow");
+            Assert.That(t.Players.Select(p => p.Game.Shared), Is.All.True, string.Join(", ", t.Players.Select(p => p.Game.Aborted)));
+            Assert.That(t.Players.Min(p => p.Game.Turn), Is.GreaterThan(seconds / 5), "and the battle goes on");
+            // the last word is the one that counts, for the window and for the next battle
+            t.ToAll(FakeRelay.RoomUpdated(last == 4 ? CoopMode : (byte)4, text));
+            t.ToAll(FakeRelay.RoomUpdated(last, text + " "));
+            foreach (var p in t.Players) p.Game.Turns = t.Players.Max(x => x.Game.Turn) + 3;
+            t.Until(() => t.Players.All(p => p.Game.Over), "the battle ends");
+            t.Frames(400);
+            foreach (var p in t.Players)
+            {
+                Assert.That(p.Text, Does.Contain("Mode " + (last == 4 ? "Wander" : "Co-op")), p.Name);
+                Assert.That(p.Game.Role, Is.EqualTo(last == 4 ? null : p.Id == 9 ? "host" : "guest"), p.Name);
+            }
+        }
+
+        /// <summary>
+        /// Long settings that overwrite each other while Yuna's game stands still, with a battle's Start behind them. When the last
+        /// mode is Co-op she hears the Start and plays the battle; when it was taken back she hears none (D2, and C5 again).
+        /// </summary>
+        [Test]
+        public void LongSettingsThatOverwriteEachOtherLoseNoChangeOfMode([Values("C", "W C", "C W C", "W C W C", "C W", "W C W")] string modes, [Values(426, 8000)] int size)
+        {
+            using var t = new Table_(_dir, 3, join: false, before: p => p.Game.StartSize = size);
+            t.Mode = 4;
+            t.Join();
+            t["Yuna"].Frozen = true;
+            bool coop = modes.EndsWith("C");
+            int n = 0;
+            foreach (string mode in modes.Split(' ')) t.ToAll(FakeRelay.RoomUpdated(mode == "C" ? CoopMode : (byte)4, "{\"x\":\"" + new string('a', 3000 + n++) + "\"}"));
+            if (!coop)
+            {
+                t.Frames(60);
+                t.Relay(9, 7, 3, StartOf((9u << 16) + 1, size)); // (one that was on its way when the change was taken back)
+                t["Yuna"].Frozen = false;
+                t.Frames(60);
+                Assert.That(t["Yuna"].Game.Calls, Has.None.Contains("start"), string.Join(" ", t["Yuna"].Game.Calls));
+                Assert.That(t.Of(9), Is.Empty, "and none is declined");
+                foreach (var p in t.Players) Assert.That((p.Game.Role, p.Text.Contains("Mode Wander")), Is.EqualTo(((string)null, true)), p.Name);
+                return;
+            }
+            t.Until(() => t["Tidus"].Game.Role == "host", "the host is armed", 400);
+            t["Tidus"].Game.Encounter();
+            t.Until(() => t.Of(1).Count > 0, "the Start is out", 200);
+            t.Frame();
+            t["Yuna"].Frozen = false;
+            double at = t.Now;
+            t.Until(() => t.Of(3).Count > 0, "Go");
+            Assert.That(t.Now - at, Is.LessThan(5000), "nobody waits for her");
+            t.Until(() => t.Players.All(p => p.Game.Over || !p.Game.Shared), "it ends");
+            t.Same();
+        }
     }
 }

@@ -429,6 +429,8 @@ local DROPPING, KEEPING, QUEUEING, SKIPPING, READING_ANY, LISTING = 190, 130, 26
 -- Settings that take the place of those that wait, the same ones again, and what a long body costs besides each look at it: that
 -- is a step for every 16 bytes, so there is one look, and two at a Start.
 local REPLACING, SAME, LONG, LOOKING_LONG = 100, 45, Room.LONG, 45
+-- (and to tell lib/battle.lua of a change to Co-op, when it has nobody to ask for anew)
+local EXPECTING = 60
 -- To draw the battle's window, in a frame that does not draw the other one.
 local DRAWING_BATTLE = 2600
 -- A room of shared battles brings more messages than TAKE a frame when the game runs slowly (a minimized window's 10 frames a
@@ -462,7 +464,8 @@ local JAMS, JAMMED_DRAW_MS, JAMMED_FOR_MS, JAMMED_PATIENCE = 4, 4000, 500, 10
 
 -- The room's settings say all there is to say, and a host may send 4 KiB of them hundreds of times a second: only the newest
 -- wait, in the place of those that did, and nobody reads the others. Answers what it cost. (take_messages does the same by
--- itself while their mode stays the same.)
+-- itself with long ones, when some wait.) A host may change the mode with each of them: only a change to Co-op that
+-- lib/battle.lua does not know of yet is said to it. One that is taken back it forgets when the settings are read.
 local function newest_settings(body, mode)
   local cost = REPLACING
   if not newest then
@@ -470,7 +473,10 @@ local function newest_settings(body, mode)
     settings_at, cost = last, QUEUEING
   end
   newest, newest_mode = body, mode
-  return mode ~= room.mode and battle:expect(mode) and cost + ASKING or cost
+  if mode == Room.COOP and not battle.ahead and mode ~= room.mode then
+    return cost + (battle:expect(mode) and ASKING or EXPECTING)
+  end
+  return cost
 end
 
 -- Takes a message of another kind, by its first six bytes. Answers what it cost.
@@ -510,6 +516,8 @@ local function take_messages(work, most_work)
   if join_waits then return work end
   work = work + POLLING
   local left, most, opened, stop = TAKE, room:joined() and ROOM_BODY or LIST_BODY, room.opened, nil
+  -- (the mode that is news to lib/battle.lua, for the long settings: nothing is read in here, so one look is enough)
+  local news = room.mode ~= Room.COOP and not battle.ahead and Room.COOP or nil
   while left > 0 and not stop do
     if not polled[next_polled] then
       polled, next_polled = link:poll(left), 1
@@ -539,9 +547,10 @@ local function take_messages(work, most_work)
         if work + look > most_work then stop = at break end
         work = work + look
         local kind, a, b, c, d, channel = body:unicode(1, 6)
-        if kind == SETTINGS and a == newest_mode and newest and size <= most then
-          newest = body
+        if kind == SETTINGS and newest and size <= most then
+          newest, newest_mode = body, a
           work = work + REPLACING
+          if a == news then work, news = work + (battle:expect(a) and ASKING or EXPECTING), nil end
         elseif channel == Battle.CHANNEL and kind == RELAYED and battle.ear then
           local from = a + b * 0x100 + c * 0x10000 + d * 0x1000000
           if battle:hears(from) then -- (a second look, which has to fit as well)
