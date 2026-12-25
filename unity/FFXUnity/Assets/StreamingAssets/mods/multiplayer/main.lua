@@ -242,6 +242,7 @@ end }
 handover = Handover.new(room, send)
 announce = Announce.new(room, send, ffxu.clock.ms, leave)
 battle = Battle.new{ room = room, sync = ffxu.battle_sync, send = send, clock = ffxu.clock.ms, log = ffxu.log,
+  overdrives = ffxu.overdrive_sync,
   up = function() return app.state() == "up" end, pulse = function(id) return avatars.last[id] end,
   changed = function(shares)
     battle_hud:changed()
@@ -486,6 +487,8 @@ local TAKE_ELSE, TAKE_BATTLE = TAKE, 128
 -- In a room of shared battles: a Start that is set aside, a battle message that is queued, one that is weighed and left out,
 -- and one of somebody who has no say now (LOOKS: what room:skim answers).
 local ASIDE, FIGHTING, WEIGHING, UNHEARD = 1150, 415, 330, 200
+-- (and long ones, besides the looks at them: one that is weighed, and one of somebody who has no say)
+local WEIGHING_LONG, UNHEARD_LONG = 370, 165
 -- (and to ask anew who is heard: at a Start, a Go, when somebody is too loud, when another host or a Co-op room is on the way)
 local ASKING = 450
 -- To ask the link for messages at all, and by how much the last one taken goes over at most, but for the few that cost more.
@@ -553,7 +556,7 @@ local function take_start(body, from)
     return ASIDE
   end
   room.dropped = room.dropped + 1
-  return longer and WEIGHING + ASKING or WEIGHING
+  return longer and WEIGHING_LONG + ASKING or WEIGHING_LONG
 end
 
 -- Takes messages from the link up to the work `most_work`; `work` so far, answers the work then. What is left of a poll waits
@@ -605,7 +608,7 @@ local function take_messages(work, most_work)
             work = work + look + take_start(body, from)
           else
             room.dropped = room.dropped + 1
-            work = work + UNHEARD
+            work = work + UNHEARD_LONG
           end
         elseif size > most then
           room.ignored = room.ignored + 1
