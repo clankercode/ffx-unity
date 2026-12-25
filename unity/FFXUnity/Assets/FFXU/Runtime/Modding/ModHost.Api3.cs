@@ -110,6 +110,7 @@ namespace FFXU.Modding
         private DynValue DataOverrideFile(Mod m, CallbackArguments a)
         {
             m.Budget.Charge(32);
+            if (BattleArmed) return Answer(BattleSharing); // lane B611: the other games would not have the file
             string archivePath = a.AsType(0, "override_file", DataType.String).String;
             string relativePath = a.AsType(1, "override_file", DataType.String).String;
 
@@ -133,6 +134,7 @@ namespace FFXU.Modding
             string err = _services.RegisterFileOverride(m.Id, normArchive, fullPath);
             if (err != null) return Answer(err);
             m.FileOverrides.Add(normArchive);
+            ForgetBattleHash(); // lane B611
             return DynValue.True;
         }
 
@@ -144,6 +146,7 @@ namespace FFXU.Modding
             if (normArchive == null) return DynValue.False;
             bool removed = m.FileOverrides.Remove(normArchive);
             bool cleared = _services.ClearFileOverride(m.Id, normArchive);
+            ForgetBattleHash(); // lane B611
             return DynValue.NewBoolean(removed || cleared);
         }
 

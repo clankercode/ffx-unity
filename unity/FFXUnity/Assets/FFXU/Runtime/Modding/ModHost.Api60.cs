@@ -30,8 +30,8 @@ namespace FFXU.Modding
             m.Budget.Charge(20);
             var spec = FigureSpec(a, 0, FigureFn);
             var made = new RemoteFigure(m.Id, 0);
-            if (!ApplyFigure(made, spec, FigureFn, true, out string why)) return DynValue.NewTuple(DynValue.Nil, DynValue.NewString(why));
-            var f = RemoteFigures.Add(m.Id, made.Model, out why);
+            if (!ApplyFigure(m, made, spec, FigureFn, true, out string why)) return DynValue.NewTuple(DynValue.Nil, DynValue.NewString(why));
+            var f = made.Fiend != 0 ? RemoteFigures.AddFiend(m.Id, made.Fiend, out why) : RemoteFigures.Add(m.Id, made.Model, out why);
             if (f == null) return DynValue.NewTuple(DynValue.Nil, DynValue.NewString(why));
             f.Name = made.Name;
             f.Color = made.Color;
@@ -72,7 +72,7 @@ namespace FFXU.Modding
             m.Budget.Charge(4);
             var t = FigureSpec(a, 1, "figure:set");
             if (f.Removed) return FigureRefused(RemoteFigures.Gone);
-            return ApplyFigure(f, t, "figure:set", false, out string why) ? DynValue.True : FigureRefused(why);
+            return ApplyFigure(m, f, t, "figure:set", false, out string why) ? DynValue.True : FigureRefused(why);
         }
 
         private static DynValue FigureRemove(Mod m, RemoteFigure f)
@@ -83,13 +83,23 @@ namespace FFXU.Modding
             return DynValue.True;
         }
 
-        private static bool ApplyFigure(RemoteFigure f, Table t, string fn, bool create, out string why)
+        private static bool ApplyFigure(Mod m, RemoteFigure f, Table t, string fn, bool create, out string why)
         {
             why = "";
-            int model = f.Model;
+            int model = f.Model, fiend = f.Fiend;
             var v = t.Get("model");
-            if (create || !v.IsNil())
+            // API 68 (lane mp-fiends-host): a monster's number instead of a party member's
+            if (m.Manifest.Api >= 68 && !t.Get("fiend").IsNil())
             {
+                if (!v.IsNil()) throw new ScriptRuntimeException($"{fn}: give 'model' or 'fiend', not both");
+                double n = FigureNumber(t, fn, "fiend", null);
+                if (!create && fiend == 0) { why = "this figure is a party member"; return false; }
+                if (!(n >= 1 && n <= RemoteFigures.MaxFiend) || n != Math.Floor(n)) { why = RemoteFigures.NoFiend; return false; }
+                fiend = (int)n;
+            }
+            else if (create || !v.IsNil())
+            {
+                if (fiend != 0) { why = "this figure is a fiend"; return false; }
                 double n = FigureNumber(t, fn, "model", null);
                 model = n >= 1 && n <= 255 && n == Math.Floor(n) ? (int)n : 0;
                 if (!RemoteFigures.Supported(model)) { why = RemoteFigures.NoModel; return false; }
@@ -117,6 +127,7 @@ namespace FFXU.Modding
                 visible = seen.Boolean;
             }
             f.Model = model;
+            f.Fiend = fiend;
             f.Color = color;
             f.Name = name;
             f.Visible = visible;

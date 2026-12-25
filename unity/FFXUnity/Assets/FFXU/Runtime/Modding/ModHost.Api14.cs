@@ -588,6 +588,8 @@ namespace FFXU.Modding
             var list = a.AsType(0, "settings", DataType.Table).Table;
             m.SettingDefs.Clear();
             int n = Math.Min(list.Length, MaxModSettings);
+            if (list.Length > n) // lane B610: a cap says what it left out
+                _services.Log(m.Id, "ffxu.ui.settings: " + CutNote(list.Length - n, "row", "a mod's card keeps its first " + MaxModSettings), true);
             for (int i = 1; i <= n; i++)
             {
                 var row = list.Get(i);
@@ -813,7 +815,7 @@ namespace FFXU.Modding
                 PushState(m);
                 m.Args2[0] = DynValue.NewString(def.Key);
                 m.Args2[1] = ToLuaReadOnly(m, next, "ffxu.settings." + def.Key);
-                Invoke(m, def.OnChange, m.Args2, EventBudgetMs, "setting_change");
+                InvokeByPlayer(m, def.OnChange, m.Args2, "setting_change");
             }
         }
 

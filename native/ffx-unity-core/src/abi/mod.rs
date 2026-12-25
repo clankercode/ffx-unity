@@ -16,6 +16,7 @@ mod completion; // lane B400 (completionist): ffxu_completion_read / ffxu_comple
 mod core;
 mod dream; // lane B23 (screen-passes)
 mod editors; // lane B138 (kernel-text-editor)
+mod encounters; // lane B614 (mp-encounters)
 mod enemy_editor; // lane B134 (enemy-editor)
 mod mods; // lane B134 (enemy-editor)
 mod shatter; // lane B23 (screen-passes)
@@ -50,16 +51,19 @@ mod mix; // lane B421 (mix-tracker)
 pub(crate) mod pause; // lane B418 (pause-menu-polish)
 mod lightning; // lane B248 (thunder-plains)
 mod player_gait; // lane B599 (mp-field-read)
+mod scene_actors; // lane mp-scene-actors: field characters lent to a mod, the leader hidden
 mod magic_urn; // lane B516 (magic-urn-helper): the live pick of the Magic Urn battles
 mod ronso; // lane B270 (ronso-hint)
 mod capture; // lane B291 (capture-helper)
 mod overdrive; // lane B28 (battle-polish)
+mod overdrive_sync; // lane mp-overdrive (API 64)
 mod parts; // lane B22 (baaj-models)
 mod sensor; // lane B48 (sensor)
 mod shop; // lane B102 (shop)
 pub(crate) mod message_text;
 mod msg_skip; // lane B98 (msg-skip)
 mod cursor_sound; // lane B476 (menu-cursor-sound)
+mod game_menu; // lane menu-instant-select: the game menu that is up, its cursor put on a row
 pub(crate) mod name_entry;
 pub(crate) mod pickups; // lane B16 (pickup-toasts)
 pub(crate) mod saves;

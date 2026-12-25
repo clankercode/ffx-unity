@@ -64,6 +64,7 @@ namespace FFXU.Modding
         private static readonly DynValue CheatsNotAskedAnswer = Answer(CheatsNotAsked);
         private static readonly DynValue CheatsOffAnswer = Answer(CheatsOff);
         private static readonly DynValue CheatsMissingAnswer = Answer(CheatsMissing);
+        private static readonly DynValue CheatsSharingAnswer = Answer(BattleSharing); // lane B611
 
         public sealed partial class Mod
         {
@@ -203,7 +204,7 @@ namespace FFXU.Modding
             PlayerActs(m);
             if (action.Toggle) return RunToggle(m, action, actionId); // lane B422
             PushState(m);
-            Invoke(m, action.Fn, m.Args0, EventBudgetMs, "menu action '" + actionId + "'");
+            InvokeByPlayer(m, action.Fn, m.Args0, "menu action '" + actionId + "'");
             return m.Running ? null : m.Error;
         }
 
@@ -226,6 +227,7 @@ namespace FFXU.Modding
         {
             if (!m.Manifest.Cheats) return CheatsNotAsked;
             if (_services is not IModCheats cheats) return CheatsMissing;
+            if (_battle.Shared) return BattleSharing; // lane B611: it would change this game's battle only
             return cheats.CheatsAllowed ? null : CheatsOff;
         }
 
@@ -233,6 +235,7 @@ namespace FFXU.Modding
         {
             if (!m.Manifest.Cheats) return CheatsNotAskedAnswer;
             if (_services is not IModCheats cheats) return CheatsMissingAnswer;
+            if (_battle.Shared) return CheatsSharingAnswer; // lane B611: as the gate has it
             return cheats.CheatsAllowed ? DynValue.True : CheatsOffAnswer;
         }
 
@@ -278,6 +281,7 @@ namespace FFXU.Modding
             [CheatsOff] = CheatsOffToast,
             [CheatsNotAsked] = "not a cheat mod",
             [CheatsMissing] = "no cheat support",
+            [BattleSharing] = "battle is shared", // lane B611
             ["primer cheats are not available in this FFXU"] = "no cheat support",
             ["blitz cheats are not available in this FFXU"] = "no cheat support",
             ["blitzball league is not unlocked yet"] = "blitzball locked",

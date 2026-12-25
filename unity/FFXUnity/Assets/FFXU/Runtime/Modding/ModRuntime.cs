@@ -28,10 +28,10 @@ namespace FFXU.Modding
     /// Mods page's switch; automated runs have it off unless they ask (<see cref="UserSettings.ModsForRun"/>).
     /// </summary>
     [DefaultExecutionOrder(150)] // after the game UI (100) has read the snapshot
-    public sealed class ModRuntime : MonoBehaviour, IModServices, IModCheats, IModItemCheats, IModAirship, IModAirshipCheats,
+    public sealed class ModRuntime : MonoBehaviour, IModServices, IModOverdrives, IModCheats, IModItemCheats, IModAirship, IModAirshipCheats,
         IModPrimers, IModPrimerCheats, IModMap, IModBlitzScorers, IModBlitzScorersCheats, IModPlaces, IModSaveEditor, IModGearNames, IModMix, IModAbilityCurator, IModAutoBattle, IModEquipGear, IModBlitzTechNames,
-        IModPartyProgress, IModJechtSpheres, IModProgress, IModAutoLife, IModNet,
-        IModFieldActors
+        IModPartyProgress, IModJechtSpheres, IModProgress, IModAutoLife, IModNet, IModBattleSync, IModEncounters,
+        IModFieldActors, IModGameMenu, IModSceneActors
 {
         public static ModRuntime Instance { get; private set; }
         /// <summary>Seconds a changed file waits for more changes before its mod reloads (editors save in steps).</summary>
@@ -192,6 +192,8 @@ namespace FFXU.Modding
         public int WindowsShown => _windows?.Shown ?? 0;
         /// <summary>Lane B320 (API 14): retained HUD groups / bars / plates shown now (for the self-test).</summary>
         internal ModHudView HudView => _hudView;
+        /// <summary>For the self-tests: the mods' windows as drawn (null while no mod has one).</summary>
+        internal ModWindows WindowsView => _windows;
         private readonly List<ModCardSlot> _cardSlots = new List<ModCardSlot>();
         public int HudBadgesShown => _hudView?.ShownBadges ?? 0;
         internal void CopyDrawnBadges(List<ModHudView.DrawnBadgeInfo> into) => _hudView?.CopyDrawnBadges(into);
@@ -499,6 +501,7 @@ namespace FFXU.Modding
             var go = new GameObject("FFXU mods");
             DontDestroyOnLoad(go);
             go.AddComponent<ModRuntime>();
+            go.AddComponent<ModWorldLabelsCover>();
         }
 
         private void Awake()
@@ -511,6 +514,8 @@ namespace FFXU.Modding
                 DataFolder = StoreOverride != null ? Path.Combine(StoreOverride, "mod-data") : Path.Combine(Paths.Data, "mod-data"),
             };
             if (WordTrace) _host.EventFired = OnEventFired;
+            FFXU.Runtime.UI.PauseView.SharedBattleRuns = () => _host.Battle.Shared; // lane B611: the Esc menu's way out
+            FFXU.Runtime.UI.PauseView.LeaveSharedBattle = _host.LeaveBattle;
             BattleHudView.EnemyOverdriveCoveredByMod = HasVisibleEnemyOverdriveWindow;
             PublishPage();
         }
@@ -540,6 +545,9 @@ namespace FFXU.Modding
             long bytes = Bytes();
             long began = Stopwatch.GetTimestamp();
             try { Tick(); }
+            catch (Exception e) { Debug.LogException(e); }
+            // apart from the rest: whatever failed there, a question that holds the player's input is looked at each frame
+            try { TickQuestion(); }
             catch (Exception e) { Debug.LogException(e); }
             LastFrameTicks = Stopwatch.GetTimestamp() - began;
             LastFrameBytes = AllocCounter.Since(bytes);
@@ -573,12 +581,28 @@ namespace FFXU.Modding
             _allocFrames = 0; _allocTotal = _allocMax = 0;
         }
 
+        private OverdriveSyncGame _overdriveGame;
+        /// <summary>API 64 (lane mp-overdrive): the running game behind a shared battle's Overdrives.</summary>
+        public IOverdriveSyncGame OverdriveGame
+        {
+            get
+            {
+                if (GameHost.Instance is not { Started: true, Game: { } game }) return null;
+                if (_overdriveGame?.Game != game) _overdriveGame = new OverdriveSyncGame(game);
+                return _overdriveGame;
+            }
+        }
+
         private void Tick()
         {
             if (_pageVersion != _host.Version || _settingsVersion != _host.SettingsVersion) PublishPage();
             if (_actionsVersion != _host.ActionsVersion || _actionsHostVersion != _host.Version || _actionsCheatsAllowed != CheatsAllowed) PublishActions(); // lane B290/B416
+            _host.PollOverdrives(); // lane mp-overdrive: says every frame that a shared battle's Overdrives are still wanted
             _host.PollCheats(); // lane B290: one count check while no grant waits; runs with the Esc menu holding the game
             _host.PollNet(); // lane B595: the mods' links, also while the game is paused
+            _host.PollBattle(); // lane B611: the shared battle, likewise
+            _host.PollEncounters(); // lane B614: what the mods want of random battles, said again every frame
+            _host.PollSceneActors(); // lane mp-scene-actors: also while the game is paused
             bool wanted = Wanted();
             if (!wanted)
             {
@@ -620,6 +644,7 @@ namespace FFXU.Modding
             bool passwordChanged = passwordOpen != _wasPasswordEntry;
             _wasPasswordEntry = passwordOpen;
             _state.Paused = game.IsPaused || s.World.Paused;
+            ModLeader.Hold(_state);
             _state.Movie = Runtime.Media.MovieView.Instance is { IsActive: true };
             _state.Menu = SceneHold.ModMenu(pcMenu, escMenu, mainScreen, results);
             _state.Scripted = s.Messages.Count > 0; // lane B524 review: fresh every frame, like Menu/Movie above
@@ -723,7 +748,44 @@ namespace FFXU.Modding
                 _hudViewForWords = false;
             }
             _windows?.TickFollow(s, baseHidden, _state.Battle, mainMenu, _hudView);
+            ToastsClearOfWindows();
             WorldLabels62(s, baseHidden || nameEntryOpen || _sphereOpen); // lane B602
+        }
+
+        /// <summary>API 66: the question a mod asks (<c>ffxu.ui.confirm</c>): on the game UI's root while a mod of that API runs,
+        /// and gone without an answer as soon as the player cannot see it.</summary>
+        private void TickQuestion()
+        {
+            var question = _host.Question;
+            if (_host.RunsApi66 && Ui.Instance is { } ui && ui.GetComponent<UnityEngine.UIElements.UIDocument>() is { rootVisualElement: { panel: { } } root })
+                question.Attach(root);
+            if (!question.Open) return;
+            var host = GameHost.Instance;
+            question.Tick(host == null || QuestionHidden(host, host.View.Current, _sphereOpen));
+        }
+
+        /// <summary>Whether something covers a mod's question, so that it must go: what hides the mods' windows, less FFXU's own Esc
+        /// menu (the player may have been asked from its Mods page), a loading screen, and the stopped game's screen.</summary>
+        internal static bool QuestionHidden(GameHost host, Snapshot s, bool sphereOpen) =>
+            !host.Started || host.GameStopped || s == null || WindowsCovered(host, s, sphereOpen)
+            || Runtime.Setup.LoadingScreen.Instance is { Shown: true };
+
+        /// <summary>A movie, the map, the developer panel, a save screen or the game's own Esc menu is up.</summary>
+        private static bool WindowsCovered(GameHost host, Snapshot s, bool sphereOpen) =>
+            s.Menus.EscMenu || Runtime.Media.MovieView.Instance is { IsActive: true } || Runtime.RoomMap.MapView.Active || StateOverlay.FullOpen
+            || (host != null && host.Game?.SaveScreen > 0 && !sphereOpen);
+
+        private readonly List<FFXU.Runtime.UI.HudKeepOut> _toastKeepOuts = new List<FFXU.Runtime.UI.HudKeepOut>(16);
+
+        /// <summary>Lane B610: the pickup feed (toasts too) draws over the mods' windows, so while a row shows it stands clear
+        /// of them. With none it is back at its own place, where the next one shows.</summary>
+        private void ToastsClearOfWindows()
+        {
+            if (_feed == null) return;
+            if (_feed.Count == 0) { _feed.BackToPlace(); return; }
+            _toastKeepOuts.Clear();
+            _windows?.CollectAnchoredKeepOuts(_feed.Layer, _toastKeepOuts);
+            _feed.KeepClear(_toastKeepOuts);
         }
 
         /// <summary>Lane B602 (API 62): the labels mods stand in the field; the view is there only while a mod holds one.</summary>
@@ -990,6 +1052,7 @@ namespace FFXU.Modding
             _panels = null;
             _windows?.Dispose();
             _windows = null;
+            _feed?.BackToPlace(); // lane B610: the game's own pickups still show there
             _hudView?.Dispose();
             _hudView = null;
             _hudViewForWords = false;
@@ -1048,6 +1111,8 @@ namespace FFXU.Modding
             StopWatching();
             if (_feed != null) { _feed.Received -= OnPickup; _feed = null; }
             if (_host != null) { _host.UnloadAll(); _host.WaitNetEnd(500); } // lane B595: a link's Bye goes out before the process does
+            _host?.Question.Dispose();
+            FFXU.Runtime.UI.PauseView.SharedBattleRuns = FFXU.Runtime.UI.PauseView.LeaveSharedBattle = null; // lane B611
             _panels?.Dispose();
             _windows?.Dispose();
             _hudView?.Dispose();
@@ -1221,6 +1286,8 @@ namespace FFXU.Modding
             ModLeader.Read(_state, s, ApiWanted(59) ? game.PlayerGait() : -1, _leaderSpeed); // lane B599
             Scene(s);
         }
+
+        ISceneActors IModSceneActors.SceneActors => GameHost.Instance is { Started: true, Game: { } game } ? game : null; // lane mp-scene-actors
 
         void IModFieldActors.FieldActors(List<ModActor> into) =>
             ModFieldActors.Read(GameHost.Instance is { Started: true } host ? host.View.Current : null, into);
@@ -1756,8 +1823,7 @@ namespace FFXU.Modding
         /// dialog while hiding on character/aeon rename; API 18 "sphere" windows stay up on the compilation sphere's own
         /// screen, where nothing else shows).</summary>
         private bool BaseWindowsHidden(Snapshot s) =>
-            s.Menus.EscMenu || Ui.Instance is { Pause: { Blocking: true } } || _state.Movie || Runtime.RoomMap.MapView.Active
-            || StateOverlay.FullOpen || (GameHost.Instance?.Game?.SaveScreen > 0 && !_sphereOpen);
+            Ui.Instance is { Pause: { Blocking: true } } || _state.Movie || WindowsCovered(GameHost.Instance, s, _sphereOpen);
 
         /// <summary>The keys mods bound: a press raises that mod's <c>key</c> event (not while a menu or text field has
         /// the keys).</summary>
@@ -1771,8 +1837,11 @@ namespace FFXU.Modding
                 var e = keys[i];
                 if ((int)e.Key < 1 || (int)e.Key > k.allKeys.Count) continue;
                 if (!k[e.Key].wasPressedThisFrame || FfxuKeys.IsKeyBlocked(k, e.Key)) continue;
+                // lane B610: over a window of the same mod with on_key the press goes there, once (Smarter Autobattle's panel
+                // paused in both and so in neither)
+                if (_windows != null && _windows.TakesKeysOf(e.ModId, e.Key)) continue;
                 _host.BoundKey(e.ModId, e.Name);
-                if (keys.Count <= i || keys[i] != e) break; // the handler reloaded or released keys
+                if (keys.Count <= i || keys[i] != e || ModKeys.QuestionHasKeys) break; // the handler reloaded or released keys, or asked
             }
         }
 
@@ -2519,9 +2588,62 @@ namespace FFXU.Modding
         /// <summary>API 56 (lane B595): Settings › Mods › Allow network mods, or <c>--allow-network-mods</c> for this run.</summary>
         public bool NetworkModsAllowed => UserSettings.Current.AllowNetworkMods || GameSettings.Flag("allow-network-mods");
 
+        /// <summary>Whether nobody plays this run, so that it may reach no relay but one of its own on this machine: a run
+        /// that ends itself, a developer save, a batch run, a run that takes pictures or times something. Wider than
+        /// <see cref="UserSettings.Automated"/>, because a relay is built in.</summary>
+        internal static bool NetRunAutomated(bool batch, string[] args, int devsave) =>
+            batch || Runtime.Setup.LoadingScreen.IsAutomated(args, devsave);
+        private static bool NetAutomated => _netAutomated ??= NetRunAutomated(Application.isBatchMode, Environment.GetCommandLineArgs(), GameSettings.Int("devsave", 0));
+        private static bool? _netAutomated;
+
         /// <summary>API 56 (lane B595): the relay this run may reach (<see cref="Net.NetGate"/>), or null with why.</summary>
         public Net.NetAddress NetRelay(out string why) =>
-            Net.NetGate.Target(Net.NetGate.FlagValue(GameSettings.Arg("net-relay"), GameSettings.Flag("net-relay")), UserSettings.Current.NetworkRelay, UserSettings.Automated, out why);
+            Net.NetGate.Target(Net.NetGate.FlagValue(GameSettings.Arg("net-relay"), GameSettings.Flag("net-relay")), UserSettings.Current.NetworkRelay, NetAutomated, out why);
+
+        /// <summary>API 63 (lane B614): the game's own switches for random battles, as they stand now.</summary>
+        public ModEncounterSwitches Encounters()
+        {
+            if (GameHost.Instance is not { Started: true, Game: { } game } || !game.TryEncounters(out var s)) return default;
+            return new ModEncounterSwitches
+            {
+                Valid = true, Game = s.GameOn != 0, Gear = s.GearOn != 0, Mode = (int)s.Mode,
+                Held = s.Held, Label = s.Label, Left = s.LeftMs / 1000.0,
+            };
+        }
+
+        /// <summary>API 63 (lane B614): a room's random battles, from the game's own tables.</summary>
+        public FfxGame.EncounterZone EncounterZone(int room, out string why)
+        {
+            why = null;
+            return GameHost.Instance is { Started: true, Game: { } game } ? game.EncounterZoneOf(room, out why) : null;
+        }
+
+        /// <summary>API 63 (lane B614): takes the player to a room, natively checked. Null when asked for, else why not.</summary>
+        public string FieldWarp(int room, int entrance) =>
+            GameHost.Instance is { Started: true, Game: { } game } ? game.FieldWarp(room, entrance) : "the game is not running";
+
+        /// <summary>API 63 (lane B614): what the running mods want of random battles, for the next frames.</summary>
+        public void WantEncounters(bool off, bool hold) =>
+            GameHost.Instance?.Game?.WantEncounters((off ? FfxGame.EncountersOff : 0) | (hold ? FfxGame.EncountersHold : 0));
+
+        /// <summary>API 61 (lane B611): what of FFXU itself changes battles now, or null.</summary>
+        public string BattleChanger()
+        {
+            // the game's own auto-battle (F4) is none: it chooses in the menu, as the player does, and is told as they are
+            if (GameHost.Instance?.View?.Current is { Boosters: { Powerup: true } }) return "Supercharge is on";
+            return ModHost.FileModConflict(FfxGame.FileModsSummary());
+        }
+
+        /// <summary>API 61 (lane B611): the game as a shared battle needs it, or null while none runs.</summary>
+        public IBattleSyncGame BattleGame
+        {
+            get
+            {
+                if (GameHost.Instance is not { Started: true, Game: { } game }) return null;
+                return _battleGame = _battleGame is { } known && ReferenceEquals(known.Game, game) ? known : new BattleSyncGame(game);
+            }
+        }
+        private BattleSyncGame _battleGame;
 
         /// <summary>API 54 (lane B580): queues clearing the party's eternal Auto-Life in battle.</summary>
         public bool ClearPartyEternalAutolife(out string error)
@@ -2981,6 +3103,49 @@ namespace FFXU.Modding
         {
             if (GameHost.Instance is not { Started: true, Game: { } game }) return false;
             return game.CompletionNavMap(nav);
+        }
+
+        // ---- API 67 (lane menu-instant-select): the game's own menu that is up -----------------------------------------
+
+        public bool ReadGameMenu(out FFXU.Interop.GameMenuState menu)
+        {
+            menu = default;
+            if (GameHost.Instance is not { Started: true, Game: { } game } || !game.ReadGameMenu(out menu)) return false;
+            if (FFXU.Runtime.AirshipMap.AirshipMapBoardHost.Instance is { } board)
+                FFXU.Runtime.AirshipMap.AirshipMapBoardHost.OverlayMenu(board.Flow, ref menu);
+            return true;
+        }
+
+        public string SelectGameMenu(FFXU.Interop.GameMenuKind kind, int row, bool trigger)
+        {
+            if (GameHost.Instance is not { Started: true, Game: { } game } host) return "the game is not running";
+            if (game.SaveBorrowed) return "Not during a shared multiplayer battle.";
+            var board = FFXU.Runtime.AirshipMap.AirshipMapBoardHost.Instance;
+            string refused = RouteGameMenu(kind, board != null ? board.Flow.Phase : FFXU.Runtime.AirshipMap.BoardPhase.Off,
+                game.IsPaused || host.PauseHolds.Held, host.Captured || host.PcCaptured,
+                host.PcCaptured || board != null && host.CapturedBesides(board), out bool onBoard);
+            if (refused != null) return refused;
+            if (onBoard) return board.SelectMenuRow(row, trigger);
+            return game.SelectGameMenu(kind, row, trigger, out string why) > 0 ? null : why;
+        }
+
+        /// <summary>
+        /// Where a mod's selection in menu <paramref name="kind"/> goes: FFXU's airship screen
+        /// (<paramref name="onBoard"/>) or the game; or the reason it goes nowhere. <paramref name="captured"/>: any screen
+        /// holds the input; <paramref name="capturedByOther"/>: one other than the airship screen does.
+        /// </summary>
+        internal static string RouteGameMenu(FFXU.Interop.GameMenuKind kind, FFXU.Runtime.AirshipMap.BoardPhase phase,
+            bool paused, bool captured, bool capturedByOther, out bool onBoard)
+        {
+            onBoard = false;
+            if (paused) return "the game is paused";
+            // the board stands for the game's list alone: as it closes, the game's first menu is up already, and a call
+            // for that one is not the list's
+            bool board = kind == FFXU.Interop.GameMenuKind.AirshipList
+                && phase is FFXU.Runtime.AirshipMap.BoardPhase.Board or FFXU.Runtime.AirshipMap.BoardPhase.Driving;
+            if (board ? capturedByOther : captured) return "another screen has the input";
+            onBoard = board;
+            return null;
         }
 
         // ---- API 19 (lane B371): map fog-of-war state ----------------------------------------------------------------

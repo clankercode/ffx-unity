@@ -202,7 +202,7 @@ namespace FFXU.Modding
         private string RunToggle(Mod m, ModMenuAction action, string actionId)
         {
             PushState(m);
-            var answer = Ask(m, action.Fn, m.Args0, EventBudgetMs, "menu toggle '" + actionId + "'");
+            var answer = Ask(m, action.Fn, m.Args0, EventBudgetMs, "menu toggle '" + actionId + "'", byPlayer: true);
             if (!m.Running) return m.Error;
             action.Checked = answer.Type == DataType.Boolean ? answer.Boolean : !action.Checked;
             ActionsVersion++; // the page lists the row with its new state
@@ -229,7 +229,7 @@ namespace FFXU.Modding
             int n = Math.Min(cols.Length, MaxTableColumns);
             if (n == 0) throw new ScriptRuntimeException($"{where.Format()}: a table needs a column");
             m.Budget.Charge(n * 8L);
-            bool changed = n != item.Columns.Count;
+            bool changed = n != item.Columns.Count | LeftOut(ref item.CutColumns, cols.Length - n);
             for (int i = 0; i < n; i++)
             {
                 var v = cols.Get(i + 1);
@@ -274,7 +274,7 @@ namespace FFXU.Modding
             m.Budget.BeginHost();
             try
             {
-                bool changed = n != item.Table.Count;
+                bool changed = n != item.Table.Count | LeftOut(ref item.Cut, rows.Length - n);
                 for (int i = 0; i < n; i++)
                 {
                     var rowValue = rows.Get(i + 1);
@@ -352,7 +352,7 @@ namespace FFXU.Modding
             if (closeSetting != null) TurnSettingOff(m, closeSetting, w.Id);
             if (onClose == null || !m.Running) return; // a setting's on_change may have stopped the mod
             PushState(m);
-            Invoke(m, onClose, m.Args0, EventBudgetMs, "on_close");
+            InvokeByPlayer(m, onClose, m.Args0, "on_close");
         }
 
         /// <summary>

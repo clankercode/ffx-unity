@@ -136,7 +136,7 @@ namespace FFXU.Modding
             try
             {
                 m.Runs++; // review B485: the mod's own code ran
-                co.Resume();
+                using (Player.Enter(null)) co.Resume(); // a task runs on by itself: no press of the player's
                 if (m.Budget.Tripped) { Fail(m, Describe(m, null, "task")); return true; }
                 return co.State == CoroutineState.Dead;
             }

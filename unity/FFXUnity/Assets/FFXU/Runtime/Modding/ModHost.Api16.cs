@@ -272,7 +272,7 @@ namespace FFXU.Modding
             if (button == null) return "the mod no longer has that button";
             m.LastRefusal = null;
             PushState(m);
-            Invoke(m, button.Fn, m.Args0, EventBudgetMs, $"menu action '{actionId}:{buttonId}'");
+            InvokeByPlayer(m, button.Fn, m.Args0, $"menu action '{actionId}:{buttonId}'");
             return m.Running ? null : m.Error;
         }
 

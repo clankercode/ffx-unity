@@ -129,9 +129,11 @@ namespace FFXU.Runtime.Saves
         internal static bool Unsaved(long update, long savedAtUpdate) => savedAtUpdate < 0 || update - savedAtUpdate > ProgressUpdates;
 
         /// <summary>"Undo a load": a load from the Esc menu first keeps the current progress as a quick save, when
-        /// Anywhere saves are on, saving is allowed here and there is progress to keep.</summary>
-        internal static bool KeepsProgress(bool anywhereOn, int saveAvailability, bool unsaved) =>
-            anywhereOn && saveAvailability == 1 && unsaved;
+        /// Anywhere saves are on, saving is allowed here and there is progress to keep. Not while the save is
+        /// <paramref name="borrowed"/> (lane B601): the live block is another player's, and the refused save would
+        /// refuse the load.</summary>
+        internal static bool KeepsProgress(bool anywhereOn, int saveAvailability, bool unsaved, bool borrowed = false) =>
+            anywhereOn && saveAvailability == 1 && unsaved && !borrowed;
 
         /// <summary>Whether a quick save has a label other than the default "Quick save" (renamed or "Before loading …").</summary>
         internal static bool HasQuickLabel(SaveEntry entry) =>

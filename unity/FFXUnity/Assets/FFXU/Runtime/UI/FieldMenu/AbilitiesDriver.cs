@@ -1,5 +1,6 @@
 #nullable enable
 using System;
+using FFXU.Interop;
 using FFXU.Runtime.UI.Battle;
 
 namespace FFXU.Runtime.UI.FieldMenu
@@ -55,6 +56,9 @@ namespace FFXU.Runtime.UI.FieldMenu
         private int _commitCursor;
         private byte _commitChr;
         private double _commitAt;
+
+        /// <summary>Lane menu-instant-select-lists: a click's way to its entry; the keys are what is left when it cannot be had.</summary>
+        internal readonly ClickJump Jump = new ClickJump();
 
         public bool Busy => _goal != Goal.None;
         public int WrongWays { get; private set; }
@@ -174,6 +178,7 @@ namespace FFXU.Runtime.UI.FieldMenu
         {
             _goal = goal; _target = target; _confirm = confirm; _tapScan = 0;
             _walk.Begin(); // lane B476: a new walk, for one move of the player's
+            Jump.Begin(goal == Goal.Cell);
             _originTarget = s.TargetOpen; _originChr = s.Chr;
             _originCtrl = s.CtrlState; _originCommand = command;
             _originSingle = s.TargetSingle; _originAeons = s.TargetAeons;
@@ -227,6 +232,7 @@ namespace FFXU.Runtime.UI.FieldMenu
                 return 0;
             }
             _sawReady = true;
+            if (Jump.Answering(s.Update)) return 0;
             if (_sentAny)
             {
                 if (unchecked(s.Update - _lastSentUpdate) < SettleUpdates) return 0;
@@ -273,6 +279,7 @@ namespace FFXU.Runtime.UI.FieldMenu
                         || s.Rows[_target].Id != _originCommand) { Clear(); return 0; }
                     int from = s.Cursor;
                     if (from < 0) { Clear(); return 0; }
+                    if (Jump.Carries(GameMenuKind.Abilities, _target, from)) return 0;
                     int dist = CommandList.Distance(from, _target, AbilitiesModel.Columns);
                     if (!Progress(dist)) return 0;
                     if (dist == 0)

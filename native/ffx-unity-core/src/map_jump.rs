@@ -87,6 +87,25 @@ pub const ROOM_HANG_NO_FILE: &[u16] = &[
 /// Room 399 triggers a soft reset (`g_AtelResetRequest = 1`) instead of jumping.
 pub const ROOM_SOFT_RESET: u16 = 399;
 
+/// The Eternal Calm scenes (`scene1`..`scene6`, `isEternalCalmScene`). Their set-up asks `CDfileSize_CD` (`0x0076c320`)
+/// for the file's size, which ffx-host has no port of: the game thread ends (lane B614's review, rooms 393 and 398).
+pub const ROOMS_ETERNAL_CALM: std::ops::RangeInclusive<u16> = 393..=398;
+
+/// Leftovers of the game's making (`event00`, `startmap0`, `camtest0`). Map 0 also reads as "no field", so
+/// [`check_gate`] lets nobody out of room 0 again.
+pub const ROOMS_NOT_OF_THE_GAME: std::ops::RangeInclusive<u16> = 0..=2;
+
+/// The game over screen (`gameover`): the only way on is the title.
+pub const ROOM_GAME_OVER: u16 = 292;
+
+/// Rooms with a script that no script of the game leads to: two blitzball matches without their texts (`lchb0806`,
+/// `bltz0002`), `mmmc0000`, whose script has no map change, and `ssbt0400`.
+pub const ROOMS_LEFT_OVER: &[u16] = &[230, 240, 321, 352];
+
+/// The snowmobile scene `maca0500`: its script has no map change and never gives control, and the game's autosave on
+/// arrival leads back into it.
+pub const ROOM_DEAD_END: u16 = 365;
+
 /// `g_SaveData` (`0x0112ca90`): live save state block (`upstream/ffx-rust/docs/formats/save.md`).
 pub const SAVE_DATA: u32 = 0x0112_ca90;
 /// `affection_room_flags` (`g_SaveData + 0x4c`, 20 × `u32`, 640 bits indexed by event room id).
@@ -368,7 +387,40 @@ pub fn check_target(map: i32, entrance: i32) -> Result<(u16, u8), String> {
             "room {m} triggers a soft reset instead of jumping"
         ));
     }
+    if ROOMS_ETERNAL_CALM.contains(&m) {
+        return Err(format!("room {m} is an Eternal Calm scene and cannot be warped to"));
+    }
     Ok((m, e))
+}
+
+/// Lane B614: [`check_target`] for a target a mod names, which may be another player's word: no title, opening, attract
+/// or game over room either, none of [`ROOMS_NOT_OF_THE_GAME`] and [`ROOMS_LEFT_OVER`], not [`ROOM_DEAD_END`], and only an
+/// entrance the room's own event script has (`entrances`: `Classic::room_entrances`; the game takes entrance 0 for one
+/// past the table). Without the archive nothing can be checked, so nothing is allowed.
+pub fn check_mod_target(map: i32, entrance: i32, entrances: Option<&[u16]>) -> Result<(u16, u8), String> {
+    let (room, at) = check_target(map, entrance)?;
+    if matches!(u32::from(room), TITLE_MAP | OPENING_MAP | ATTRACT_MAP) {
+        return Err(format!("room {room} is a title or opening screen"));
+    }
+    if ROOMS_NOT_OF_THE_GAME.contains(&room) {
+        return Err(format!("room {room} is not a room of the game"));
+    }
+    if room == ROOM_GAME_OVER {
+        return Err(format!("room {room} is the game over screen"));
+    }
+    if ROOMS_LEFT_OVER.contains(&room) {
+        return Err(format!("room {room} is a leftover the game never leads to"));
+    }
+    if room == ROOM_DEAD_END {
+        return Err(format!("room {room} is a scene with no way out"));
+    }
+    let Some(entrances) = entrances else {
+        return Err("the game's rooms cannot be checked now".into());
+    };
+    if usize::from(at) >= entrances.len() {
+        return Err(format!("room {room} has no entrance {at} (it has {})", entrances.len()));
+    }
+    Ok((room, at))
 }
 
 /// Validates the live field gate.
@@ -702,11 +754,6 @@ mod tests {
         assert_eq!(table.events, ROOM_COUNT as usize, "eventid.bin count");
         let mut unrefused_broken = Vec::new();
         for sk in &table.skipped {
-            // Maps 393..=398 (scene1..scene6) are Eternal Calm scenes loaded via
-            // getEternalCalmSceneName rather than cdrom.fnd (devtools-shortcuts.md section 5).
-            if (393..=398).contains(&sk.map) {
-                continue;
-            }
             if matches!(sk.reason, "no_script" | "not_ev") {
                 let refused = check_target(i32::from(sk.map), 0).is_err();
                 if !refused {
@@ -727,8 +774,8 @@ mod tests {
         let obj = json.as_object().expect("json object");
         assert_eq!(
             obj.len(),
-            ROOM_CRASH_NO_NAME.len() + ROOM_HANG_NO_FILE.len() + 1,
-            "all 47 crash + 18 hang + 1 soft-reset rooms"
+            ROOM_CRASH_NO_NAME.len() + ROOM_HANG_NO_FILE.len() + 1 + ROOMS_ETERNAL_CALM.count(),
+            "all 47 crash + 18 hang + 1 soft-reset + 6 Eternal Calm rooms"
         );
         assert!(obj["3"].as_str().unwrap().contains("crashes"));
         assert!(obj["186"].as_str().unwrap().contains("hangs"));
@@ -806,5 +853,100 @@ mod tests {
         assert!(rooms >= 250, "expected >= 250 rooms, got {rooms}");
         assert!(total >= 200, "expected >= 200 exits, got {total}");
         assert!(always + story > 0, "expected analyzed open/story exits");
+    }
+
+    #[test]
+    fn no_jump_leads_to_an_eternal_calm_scene() {
+        for room in 393..=398 {
+            let why = format!("room {room} is an Eternal Calm scene and cannot be warped to");
+            assert_eq!(check_mod_target(room, 0, Some(&[0])), Err(why.clone()));
+            assert_eq!(check_target(room, 0), Err(why), "the room graph's jump takes the same way");
+        }
+        assert_eq!(check_mod_target(392, 0, Some(&[0])), Ok((392, 0)));
+    }
+
+    #[test]
+    fn a_mod_goes_to_no_room_outside_the_game() {
+        for room in [0, 1, 2] {
+            let why = check_mod_target(room, 0, Some(&[0])).unwrap_err();
+            assert_eq!(why, format!("room {room} is not a room of the game"));
+        }
+        let why = check_mod_target(292, 0, Some(&[0])).unwrap_err();
+        assert_eq!(why, "room 292 is the game over screen", "it leads to the title only");
+        assert_eq!(check_mod_target(16, 0, Some(&[0])), Ok((16, 0)), "the first room of the game");
+    }
+
+    #[test]
+    fn a_mod_goes_to_no_leftover_room_and_to_no_dead_end() {
+        for room in [230, 240, 321, 352] {
+            let why = format!("room {room} is a leftover the game never leads to");
+            assert_eq!(check_mod_target(room, 0, Some(&[0])), Err(why));
+        }
+        assert_eq!(check_mod_target(365, 0, Some(&[0])), Err("room 365 is a scene with no way out".into()));
+        assert_eq!(check_mod_target(364, 0, Some(&[0])), Ok((364, 0)));
+        assert_eq!(check_target(365, 0), Ok((365, 0)), "the player's own room graph is not a mod");
+    }
+
+    /// Whether `script` has a map change (`pushimm` room, `pushimm` entrance, the native) to another room a mod may name.
+    /// Native 0x8006 is none: it goes to another entrance of the same room.
+    fn leads_elsewhere(script: &ffx_script::Script, room: u16) -> bool {
+        use ffx_script::opcode::{OPCODES, Operand};
+        let pushed = |i: &ffx_script::Instr| i.operand.filter(|_| OPCODES[usize::from(i.opcode)].name == "pushimm");
+        script.workers().iter().filter_map(|w| script.decode(w.range.clone()).ok()).any(|code| {
+            code.windows(3).any(|w| {
+                OPCODES[usize::from(w[2].opcode)].operand == Operand::Func
+                    && w[2].operand.is_some_and(|n| ffx_import::gamedata::MAP_CHANGES.contains(&n))
+                    && pushed(&w[1]).is_some()
+                    && pushed(&w[0]).is_some_and(|to| to != room && check_mod_target(i32::from(to), 0, Some(&[0])).is_ok())
+            })
+        })
+    }
+
+    /// On the player's game (skips without `FFX_GAME_DIR`): no room a mod may name keeps the player for good.
+    #[test]
+    fn every_room_a_mod_may_name_has_a_way_out_in_its_script() {
+        let Some(game) = crate::test_support::game_dir(
+            "map_jump::every_room_a_mod_may_name_has_a_way_out_in_its_script",
+        ) else {
+            return;
+        };
+        let imp = ffx_import::Importer::open(&game).expect("open archive");
+        let (mut accepted, mut dead_ends) = (0, Vec::new());
+        for room in 0..u16::try_from(ROOM_COUNT).unwrap() {
+            if check_mod_target(i32::from(room), 0, Some(&imp.room_entrances(room))).is_err() {
+                continue;
+            }
+            accepted += 1;
+            let name = imp.event_name(room).expect("a name").to_ascii_lowercase();
+            let file = format!("ffx_ps2/ffx/master/jppc/event/obj/{}/{name}/{name}.ebp", &name[..2]);
+            let event = ffx_script::Container::parse(imp.read(&file).expect("the script")).expect("an event script");
+            if !leads_elsewhere(&event.script, room) {
+                dead_ends.push((room, name));
+            }
+        }
+        eprintln!("ROOMS A MOD MAY NAME: {accepted}, without a way out: {dead_ends:?}");
+        assert!(dead_ends.is_empty(), "rooms a mod may name that nobody leaves: {dead_ends:?}");
+        assert!(accepted > 300, "only {accepted} rooms were looked at");
+    }
+
+    #[test]
+    fn a_mod_goes_to_a_playable_rooms_own_entrances_only() {
+        let three = [70u16, 70, 70];
+        assert_eq!(check_mod_target(70, 0, Some(&three)), Ok((70, 0)));
+        assert_eq!(check_mod_target(70, 2, Some(&three)), Ok((70, 2)));
+        assert_eq!(check_mod_target(70, 3, Some(&three)).unwrap_err(), "room 70 has no entrance 3 (it has 3)");
+        assert_eq!(check_mod_target(323, 0, Some(&[])).unwrap_err(), "room 323 has no entrance 0 (it has 0)");
+        for room in [TITLE_MAP, OPENING_MAP, ATTRACT_MAP] {
+            let why = check_mod_target(room.cast_signed(), 0, Some(&three)).unwrap_err();
+            assert_eq!(why, format!("room {room} is a title or opening screen"));
+        }
+        assert!(check_mod_target(i32::from(ROOM_SOFT_RESET), 0, Some(&three)).unwrap_err().contains("soft reset"));
+        for room in ROOM_CRASH_NO_NAME.iter().chain(ROOM_HANG_NO_FILE) {
+            assert!(check_mod_target(i32::from(*room), 0, Some(&three)).is_err(), "room {room}");
+        }
+        for (room, entrance) in [(-1, 0), (402, 0), (i32::MAX, 0), (70, -1), (70, 256), (70, i32::MIN)] {
+            assert!(check_mod_target(room, entrance, Some(&three)).is_err(), "room {room} entrance {entrance}");
+        }
+        assert_eq!(check_mod_target(70, 0, None).unwrap_err(), "the game's rooms cannot be checked now");
     }
 }

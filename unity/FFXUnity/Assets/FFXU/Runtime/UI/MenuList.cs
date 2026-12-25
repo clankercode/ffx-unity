@@ -162,6 +162,14 @@ namespace FFXU.Runtime.UI
         /// </summary>
         internal Func<bool> GameMenuOpen { get; set; }
 
+        /// <summary>
+        /// Lane menu-instant-select-lists: the game's menu this list shows, for one whose rows are the game's: a click then
+        /// puts the game's cursor on the row in one step (<see cref="ClickJump"/>). None: a click walks with the keys, as a
+        /// hover does in any list.
+        /// </summary>
+        internal FFXU.Interop.GameMenuKind GameMenu { get; set; }
+        internal readonly ClickJump Jump = new ClickJump();
+
         /// <summary>Whether this list may drive the game now: its game menu open, or none named.</summary>
         internal bool Drives => GameMenuOpen == null || GameMenuOpen();
 
@@ -663,6 +671,7 @@ namespace FFXU.Runtime.UI
             _attempts = 0; _stalls = 0; _distance = -1;
             _lastRequest = _lastProgress = now;
             _walk.Begin(); // lane B476: one move of the player's
+            Jump.Begin(false);
             _intent.Set(gameRow, confirm);
         }
 
@@ -678,6 +687,7 @@ namespace FFXU.Runtime.UI
             int target = GameRows != null ? (row < GameRows.Length ? GameRows[row] : -1) : row;
             if (target < 0) return;
             _walk.Begin(); // lane B476: one move of the player's
+            Jump.Begin(confirm); // a click; the pointer passing over the rows walks and sounds as it did
             _intent.Set(Base + target, confirm);
         }
 
@@ -752,8 +762,10 @@ namespace FFXU.Runtime.UI
             // step from the authoritative cursor. Do not enqueue duplicate moves on a slow frame.
             if (_waiting && unchecked(update - _sentAt) < 5) return 0;
             _waiting = false;
+            if (Jump.Answering(update)) return 0;
             int current = AbsoluteCursor >= 0 ? AbsoluteCursor : (_cursor < 0 ? -1 : Base + _cursor);
             _walk.Observe(current); // lane B476
+            if (_intent.Target >= 0 && current >= 0 && Jump.Carries(GameMenu, _intent.Target, current)) return 0;
             if (_columns > 0 && _intent.Target >= 0 && current >= 0)
             {
                 // Each tap is planned again from the game's cursor. One that took the cursor further from the row

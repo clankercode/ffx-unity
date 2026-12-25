@@ -86,7 +86,7 @@ namespace FFXU.Modding
             if (m == null || !m.Running || !m.Windows.Contains(w) || w.OnFold == null) return;
             PushState(m);
             m.Args1[0] = DynValue.NewBoolean(w.Collapsed);
-            Invoke(m, w.OnFold, m.Args1, EventBudgetMs, "on_fold");
+            InvokeByPlayer(m, w.OnFold, m.Args1, "on_fold");
         }
 
         /// <summary>A click on a collapsible window's title (the view and the tests): folds or unfolds it, as the

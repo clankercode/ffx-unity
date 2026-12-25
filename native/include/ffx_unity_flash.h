@@ -6,7 +6,9 @@
  * a nonempty buffer, otherwise 0. */
 /* PC menu: latest boundary eligibility, then a confirmed request on the held
  * game thread (0 items, 1 abilities, 2 gil). Request returns a positive ticket
- * or 0 when rejected. Result: 0 pending, -1 denied/stale, 1 applied (gil: gil+1). */
+ * or 0 when rejected. Result: 0 pending, -1 denied/stale, 1 applied (gil: gil+1).
+ * Lane B601: not enabled, and rejected (ffxu_last_error), while the save block is
+ * borrowed for a shared battle. */
 int32_t ffxu_parameters_enabled(ffxu_game *g);
 int64_t ffxu_parameters_request(ffxu_game *g, int32_t action);
 int64_t ffxu_parameters_result(ffxu_game *g, int64_t ticket);
