@@ -1,13 +1,15 @@
-# FFXU's own Lua mod (docs/modding.md, API 60): multiplayer over an ffx-multiplayer relay. So far the lobby (list, create,
-# join and leave rooms) and the other players as figures in the same room of the game. In a room it sends where the player
-# is, the room's name and the avatar. Off by default in every build: Settings › Mods turns it on, and it reaches the network
-# only while "Allow network mods" is on too and the player has set a relay address (Settings, or --net-relay=URL).
+# FFXU's own Lua mod (docs/modding.md, API 65): multiplayer over an ffx-multiplayer relay. So far the lobby (list, create,
+# join and leave rooms), the other players as figures in the same room of the game, and chat. In a room it sends where the
+# player is, the room's name and the avatar. Chat is a setting of its own, off until the player turns it on; with it on the
+# relay also gets the region, the room of the game and what is written. Off by default in every build: Settings › Mods turns
+# the mod on, and it reaches the network only while "Allow network mods" is on too and the player has set a relay address
+# (Settings, or --net-relay=URL).
 id = "multiplayer"
 name = "Multiplayer"
 version = "0.1.0"
 author = "FFXU"
-api = 60
+api = 65
 enabled = false
 net = true
 keep_store = true         # the player's name, colour and avatar; never a password
-description = "Play with others over an ffx-multiplayer relay. So far: list, create and join Wander rooms, and see the other players walk where you are. While you are in a room it sends them your position, the room of the game you are in and your avatar. Needs Allow network mods and a relay address."
+description = "Play with others over an ffx-multiplayer relay: Wander rooms, others as figures, chat (off until you turn it on). Sends your position, room and avatar. Needs Allow network mods and a relay address."

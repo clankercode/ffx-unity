@@ -6,11 +6,14 @@
 -- so that everybody sees the same: the place among those who play, in join order, round the seven. So when somebody leaves,
 -- each player after them moves up one, once; to keep the old one here would show another figure than all others see.
 local Pose = require("lib.pose")
+local Ink = require("lib.ink")
 local avatars = {}
 avatars.__index = avatars
 
 -- What the lobby offers; the place in the list is the model's key.
 avatars.MODELS = { "Tidus", "Yuna", "Auron", "Kimahri", "Wakka", "Lulu", "Rikku" }
+-- A name's colour until its owner's is worked out, which takes too long for a whole room in one frame.
+local PLAIN = 0xD8D8D8FF
 -- With one of these a player is not to be seen in the field, whatever place the pose has.
 local AWAY = Pose.BATTLE + Pose.LOADING + Pose.NO_PLAYER
 
@@ -58,6 +61,28 @@ function avatars:heard(member, body)
   if p.room ~= before then self.moved() end
 end
 
+function avatars:color(picked)
+  local color = Ink.ready(picked)
+  if not color then self.untinted = true end
+  return color or PLAIN
+end
+
+-- Works out one of the colours that were not ready (`untinted`), for all who picked it.
+function avatars:tint()
+  local color
+  self.untinted = nil
+  for _, f in pairs(self.figures) do
+    if not Ink.ready(f.picked) then
+      if color then self.untinted = true return end
+      color = Ink.of(f.picked)
+    end
+    if f.color == PLAIN and Ink.ready(f.picked) then
+      f.color = Ink.ready(f.picked)
+      f.handle:set({ color = f.color })
+    end
+  end
+end
+
 -- Makes, changes and, when p is `new`, moves one member's figure as their newest pose says.
 function avatars:show(member, p, new)
   local id, auto = member.id, self.autos[member.id]
@@ -71,12 +96,12 @@ function avatars:show(member, p, new)
   local visible = p.room == self.here and bit32.band(p.state, AWAY) == 0 and not member.gone
   if not f then
     if not new then return end -- with the next pose
-    f = { model = model, name = member.name, color = member.color, visible = visible }
+    f = { model = model, name = member.name, picked = member.color, color = self:color(member.color), visible = visible }
     f.handle = self.make(f)
     if not f.handle then return end -- refused: the next pose asks again
     self.figures[id] = f
-  elseif f.model ~= model or f.visible ~= visible or f.name ~= member.name or f.color ~= member.color then
-    f.model, f.name, f.color, f.visible = model, member.name, member.color, visible
+  elseif f.model ~= model or f.visible ~= visible or f.name ~= member.name or f.picked ~= member.color then
+    f.model, f.name, f.picked, f.color, f.visible = model, member.name, member.color, self:color(member.color), visible
     f.handle:set(f)
   end
   if new then f.handle:pose(p) end
