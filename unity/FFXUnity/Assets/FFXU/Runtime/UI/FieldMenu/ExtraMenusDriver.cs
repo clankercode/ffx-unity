@@ -1,6 +1,7 @@
 // FFXU (lane B211, aeon-pages): mouse/touch on the styled Aeons and Customize pages, played as the game's own taps.
 #nullable enable
 using System;
+using FFXU.Interop;
 
 namespace FFXU.Runtime.UI.FieldMenu
 {
@@ -160,6 +161,9 @@ namespace FFXU.Runtime.UI.FieldMenu
         private ExtraWhere _commitWhere;
         private double _commitAt;
 
+        /// <summary>Lane menu-instant-select-lists: a click's way to its entry; the keys are what is left when it cannot be had.</summary>
+        internal readonly ClickJump Jump = new ClickJump();
+
         public bool Busy => _goal != Goal.None;
         public bool Leaving => _goal == Goal.Leave;
         public int WrongWays { get; private set; }
@@ -173,13 +177,15 @@ namespace FFXU.Runtime.UI.FieldMenu
 
         public void Reset() { Clear(); _sentAny = false; _lastWasCommit = false; _flip = false; }
 
-        /// <summary>Opens the view in tab row <paramref name="row"/> for the aeon shown (never one the game refuses).</summary>
-        public bool ClickTab(int row, in ExtraSituation s, double now)
+        /// <summary>Opens the view in tab row <paramref name="row"/> for the aeon shown (never one the game refuses).
+        /// <paramref name="jump"/> false: the player's own Left or Right.</summary>
+        public bool ClickTab(int row, in ExtraSituation s, double now, bool jump = true)
         {
             if (s.Where is ExtraWhere.Other or ExtraWhere.Dialog or ExtraWhere.Gear or ExtraWhere.Abilities) return false;
             if ((uint)row >= (uint)Math.Max(1, s.TabCount)) return false;
             if (row < TabKinds.Length && ExtraMenusState.CommandRefused(TabKinds[row], s.Aeon)) return false;
             Start(Goal.Tab, row, s, now);
+            Jump.Begin(jump);
             return true;
         }
 
@@ -212,6 +218,7 @@ namespace FFXU.Runtime.UI.FieldMenu
             if (s.Where is not (ExtraWhere.Growth or ExtraWhere.Stats or ExtraWhere.Gear or ExtraWhere.Abilities)) return false;
             if ((uint)gameIndex >= (uint)s.ListCount) return false;
             Start(Goal.Row, gameIndex, s, now);
+            Jump.Begin(true);
             return true;
         }
 
@@ -243,6 +250,7 @@ namespace FFXU.Runtime.UI.FieldMenu
         {
             _goal = g; _target = target; _returnTab = -1; _origin = s.Where; _startedAt = now;
             _walk.Begin(); // lane B476: a new walk, for one move of the player's
+            Jump.Begin(false);
             _lastDistance = -1; _stalls = 0; _attempts = 0; _confirms = 0; _flip = false;
         }
 
@@ -274,6 +282,7 @@ namespace FFXU.Runtime.UI.FieldMenu
                 Clear();
                 return 0;
             }
+            if (Jump.Answering(s.Update)) return 0;
             if (!s.Ready) return 0;
             if (_sentAny)
             {
@@ -398,6 +407,7 @@ namespace FFXU.Runtime.UI.FieldMenu
                 case ExtraWhere.Tabs:
                 {
                     if (s.TabCursor == _target) return ScanConfirm; // to the aeon list, then its Confirm opens the view
+                    if (Jump.Carries(GameMenuKind.MenuTabs, _target, s.TabCursor)) return 0;
                     int dist = Wrap(s.TabCursor, _target, s.TabCount);
                     if (!Progress(dist)) return 0;
                     return EquipmentDriver.MemberStep(s.TabCursor, _target, s.TabCount) == EquipmentDriver.ScanR1
@@ -454,10 +464,21 @@ namespace FFXU.Runtime.UI.FieldMenu
             }
         }
 
+        /// <summary>The game's menu a list of these pages is.</summary>
+        private static GameMenuKind ListMenu(ExtraWhere where) => where switch
+        {
+            ExtraWhere.Growth => GameMenuKind.AeonGrowth,
+            ExtraWhere.Stats => GameMenuKind.AeonStats,
+            ExtraWhere.Gear => GameMenuKind.CustomizeGear,
+            ExtraWhere.Abilities => GameMenuKind.CustomizeAbilities,
+            _ => GameMenuKind.None,
+        };
+
         private int PlanRow(in ExtraSituation s)
         {
             if (s.Where != _origin) { Clear(); return 0; }
             if ((uint)_target >= (uint)s.ListCount || (uint)s.ListCursor >= (uint)s.ListCount) { Clear(); return 0; }
+            if (Jump.Carries(ListMenu(s.Where), _target, s.ListCursor)) return 0;
             int dist = Math.Abs(s.ListCursor - _target);
             if (!Progress(dist)) return 0;
             // one Confirm only: a row the game refuses (it buzzes and stays) looks the same as a dropped tap, and a

@@ -49,6 +49,8 @@ namespace FFXU.Modding
         NetState,
         // API 59 (lane B599)
         SceneChanged,
+        // API 63 (lane B614)
+        EncounterRoll,
         // API 65 (lane B609)
         PlaceChanged,
     }
@@ -159,6 +161,7 @@ namespace FFXU.Modding
             "loop_changed",
             "net_state",
             "scene_changed",
+            "encounter_roll",
             "place_changed",
         };
         /// <summary>The first event of API 2: an API 1 mod can't handle it or any after it.</summary>
@@ -195,6 +198,8 @@ namespace FFXU.Modding
         private const int FirstApi56Event = (int)ModEvent.NetState;
         /// <summary>Lane B599: the first event of API 59 (scene_changed).</summary>
         private const int FirstApi59Event = (int)ModEvent.SceneChanged;
+        /// <summary>Lane B614: the first event of API 63 (encounter_roll).</summary>
+        private const int FirstApi63Event = (int)ModEvent.EncounterRoll;
         /// <summary>Lane B609: the first event of API 65 (place_changed).</summary>
         private const int FirstApi65Event = (int)ModEvent.PlaceChanged;
         private const CoreModules Modules = CoreModules.GlobalConsts | CoreModules.TableIterators | CoreModules.Metatables
@@ -293,6 +298,7 @@ end";
             _choice = choice ?? (_ => null);
             _clock = clock ?? (() => System.Diagnostics.Stopwatch.GetTimestamp() / (double)System.Diagnostics.Stopwatch.Frequency);
             _markers.Clock = () => _clock(); // lane B602: a marker's ttl
+            _battle.Notice = BattleNotice; // lane B611
         }
 
         public Mod Find(string id)
@@ -713,7 +719,10 @@ end";
             if (m.Manifest.Api >= 56) Api56(m, ffxu); // lane B595 (mp-net)
             if (m.Manifest.Api >= 57) Api57(m, ffxu); // lane B596 (mp-bytes: 56 is B595 mp-net)
             if (m.Manifest.Api >= 58) Api58(m, ui); // lane B597 (mp-text-input)
+            if (m.Manifest.Api >= 61) Api61(m, ffxu); // lane B611 (mp-battle-api)
             if (m.Manifest.Api >= 62) Api62(m, ffxu); // lane B602 (mp-world-marks)
+            if (m.Manifest.Api >= 63) Api63(m, ffxu); // lane B614 (mp-encounters)
+            if (m.Manifest.Api >= 67) Api67(m, ffxu); // lane menu-instant-select
             ffxu.Set("ui", ReadOnly(m, ui, "ffxu.ui"));
 
             var request = new Table(script);
@@ -918,6 +927,7 @@ end";
             if (e < 0) throw new ScriptRuntimeException($"ffxu.on: no event '{name}' (events: {string.Join(", ", EventNames)})");
             // the newest gate first, so the message names the API the event came in
             if (e >= FirstApi65Event && m.Manifest.Api < 65) throw new ScriptRuntimeException($"ffxu.on: '{name}' is mod API 65 (mod.toml says api = {m.Manifest.Api})");
+            if (e >= FirstApi63Event && m.Manifest.Api < 63) throw new ScriptRuntimeException($"ffxu.on: '{name}' is mod API 63 (mod.toml says api = {m.Manifest.Api})");
             if (e >= FirstApi59Event && m.Manifest.Api < 59) throw new ScriptRuntimeException($"ffxu.on: '{name}' is mod API 59 (mod.toml says api = {m.Manifest.Api})");
             if (e >= FirstApi56Event && m.Manifest.Api < 56) throw new ScriptRuntimeException($"ffxu.on: '{name}' is mod API 56 (mod.toml says api = {m.Manifest.Api})");
             if (e >= FirstApi51Event && m.Manifest.Api < 51) throw new ScriptRuntimeException($"ffxu.on: '{name}' is mod API 51 (mod.toml says api = {m.Manifest.Api})");
@@ -961,14 +971,23 @@ end";
             string title = Clip(a.AsType(0, "panel", DataType.String).String, TitleLength);
             var body = a[1];
             _lines.Clear();
-            if (body.Type == DataType.String) foreach (var line in body.String.Split('\n')) Add(line);
+            int given = 0;
+            if (body.Type == DataType.String)
+            {
+                var lines = body.String.Split('\n');
+                given = lines.Length;
+                if (given > PanelLines && lines[given - 1].Length == 0) given--; // the text ends with a line's end
+                for (int i = 0; i < given && i < PanelLines; i++) _lines.Add(Clip(lines[i], PanelLineLength));
+            }
             else if (body.Type == DataType.Table)
-                for (int i = 1; i <= body.Table.Length && _lines.Count < PanelLines; i++) Add(body.Table.Get(i).ToPrintString());
+            {
+                given = body.Table.Length;
+                for (int i = 1; i <= given && i <= PanelLines; i++) _lines.Add(Clip(body.Table.Get(i).ToPrintString(), PanelLineLength));
+            }
             else if (!body.IsNil()) throw new ScriptRuntimeException("ffxu.ui.panel: the lines must be a table of strings or one string");
+            if (given > PanelLines) _lines.Add(CutNote(given - PanelLines, "line", "a panel keeps its first " + PanelLines)); // lane B610
             _services.SetPanel(m.Id, title, _lines);
             return DynValue.Nil;
-
-            void Add(string line) { if (_lines.Count < PanelLines) _lines.Add(Clip(line, PanelLineLength)); }
         }
 
         private DynValue Pause(Mod m, bool on)
@@ -980,6 +999,11 @@ end";
 
         private static DynValue Answer(string refused) =>
             refused == null ? DynValue.True : DynValue.NewTuple(DynValue.False, DynValue.NewString(refused));
+
+        /// <summary>Lane B610: what a cap left out, in the words every cap uses (a chart's since B464): "3 more rows are not
+        /// shown: a list keeps its first 64."</summary>
+        internal static string CutNote(int cut, string what, string keeps) =>
+            cut.ToString(System.Globalization.CultureInfo.InvariantCulture) + " more " + what + (cut == 1 ? " is" : "s are") + " not shown: " + keeps + ".";
 
         /// <summary>
         /// <paramref name="s"/> as at most <paramref name="most"/> characters: whole when it fits, else its first
@@ -1200,7 +1224,10 @@ end";
             StopApi56(m); // lane B595
             StopApi59(m); // lane B599
             StopApi60(m); // lane B600 (mp-figures)
+            StopApi61(m); // lane B611
             StopApi62(m); // lane B602
+            StopApi63(m); // lane B614
+            StopApi67(m); // lane menu-instant-select
             m.Running = false;
             for (int i = 0; i < m.Handlers.Length; i++) m.Handlers[i] = null;
             m.Required.Clear();

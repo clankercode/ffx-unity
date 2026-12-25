@@ -286,21 +286,32 @@ local function window_items(st)
       show(st)
     end,
   }
+  -- A window holds 48 items and every group open at once has 83 members, so a member is a line of its own only while
+  -- the open groups fit (with a note each); past that each group is one table, a row a member.
+  local lines = #items
+  for gi, g in ipairs(st.groups) do
+    if open[gi] then lines = lines + g.total + 1 end
+  end
+  local as_table = lines > 48
   for gi, g in ipairs(st.groups) do
     if open[gi] then
+      local member_rows = {}
       for n = 1, g.total do
         local m = g.members[n]
         if m then
           local missable = not m.done and m.missable == true
-          items[#items + 1] = {
-            "text",
-            member_line(gi, n, m),
-            id = "m" .. gi .. "-" .. n,
-            size = 13,
-            color = m.done and "good" or (missable and "gold" or nil),
-            muted = not m.done and not missable or nil,
-          }
+          local line = member_line(gi, n, m)
+          local color = m.done and "good" or (missable and "gold" or nil)
+          local muted = not m.done and not missable or nil
+          if as_table then
+            member_rows[#member_rows + 1] = { line, color = color, muted = muted }
+          else
+            items[#items + 1] = { "text", line, id = "m" .. gi .. "-" .. n, size = 13, color = color, muted = muted }
+          end
         end
+      end
+      if as_table and #member_rows > 0 then
+        items[#items + 1] = { "table", { GROUPS[gi].title }, member_rows, id = "m" .. gi, size = 13 }
       end
       -- The groups whose state is more than their members say it in one note row.
       if GROUPS[gi].id == "lightning" then

@@ -184,6 +184,13 @@ namespace FFXU.Modding
 
         private static bool Finite(float v) => !float.IsNaN(v) && !float.IsInfinity(v);
 
+        /// <summary>Each frame: a held game (the Esc menu, a pause) sends no update that would bring the speed down, and
+        /// who stands still for that long does not run at his last speed.</summary>
+        public static void Hold(ModState state)
+        {
+            if (state.Paused) state.LeaderSpeed = 0;
+        }
+
         /// <summary>Fills the state's leader from the snapshot. <paramref name="motionSpeed"/> is the game's own
         /// (<c>FfxGame.PlayerGait</c>, -1 unknown).</summary>
         public static void Read(ModState state, Snapshot s, float motionSpeed, ModGroundSpeed speed)
@@ -198,7 +205,8 @@ namespace FFXU.Modding
                 state.HasLeader = true;
                 state.LeaderX = a.Position.x; state.LeaderY = a.Position.y; state.LeaderZ = a.Position.z;
                 state.LeaderYaw = FFXU.Runtime.Cameras.CameraMath.WrapRadians(a.Yaw);
-                state.LeaderSpeed = speed.Step(s.GameTime, a.Position.x, a.Position.z);
+                float moving = speed.Step(s.GameTime, a.Position.x, a.Position.z); // also while held: the way goes on after it
+                state.LeaderSpeed = state.Paused ? 0 : moving;
                 state.LeaderGait = Gait(motionSpeed);
                 state.LeaderMotion = a.Motion;
                 state.LeaderModel = a.Model;

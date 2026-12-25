@@ -1,5 +1,6 @@
 #nullable enable
 using System;
+using FFXU.Interop;
 
 namespace FFXU.Runtime.UI.FieldMenu
 {
@@ -61,6 +62,9 @@ namespace FFXU.Runtime.UI.FieldMenu
         private bool _commitListOpen;
         private bool _commitDialogOpen;
         private double _commitAt;
+
+        /// <summary>Lane menu-instant-select-lists: a click's way to its entry; the keys are what is left when it cannot be had.</summary>
+        internal readonly ClickJump Jump = new ClickJump();
 
         public bool Busy => _goal != GoalKind.None;
         public int WrongWays { get; private set; }
@@ -196,6 +200,7 @@ namespace FFXU.Runtime.UI.FieldMenu
         {
             _goal = kind;
             _walk.Begin(); // lane B476: a new walk, for one move of the player's
+            Jump.Begin(kind == GoalKind.EquipRow);
             _target = target;
             _originListOpen = state.ListOpen;
             _originDialogOpen = state.DialogOpen;
@@ -250,6 +255,7 @@ namespace FFXU.Runtime.UI.FieldMenu
             if (_waiting && unchecked(state.Update - _sentAt) < SettleUpdates) return 0;
             _waiting = false;
 
+            if (Jump.Answering(state.Update)) return 0;
             if (!state.InputReady || state.ListScrolling) return 0;
 
             if (_sentAny)
@@ -373,6 +379,7 @@ namespace FFXU.Runtime.UI.FieldMenu
                         Clear();
                         return 0;
                     }
+                    if (Jump.Carries(GameMenuKind.Equipment, _target, cur)) return 0;
                     int rowDist = Math.Abs(cur - _target);
                     if (!CheckProgress(rowDist)) return 0;
                     if (rowDist == 0)

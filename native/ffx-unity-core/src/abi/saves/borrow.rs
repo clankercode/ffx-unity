@@ -61,7 +61,8 @@ pub unsafe extern "C" fn ffxu_save_borrow_commanded(g: *mut Game, characters: u3
 }
 
 /// Asks for the player's own block back without spoils: at the next boundary, or once a running battle is over
-/// and every game menu is closed. The guard stays on until then. 1 queued, 0 no game; "save abort: ..." in the request results.
+/// and every game menu is closed. The guard stays on until then. After the battle's end it changes nothing: the block
+/// goes back by itself, with what was won. 1 queued, 0 no game; "save abort: ..." in the request results.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ffxu_request_save_abort(g: *mut Game) -> i32 {
     unsafe { with_game(g, |g| i32::from(g.enqueue_boundary_job(save_borrow::abort))) }

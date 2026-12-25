@@ -1,5 +1,6 @@
 #nullable enable
 using System;
+using FFXU.Interop;
 
 namespace FFXU.Runtime.UI.FieldMenu
 {
@@ -55,6 +56,9 @@ namespace FFXU.Runtime.UI.FieldMenu
         private int _commitCursor;
         private byte _commitPickCount;
         private double _commitAt;
+
+        /// <summary>Lane menu-instant-select-lists: a click's way to its entry; the keys are what is left when it cannot be had.</summary>
+        internal readonly ClickJump Jump = new ClickJump();
 
         public bool Busy => _goal != GoalKind.None;
         public int WrongWays { get; private set; }
@@ -270,6 +274,7 @@ namespace FFXU.Runtime.UI.FieldMenu
         {
             _goal = kind;
             _walk.Begin(); // lane B476: a new walk, for one move of the player's
+            Jump.Begin(kind is GoalKind.PickBarTab or GoalKind.PickGridCell or GoalKind.PickGearRow);
             _target = target;
             _confirm = confirm;
             _originFocus = state.Focus;
@@ -321,6 +326,7 @@ namespace FFXU.Runtime.UI.FieldMenu
             if (_waiting && unchecked(state.Update - _sentAt) < SettleUpdates) return 0;
             _waiting = false;
 
+            if (Jump.Answering(state.Update)) return 0;
             if (!state.InputReady || state.ListScrolling) return 0;
 
             if (_sentAny)
@@ -396,6 +402,7 @@ namespace FFXU.Runtime.UI.FieldMenu
                         _stalls = 0;
                         return ScanCancel;
                     }
+                    if (Jump.Carries(GameMenuKind.MenuTabs, _target, s.BarCursor)) return 0;
                     return WalkWrapHorizontal(s.BarCursor, _target, s.BarCount, confirm: true);
 
                 case GoalKind.PickSortChoice:
@@ -404,10 +411,12 @@ namespace FFXU.Runtime.UI.FieldMenu
 
                 case GoalKind.PickGridCell:
                     if (s.Focus != _originFocus || s.PickCount != _originPickCount) { Clear(); return 0; }
+                    if (Jump.Carries(GridMenu(s.Focus), _target, s.ListCursor)) return 0;
                     return WalkTwoCol(s.ListCursor, _target, s.ListTotal, _confirm);
 
                 case GoalKind.PickGearRow:
                     if (s.Focus != ItemsFocus.GearListSort || s.PickCount != _originPickCount) { Clear(); return 0; }
+                    if (Jump.Carries(GameMenuKind.GearSort, _target, s.ListCursor)) return 0;
                     return WalkLinear(s.ListCursor, _target, s.ListTotal, _confirm);
 
                 case GoalKind.PickTargetRow:
@@ -424,6 +433,15 @@ namespace FFXU.Runtime.UI.FieldMenu
                     return 0;
             }
         }
+
+        /// <summary>The game's menu a two-column list is.</summary>
+        private static GameMenuKind GridMenu(ItemsFocus focus) => focus switch
+        {
+            ItemsFocus.ItemListUse => GameMenuKind.Items,
+            ItemsFocus.ItemListSort => GameMenuKind.ItemSort,
+            ItemsFocus.KeyItems => GameMenuKind.KeyItems,
+            _ => GameMenuKind.None,
+        };
 
         private int WalkWrapHorizontal(int current, int target, int count, bool confirm)
         {

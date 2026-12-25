@@ -787,10 +787,10 @@ namespace FFXU.Runtime.UI
             e.ListShown = list;
             var rows = list.Rows;
             int n = rows?.Length ?? 0;
-            string note = n == 0 ? list.Note ?? "" : "";
+            string note = list.Note ?? ""; // alone where there are no rows; under them, what the cap left out (lane B610)
             string summary = list.Summary ?? "";
             Ui.Text(e.ListSummary!, summary);
-            int lines = Math.Max(n, note.Length > 0 ? 1 : 0);
+            int lines = n + (note.Length > 0 ? 1 : 0);
             while (e.ListBoxes.Count < lines) AddListLine(e);
             for (int i = 0; i < e.ListBoxes.Count; i++)
             {
@@ -798,6 +798,7 @@ namespace FFXU.Runtime.UI
                 Ui.Show(e.ListBoxes[i].parent!, on);
                 if (!on) continue;
                 bool found = i < n && rows![i].Found;
+                e.ListBoxes[i].style.visibility = i < n ? Visibility.Visible : Visibility.Hidden; // the note is no entry (lane B610)
                 e.ListBoxes[i].EnableInClassList("pc-mod-list-box-on", found);
                 e.ListBoxes[i].style.backgroundColor = found ? new UnityEngine.Color(1f, 1f, 1f, 0.85f) : UnityEngine.Color.clear;
                 e.ListTexts[i].EnableInClassList("pc-mod-list-missing", !found);

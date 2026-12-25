@@ -13,7 +13,7 @@ There is no Lua API here. A later lane (`mp-battle-api`) exposes it.
 |---|---|---|
 | `request_save_borrow(block, len, keep)` | `RequestSaveBorrow` | Keeps the player's block natively, writes the host's over it, sets the guard |
 | `save_borrow_commanded(mask)` | `SaveBorrowCommanded` | Which characters this player commands (bit 0 Tidus to bit 6 Rikku). Calls add up. Queued behind the borrow, so it may follow it at once |
-| `request_save_abort()` | `RequestSaveAbort` | The player's block back, no spoils |
+| `request_save_abort()` | `RequestSaveAbort` | The player's block back, no spoils. After the battle's end it changes nothing: the block goes back by itself, with what was won |
 | `request_save_restore(gil, items, count, ap)` | `RequestSaveRestore` | The player's block back, with these spoils in place of the measured ones |
 | `save_borrow_state()` | `SaveBorrowed` | 1 while the block is borrowed |
 | `take_save_borrow_events(text, cap)` | `TakeSaveBorrowEvents` | What happened, as JSON; `SaveBorrowState` reads it |
@@ -26,7 +26,14 @@ screen is open, a save or a load is pending, the player's own autosave still wai
 no game is loaded. It is also refused until the last shared battle's
 block has gone back. A second borrow before the battle starts is allowed. It keeps the first one's facts: the
 player's own block, the room it was taken in and the characters commanded so far. If the player has gone to
-another room since, the place in it is kept too, because the host's new block overwrites it.
+another room since, the place in it is kept too, because the host's new block overwrites it. A borrow that was refused
+at its boundary, or that failed there, sends a `not_borrowed` event with the reason (`SaveBorrowState.NotBorrowed`). So
+every borrow that was queued gets one answer, `borrowed` or `not_borrowed`, in the order they were asked for.
+
+**Wait for the borrow before asking for the battle.** The game's thread serves requests of other kinds before the boundary
+jobs, so a battle or a battle party (`ffxu_set_battle_party`) asked for right after a borrow can be served first. Wait
+until `ffxu_save_borrow_state` is 1. A battle of another game (`ffxu_battle_sync_drive_start`) is refused natively
+without a borrow (`FFXU_BATTLE_REFUSED_NOT_BORROWED`), whoever asks.
 
 ## What is kept from whom
 
@@ -88,8 +95,7 @@ auto-sale watch forgets its table over a borrow and starts again from the player
 restore counts as gear arriving. Reading marks and loading another save's marks work as always. Tests:
 `TheHostsGearChangesNoMarkOfThePlayers`, `TheAutoSaleWatchForgetsTheTableOverABorrow`.
 
-`ffxu.equip_marks.set` still returns the name it was given while nothing is set. The lane that exposes the borrow to
-Lua should make it say so.
+`ffxu.equip_marks.set` answers `false` and "Not during a shared multiplayer battle." then.
 
 ## Loading a save while borrowed
 
@@ -106,7 +112,8 @@ The native side restores by itself; C# need not ask.
 | win | after the results screen has paid | yes (no AP if that screen never came) | `a_win_restores_after_the_results_have_paid` |
 | flee | after its results screen is closed | none | `a_flee_restores` |
 | game over | before the jump to the title | none | `a_game_over_restores_before_the_title` |
-| abort (lost link, mod off or reloaded) | at once, or after the running battle and its results, or when the open menu is closed | none | `a_borrow_and_its_restore_give_the_block_back`, `an_abort_in_battle_restores_at_its_end`, `an_abort_in_the_sphere_grid_waits` |
+| abort (lost link, mod off or reloaded) before the battle's end | at once, or after the running battle and its results, or when the open menu is closed | none | `a_borrow_and_its_restore_give_the_block_back`, `an_abort_in_battle_restores_at_its_end`, `an_abort_in_the_sphere_grid_waits` |
+| abort after a win | as the win | as the win | `an_abort_under_the_results_keeps_the_win` |
 | a save load | before the loaded save replaces the block | none | `a_save_load_restores_first`, `a_load_from_the_sphere_grid_restores_at_once`, `a_load_before_the_results_brings_nothing`, `a_load_under_the_results_brings_nothing` |
 | return to title | before the jump | none | `the_way_to_the_title_restores`, `the_title_from_the_sphere_grid_restores_at_once`, `the_title_before_the_results_leaves_no_reward` |
 | developer save | that save is the player's own now | none | `a_developer_save_ends_the_borrow`, `a_developer_save_before_the_results_brings_nothing`, `a_developer_save_under_the_results_brings_nothing` |
@@ -117,7 +124,8 @@ The native side restores by itself; C# need not ask.
 An abort during a battle waits: the battle's end writes the party into the live block (`MsSetSaveData`) and would
 write it over the guest's. The guard stays on until then. After a battle the block goes back when no map change is
 queued and the results are done. If gains are unpaid and no results screen comes, it goes back after 30 updates of
-free roam, or 600 updates at most.
+free roam, or 600 updates at most. These waits count the game's updates (30 a second at 1x). The hook that looks runs
+twice in each, in the update and before the draw; the second look can give the block back but counts nothing.
 
 What a shared battle earned lies in the game's reward record (`0x02310ea0`: who counts, AP, gil, items, gear) until
 the results pay it. Every exit after a battle empties that record, or the results would pay it into the player's own
@@ -126,6 +134,10 @@ list are ended too. A developer save cannot reach the game's memory where it end
 same frame clears the record, before any game code runs; if that battle is still on, its end clears it again. Gains in
 memory when no battle was fought on the borrow are the player's own, whose results are still to come: they stay
 (`a_borrow_without_a_battle_keeps_the_players_own_gains`).
+
+An abort that comes after the battle's end (`AtelBattleEndCallback`) is not kept. The block goes back by itself then, and
+what was won while the battle was shared is the guest's, whatever ends the sharing under the results. Who left before the
+end gets nothing.
 
 The block never goes back while a game menu is open. The sphere grid works on its own copy of the nodes, and
 `AbmapStoreSave` (`0x00a5bb70`) writes that copy into the live block when the player leaves it. A restore under it

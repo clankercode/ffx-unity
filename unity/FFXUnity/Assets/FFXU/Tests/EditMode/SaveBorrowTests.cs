@@ -98,6 +98,20 @@ namespace FFXU.Tests
         }
 
         /// <summary>A load while borrowed asks for no quick save first: the guard would refuse it, and the load with it.</summary>
+        /// <summary>Lane B611: whoever waits for a borrow hears why it did not happen.</summary>
+        [Test]
+        public void ABorrowThatDidNotHappenSaysWhy()
+        {
+            var state = new SaveBorrowState();
+            Assert.IsNull(state.NotBorrowed);
+            Assert.IsTrue(state.Take("[{\"kind\":\"not_borrowed\",\"text\":\"a battle runs\"}]"));
+            Assert.IsFalse(state.Borrowed);
+            Assert.AreEqual("a battle runs", state.NotBorrowed);
+            Assert.IsTrue(state.Take("[{\"kind\":\"borrowed\"}]"));
+            Assert.IsTrue(state.Borrowed);
+            Assert.IsNull(state.NotBorrowed);
+        }
+
         [Test]
         public void ALoadWhileBorrowedKeepsNoProgressFirst()
         {

@@ -64,6 +64,12 @@ ffxu.on("update", function()
   end
   if said_this_battle then return end
   said_this_battle = true
+  if tostring(why):find("shared", 1, true) then
+    -- The switch may well be on: no cheat runs in a battle that is shared with other players (API 61).
+    ffxu.log("not asking: " .. why .. " (until this player plays it alone)")
+    ffxu.ui.toast("No eternal Auto-Life: battle is shared.")
+    return
+  end
   ffxu.log("not asking: " .. tostring(why) .. " (until Allow cheat mods is on or the battle ends)")
   say_why()
 end)
