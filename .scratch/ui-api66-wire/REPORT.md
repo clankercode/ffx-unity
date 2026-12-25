@@ -1,44 +1,38 @@
-ready 53b6f1876
+ready 1f4ef2008491a5d186a4c82a90d7740adf9912ef
 
-# ui-api66-wire, fix round 2
+# ui-api66-wire, fix round 3
 
-N1 to N6 of review 2 are fixed (`bb79e61c7`), and `ffxu-dev` `d71fcf605` is merged in (`53b6f1876`).
+P1 to P4 of review 3 are fixed. P5 was not in this brief and is still open.
 
 ## Red to green
 
-51 of 73 new cases failed on the old code. All pass now, with 15 added later that were not run on the old code.
+30 of 37 new cases failed on the old code; all 37 pass now.
 
-| | Red | Fix |
-|---|---|---|
-| N1 | 4 of 5 | A section's room is counted as if its scrollbar were always up |
-| N2 | 15 of 30 | A control in a line gives up width, at 190 to 400 wide |
-| N3 | 5 of 5 | The plain body is back before the scroll area goes round it |
-| N4 | 6 of 6 | The value gives up its padding; in the narrowest, `+` and `−` stand over and under it |
-| N5 | 2 of 3 | A button down counts as use of the mouse, and so does the wheel |
-| N6 | 19 of 24 | A label gets at most 45% of the widest its window can be, and wraps |
+| | Red | Before | Fix |
+|---|---|---|---|
+| P1 | 16 of 16 | Field under 40 wide, or not clickable, at 5 to 55 of 101 widths | A field's least width is its label plus its own width (120 if none), at most the line, so it wraps |
+| P2 | 4 of 4 | `+` past the line at 12 to 32 of 140 widths | `LineGap` comes off the room of an item that is not first |
+| P3 | 6 of 12 | Long label on one line after the section opens | `FitsAgain` for checkboxes and text fields |
+| P4 | 4 of 4 | `+` past the column at 8 or 9 of 16 widths | `EndNumber` redraws the number, also when the mod's own `ui.set` ended the edit |
 
-Also fixed: a text field was never under 120 wide, so it stood out of narrow lines and columns.
+Of the other 7, 6 are P3 inside a line. The seventh guards P1: with the trial fix alone, a field that left its line kept its least width and stood out of a column. Fixed too.
 
-Review 2's own probes, merged code: 0 of 1392 combinations flicker (81 before). Their one failure is the API 65 window over the HUD, which the review lists as not this lane's.
-
-## Merge
-
-- `CurrentApi` 68, both comments. `ModHost` loads and stops 63, 66 and 67.
-- `ModTextFields`: both rules in `InputFree` and `Settle`; `AfterQuestion` asks `BugReportUp`.
-- `docs/modding.md`: 66 before 67 and 68, all code fences close.
-
-## Checks at 53b6f1876
+## Checks at 1f4ef2008
 
 - `tools/unity.sh check`: `FFXU compile ok`
-- `check-test-filter.py`: ok. `check-privacy.py`: clean
-- The brief's EditMode filter: 1474 tests, 1473 passed, 0 failed, 1 skipped (needs the game)
+- `check-test-filter.py --base d71fcf605`: ok, all 9. `check-privacy.py`: clean
+- `git merge-tree --write-tree ffxu-dev HEAD`: exit 0
+- The brief's EditMode filter, run twice on the same commit, 1511 tests, 1 skipped (needs the game):
+  - First: 1509 passed, **1 failed**, `TasksGoWithTheirModOverAHundredReloads` (one old mod not collected)
+  - Second: 1510 passed, 0 failed
+- That test failed the same way today at 06:03 in `mp-scene-actors`, which has no API 66 code. It looks like a flake; I did not find its cause.
+- Review 3's probes: 326 of 336 pass. The 10 failures also failed for the reviewer: 6 are P5, 2 are a column 19 units wide, 2 never reach their value (real clock).
 
 ## Know before landing
 
-- In a section with a `max_height`, a control may go under its label up to 14 units early, even with no scrollbar showing.
-- This worktree's native plug-in predates the merge and lacks 14 functions the C# calls. Run `tools/native.sh build linux` and `install-unity linux` before a player build here.
-- `docs/modding.md` has two `## Live reload` sections, on `ffxu-dev` too.
+- A line with a text field now wraps sooner.
+- This worktree's native plug-in predates the merge. Run `tools/native.sh build linux` and `install-unity linux` before a player build here.
 
-Not checked: anything live, so nobody has seen N4's stacked buttons; Windows, IL2CPP, the pad.
+Not checked: anything live; Windows, IL2CPP, the pad; review 2's own probes were not run again.
 
-Left in `.scratch/`: `unity-mirror`, and `fix2-*` and `merge-dev.py` here (evidence).
+Left in `.scratch/`: `unity-mirror`, and `fix3-*` here (evidence).
