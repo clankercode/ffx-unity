@@ -428,7 +428,7 @@ namespace FFXU.Tests
                 case "kicked": p.Say(FakeRelay.RoomLeft(2)); break;
                 case "closed": p.Say(FakeRelay.RoomLeft(4)); break;
                 case "asked to leave": p.Click("Leave the room"); p.Frames(2); break;
-                case "another mode": p.Say(FakeRelay.RoomUpdated(1, "{}")); break;
+                case "another mode": p.Say(FakeRelay.RoomUpdated(3, "{}")); break; // (Hunt: one we do not play)
                 case "link lost": p.Heard = false; p.Frames(40, 1000); break;
                 case "disconnected": p.Click("Disconnect"); p.Frames(3); break;
                 case "mod stopped": p.Host.UnloadAll(); break;
