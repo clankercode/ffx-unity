@@ -82,6 +82,14 @@ namespace FFXU.Tests
             Assert.That(services.Logs, Is.Empty);
         }
 
+        /// <summary>The other switch: a new player's settings let no mod reach the network, and name no relay.</summary>
+        [Test]
+        public void NetworkModsAreOffInAFreshProfile()
+        {
+            var fresh = new FFXU.Runtime.UserSettings();
+            Assert.That((fresh.AllowNetworkMods, string.IsNullOrEmpty(fresh.NetworkRelay)), Is.EqualTo((false, true)));
+        }
+
         [Test]
         public void SwitchedOnItRunsWithoutAskingForARelayWhileNetworkModsAreOff()
         {
