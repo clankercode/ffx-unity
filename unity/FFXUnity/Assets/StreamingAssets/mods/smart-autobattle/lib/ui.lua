@@ -31,7 +31,7 @@ function M.close_window(self)
   end
 end
 
--- Update the draggable in-battle window (only while mod override + F4 auto-battle are active in battle).
+-- Update the draggable in-battle window (only while the mod plays the auto-battle and F4 is on, in battle).
 -- "Why was a rule skipped" (at most a few words) beside the next pick, when there is one.
 local function skipped_suffix(app)
   local s = app.last_skipped_short
@@ -54,7 +54,7 @@ end
 
 function M.refresh_window(self, force)
   local app = self.app
-  local show = ffxu.state.battle and ffxu.state.auto_battle and app.override_enabled
+  local show = ffxu.state.battle and ffxu.state.auto_battle and app:plays()
   if not show then
     M.close_window(self)
     return
@@ -165,8 +165,13 @@ function M.build_menu(self)
   self.menu_ids = {}
   local function track(id) self.menu_ids[#self.menu_ids + 1] = id end
 
-  -- 1. Controls
-  ffxu.menu.section("sab-controls", "Controls", { collapsed = false, description = "Pause/step, window position, and quick resets (works with keys, mouse, and gamepad)." })
+  -- 1. Controls (their head says why nothing happens while battles are shared with other players; with "Replace F4
+  -- auto-battle" off nothing of this mod is paused, and nothing goes on afterwards)
+  local paused = app.mp_suspended and app.override_enabled
+  ffxu.menu.section("sab-controls", paused and "Controls - paused during multiplayer" or "Controls", { collapsed = false,
+    description = paused
+      and "Battles are shared with other players now, so F4 is the game's own auto-battle. This mod goes on by itself afterwards."
+      or "Pause/step, window position, and quick resets (works with keys, mouse, and gamepad)." })
   track("sab-controls")
   ffxu.menu.row("sab-ctrl-run", "Execution", {
     { id = "pause", label = app.paused and "Resume" or "Pause", fn = function() app:toggle_pause() end, description = "Hold or resume the next auto-battle pick" .. key_note(app, "pause") },

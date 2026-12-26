@@ -631,7 +631,8 @@ namespace FFXU.Tests
                     "Battles are not shared: your game has not read its battle data yet.",
                     "Battles are not shared: Yuna's game has not read its battle data yet.",
                     "Battles are not shared: Yuna's game data is not the same as yours.",
-                    "Battles are not shared: the mod Smarter Autobattle plays the auto-battle.",
+                    "Battles are not shared: Supercharge is on.",
+                    "Battles are not shared: the file mod Hard mode replaces game files.",
                     "Battles are not shared: " + WideName + " does not play FFXU.",
                     // read_start, apply, alone: a battle of the host's that is not played here
                     "No shared battle: it is another battle's.",
@@ -711,8 +712,8 @@ namespace FFXU.Tests
                 "Battles are not shared: Yuna's game has…",
             ["Battles are not shared: Yuna's game data is not the same as yours."] =
                 "Battles are not shared: Yuna's game data…",
-            ["Battles are not shared: the mod Smarter Autobattle plays the auto-battle."] =
-                "Battles are not shared: the mod Smarter…",
+            ["Battles are not shared: the file mod Hard mode replaces game files."] =
+                "Battles are not shared: the file mod Hard…",
             ["Battles are not shared: " + WideName + " does not play FFXU."] = "Battles are not shared: WWWWWWWW…",
             ["No shared battle: it has rules this version does not play."] = "No shared battle: it has rules this version…",
             ["No shared battle: it lacks the rules that keep the games equal."] =
@@ -913,8 +914,9 @@ namespace FFXU.Tests
             }
             TestContext.Out.WriteLine($"{texts} toast texts, {cut} cut, {listed} listed");
             // 80 since lane B611's no-auto-life toast for a shared battle; 157 since the multiplayer mod is bundled (build 298):
-            // 77 texts of its six ffxu.ui.toast calls, four that start with a literal and two that say a variable
-            Assert.That(texts, Is.EqualTo(157), "the bundled toast texts this test reads (157 since the multiplayer mod's six calls)");
+            // 77 texts of its six ffxu.ui.toast calls, four that start with a literal and two that say a variable; 158 since
+            // Supercharge and a file mod stand for what keeps battles from being shared (lane mp-autobattle-step-aside)
+            Assert.That(texts, Is.EqualTo(158), "the bundled toast texts this test reads (157 since the multiplayer mod's six calls, and one more)");
             Assert.That(problems, Is.Empty);
         }
 

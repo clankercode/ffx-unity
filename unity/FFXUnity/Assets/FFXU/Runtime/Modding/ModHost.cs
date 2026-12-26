@@ -31,8 +31,8 @@ namespace FFXU.Modding
         PrimersScanned, PrimersChanged,
         // API 28 (lane B421)
         MixUsed, MixChanged,
-        // API 31 (lane B432)
-        AutoBattleTurn, AutoBattleChanged,
+        // API 31 (lane B432); the third came with API 70 (lane mp-autobattle-step-aside), for every mod that can take over
+        AutoBattleTurn, AutoBattleChanged, AutoBattleSuspended,
         // API 33 (lane B449; 32 is lane B412's)
         EquipMarkChanged,
         // API 35 (lane B422; 34 is lane B445, room-flags)
@@ -152,7 +152,7 @@ namespace FFXU.Modding
             "airship_changed",
             "primers_scanned", "primers_changed",
             "mix_used", "mix_changed",
-            "autobattle_turn", "autobattle_changed",
+            "autobattle_turn", "autobattle_changed", "autobattle_suspended",
             "equip_mark_changed",
             "party_changed",
             "leader_changed",

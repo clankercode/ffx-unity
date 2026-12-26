@@ -65,9 +65,8 @@ grep -qF 'NAME, ROLE, CODE = "PairB", "join", "QWER"' "$t/mods/multiplayer/main.
 grep -qx 'local KIND = 4' "$t/mods/multiplayer/main.lua" || bad "a room is a Wander one unless said"; ok
 prepare_mod "$src" "$t/mods/multiplayer" PairA create '' "$(kind_of fiends)"
 grep -qx 'local KIND = 2' "$t/mods/multiplayer/main.lua" || bad "no Fiend Master room"; ok
-without_autobattle "$(dirname "$src")" "$t/mods" && grep -q '^enabled = false' "$t/mods/smart-autobattle/mod.toml" || bad "the auto-battle mod is not off"; ok
-grep -q '^enabled = true' "$(dirname "$src")/smart-autobattle/mod.toml" || bad "the checkout's auto-battle mod changed"; ok
-rm -r "$t/mods/smart-autobattle"
+[[ $(ls "$t/mods") == multiplayer ]] || bad "a copy of another mod hides the bundled one: $(ls "$t/mods")"; ok
+grep -q '^enabled = true' "$(dirname "$src")/smart-autobattle/mod.toml" || bad "the auto-battle mod is not on, as players have it"; ok
 [[ $(kind_of bot) == 4 && $(kind_of two) == 4 && $(kind_of coop) == 1 ]] || bad "the modes' numbers"; ok
 for f in "$t"/mods/multiplayer/main.lua "$t"/mods/multiplayer/lib/*.lua; do
     n=$(head -n 1 "$f" | grep -cF 'local ffxu = require("lib.pair")' || true)
@@ -143,7 +142,11 @@ two; rm "$d/B.mod.log"; judged 1 'FAIL: first missing step: PairB is in the fiel
 shared() { # KIND: two players and one shared battle
     two; sed -i "s/mode=4/mode=$1/" "$d/A.mod.log" "$d/B.mod.log"
     say 'armed host' 'no battle yet: a menu is open' 'begins 00080000' >> "$d/A.mod.log"; say 'armed guest' >> "$d/B.mod.log"
-    echo '[mod multiplayer] battle 00010001: over (1) after 9 turns, 9 hashes compared, 9 equal' | tee -a "$d/A.mod.log" >> "$d/B.mod.log"
+    { # the same lines in both logs
+        echo '[mod smart-autobattle] loaded Smarter Autobattle 1.5.0 (mod API 55)'
+        echo '[mod smart-autobattle] paused: battles are shared with other players'
+        echo '[mod multiplayer] battle 00010001: over (1) after 9 turns, 9 hashes compared, 9 equal'
+    } | tee -a "$d/A.mod.log" >> "$d/B.mod.log"
 }
 shared 1; judged 0 PASS coop "$d" yes
 judged 1 'FAIL: first missing step: PairA is in a Fiend Master room' fiends "$d" yes
@@ -156,6 +159,32 @@ shared 1; sed -i 's/9 equal/8 equal/' "$d/B.mod.log"; judged 1 "FAIL: first miss
 shared 1; sed -i 's/9 hashes compared, 9 equal/0 hashes compared, 0 equal/' "$d/B.mod.log"; judged 1 "FAIL: first missing step: PairB's game was" coop "$d" yes
 shared 1; echo '[mod multiplayer] battle 00010001: DESYNC at turn 3 with PairB' >> "$d/A.mod.log"
 judged 1 "FAIL: first missing step: PairA's game was the other's at every turn (battle 00010001: DESYNC at turn 3" coop "$d" yes
+shared 1; sed -i /paused:/d "$d/B.mod.log"; judged 1 "FAIL: first missing step: PairB's Smarter Autobattle stepped aside" coop "$d" yes
+shared 1; sed -i 's/loaded Smarter.*/took too long and was stopped; see Mods › Logs (loading: over its 100 ms budget)/; /paused:/d' "$d/A.mod.log"
+judged 0 'PASS (Smarter Autobattle did not run for PairA: whether it steps aside was not tried)' coop "$d" yes
+if mod_stopped "$d"; then bad "the auto-battle mod's stop reads as the multiplayer mod's"; fi; ok
+# only that stop is excused: PairB's error beside it is not, nor is any other way not to load
+at_load='s/loaded Smarter.*/loading: smart-autobattle\/main.lua:(49,17-44): attempt to call a nil value/; /paused:/d'
+sed -i "$at_load" "$d/B.mod.log"
+judged 1 "FAIL: first missing step: PairB's Smarter Autobattle loaded (loading: smart-autobattle/main.lua:(49,17-44): attempt" coop "$d" yes
+shared 1; sed -i "$at_load" "$d/A.mod.log"
+judged 1 "FAIL: first missing step: PairA's Smarter Autobattle loaded (loading: smart-autobattle/main.lua:(49,17-44): attempt" coop "$d" yes
+shared 1; sed -i 's/loaded Smarter.*/mod.toml: line 3: expected a value/; /paused:/d' "$d/A.mod.log"
+judged 1 "FAIL: first missing step: PairA's Smarter Autobattle loaded (mod.toml: line 3: expected a value)" coop "$d" yes
+shared 2; sed -i '/smart-autobattle/d' "$d/A.mod.log" "$d/B.mod.log"
+judged 1 "FAIL: first missing step: PairA's Smarter Autobattle loaded (no line of it in the log)" fiends "$d" yes
+shared 2; sed -i '/smart-autobattle/d' "$d/B.mod.log"
+judged 1 "FAIL: first missing step: PairB's Smarter Autobattle loaded (no line of it in the log)" fiends "$d" yes
+for line in 'autobattle_changed: smart-autobattle/lib/ui.lua:(78,2-73): attempt to index a nil value' \
+    "menu action 'sab-ctrl-run:pause': smart-autobattle/main.lua:(740,2-9): attempt to call a nil value" \
+    'took too long and was stopped; see Mods › Logs (update: over its 5 ms budget)' \
+    'update: more than 64 UI calls this frame (its UI budget)' 'task: NullReferenceException: Object reference not set'; do
+    shared 1; echo "[mod smart-autobattle] $line" >> "$d/B.mod.log" # it stepped aside, and stopped after that
+    judged 1 "FAIL: first missing step: PairB's Smarter Autobattle ran on after it stepped aside ($line)" coop "$d" yes
+    sed -i /paused:/d "$d/B.mod.log"; judged 1 "FAIL: first missing step: PairB's Smarter Autobattle stepped aside ($line)" coop "$d" yes
+done
+shared 1; echo '[mod smart-autobattle] on again: battles are not shared any more' >> "$d/A.mod.log"; judged 0 PASS coop "$d" yes
+[[ $(tail -n 1 "$t/out") == PASS ]] || bad "a line after the step aside reads as a stop: $(cat "$t/out")"; ok
 shared 1; sed -i 's/battle 00010001/battle 00010002/' "$d/B.mod.log"; judged 1 'FAIL: first missing step: both played the same battle' coop "$d" yes
 
 # ---- whole runs over stand-ins ---------------------------------------------------------------------------------------
@@ -202,6 +231,7 @@ case $1 in
     dir) echo "box:$STUB/box" ;;
     run)
         printf '%s\n' "$@" > "$STUB/args"
+        ls "$(sed -n 's/^--mods-dir=//p' "$STUB/args")" >> "$STUB/sent" # the mods this player is given
         name=A; [[ $* == */B\ * ]] && name=B
         setsid "$STUB/remote" "$STUB/box" "$name" "$(date +%Y%m%d-%H%M%S)-$$" < /dev/null &
         echo "box-$name $!" >> "$STUB/remotes"
@@ -217,8 +247,12 @@ sleep "${STUB_LATE:-0}"
 run=$1/.scratch/$3
 mkdir -p "$run/data/lua-eval"
 cat "$STUB/$2.log" > "$run/player.log"
-(exec -a "$1/player/FFXUnity.x86_64" bash -c 'until [[ -z ${STUB_DEAF:-} && -e $1/data/lua-eval/req.json ]]; do sleep 0.2; done
-    cp "$1/data/lua-eval/req.json" "$STUB/quit-$2"' _ "$run" "$2" "--data-dir=$run/data") &
+(exec -a "$1/player/FFXUnity.x86_64" bash -c 'req=$1/data/lua-eval/req.json
+    until [[ -z ${STUB_DEAF:-} && -e $req ]] && grep -q "\"cmd\":\"quit\"" "$req"; do
+        [[ -n ${STUB_DEAF:-} ]] || ! grep -qs ffxu.dev.tap "$req" || rm -f "$req" # Confirm: taken, and the game goes on
+        sleep 0.2
+    done
+    cp "$req" "$STUB/quit-$2"' _ "$run" "$2" "--data-dir=$run/data") &
 echo "game-$2 $!" >> "$STUB/remotes"
 wait $!
 EOF
@@ -266,6 +300,15 @@ two; cp "$d/A.mod.log" "$t/A.log"; cp "$d/B.mod.log" "$t/B.log"
 begin --two; ended
 [[ $status == 0 && -s $t/quit-A && -s $t/quit-B ]] || bad "a good --two run gave $status: $(cat "$t/out")"; ok
 none_left "a good --two run"
+
+for mode in coop fiends; do # nothing but the multiplayer mod is changed for these: the auto-battle mod is on, as players have it
+    shared "$(kind_of "$mode")"; cp "$d/A.mod.log" "$t/A.log"; cp "$d/B.mod.log" "$t/B.log"
+    rm -f "$t/sent"
+    begin "--$mode"; ended
+    [[ $status == 0 ]] && grep -qE '\] PASS$' "$t/out" || bad "a good --$mode run gave $status: $(cat "$t/out")"; ok
+    [[ $(sort -u "$t/sent") == multiplayer ]] || bad "--$mode gave the players other mods too: $(cat "$t/sent")"; ok
+    none_left "a good --$mode run"
+done
 
 : > "$t/A.log" # a player that never gets anywhere
 begin --bot

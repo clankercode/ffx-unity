@@ -136,10 +136,11 @@ local function chosen_id(self)
 end
 
 -- The window shows only in the field with F4 on (show = "field" keeps it out of battle, cutscenes
--- and full-screen menus too).
+-- and full-screen menus too), and not while battles are shared with other players (main.lua's
+-- app:step_aside stops a run then).
 local function wanted(self)
   local s = ffxu.state
-  return s.auto_battle and not s.battle and not s.menu and not s.movie and not s.paused
+  return not self.app.mp_suspended and s.auto_battle and not s.battle and not s.menu and not s.movie and not s.paused
 end
 
 function M.close(self)

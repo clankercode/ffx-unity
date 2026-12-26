@@ -43,7 +43,11 @@ namespace FFXU.Tests.EditMode
         public void ATurnOpenAcrossATakeoverChangeIsAnnouncedAgain()
         {
             string api = Src("Runtime/Modding/ModHost.Api31.cs");
-            Assert.That(Count(api, "svc.AutoBattleOwnerChanged();"), Is.EqualTo(3), "take, release and stop each re-announce");
+            // two places: who gets it (a take, and the way back after shared battles), and who loses it (a release, a stop,
+            // and the step aside for shared battles). AutoBattleStepAsideTests counts the calls of each.
+            Assert.That(Count(api, "svc.AutoBattleOwnerChanged();"), Is.EqualTo(2), "each giving and each letting go re-announces");
+            foreach (string one in new[] { "_autoBattleOwner = m.Id;", " _autoBattleOwner = null;" })
+                Assert.That(Count(api, one), Is.EqualTo(1), one + " only beside a re-announce");
             Assert.That(Src("Runtime/Modding/ModRuntime.cs"),
                 Does.Contain("public void AutoBattleOwnerChanged() => _lastAutoBattleTurnSeq = 0;"));
         }

@@ -134,9 +134,10 @@ shared and the room is told whose game it is.
   commands their own characters, or with "Take turns" all of them in turn. A turn has a time limit (the room's setting, 45 s);
   who does not choose in time acts on instinct.
 - **The games are compared** at every turn. When two differ the players are told, and the host's result counts.
-- **The auto-battle has to be the game's own.** FFXU shares no battle while a mod plays it, and the bundled "Smarter
-  Autobattle", which does, is on by default: turn it off in Settings › Mods. The room says so. File mods, the enemy editor's
-  changes and Supercharge are in the way too.
+- **Auto-battle mods step aside by themselves.** While battles are shared F4 is the game's own auto-battle. A mod that plays it,
+  the bundled "Smarter Autobattle" too, pauses when the sharing begins and goes on when it ends: nothing has to be switched off
+  in Settings › Mods. File mods, the enemy editor's changes and Supercharge are in the way: no battle is shared while one is in
+  use, and the room says which.
 - **When the host goes** in the middle of a battle everybody plays it on alone: nobody can take a battle over yet. The next one
   is shared again, with the new host.
 - **Who plays the fiends**: whoever presses "Play the fiends" in the room (SetState's role 1). The members' cards and the row
@@ -167,7 +168,8 @@ alone, in a room of shared battles the host's is everybody's. Nobody has random 
 
 - They need every player's game to be able to do it, and the host's to know the room's battles. Else each has random battles.
 - The lobby has no switch for the setting yet: a desktop host's room brings it.
-- FFXU's one shared battle is held for as long as they walk, so a mod that plays the auto-battle cannot do so then.
+- FFXU's one shared battle is held for as long as they walk, so a mod that plays the auto-battle (the bundled "Smarter
+  Autobattle" too) steps aside until they are gone, and goes on by itself then.
 
 ## Others' scenes, and walking as somebody else
 
