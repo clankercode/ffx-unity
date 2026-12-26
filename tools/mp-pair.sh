@@ -9,8 +9,8 @@
 # A shared battle is begun by the first player's mod (ffxu.battle_sync.begin): a random battle of the nearest room that has
 # any. Confirm is pressed in both games every 2 s, which picks the first command there is and ends the screens after the
 # battle; who has not chosen after 5 s acts on instinct, and so do the second player's fiends. It passes when both games played
-# it to its end and every hash they compared was equal. (The other bundled mods are as a player has them: Smarter Autobattle is
-# on, and has to step aside by itself for a battle to be shared at all.)
+# it to its end and every hash they compared was equal. (The other bundled mods are as a player has them. Smarter Autobattle
+# is on, and has to step aside by itself; where FFXU stopped it while it loaded, the PASS says that this was not tried.)
 #
 #   --host auto|test-box|local-box   where the players run (auto: test-box while it has a free hidden slot, else local-box)
 #   --player DIR                the player to sync (default: this checkout's .build/player/linux64)
@@ -209,6 +209,15 @@ def text(name):
 def said(log, pattern):
     return re.search(r"\[mod multiplayer\] PAIR " + pattern, log, re.M)
 
+def aside(log, who):
+    """The bundled auto-battle mod is on: it has to step aside. One that did not load (its load budget, on a busy box) shows nothing."""
+    if not re.search(r"^\[mod smart-autobattle\] loaded ", log, re.M):
+        untried.append(who)
+        return []
+    return [(who + "'s Smarter Autobattle stepped aside", bool(re.search(r"^\[mod smart-autobattle\] paused: ", log, re.M)), "")]
+
+untried = []
+
 def finish(steps):
     for name, ok, detail in steps:
         if not ok:
@@ -217,6 +226,8 @@ def finish(steps):
         print("ok: " + name + (" (" + detail + ")" if detail else ""))
     if figures != "yes":
         print("PASS (without figures: this mod does not draw the others yet)")
+    elif untried:
+        print("PASS (Smarter Autobattle did not run for " + " and ".join(untried) + ": whether it steps aside was not tried)")
     else:
         print("PASS")
     return 0
@@ -260,6 +271,7 @@ if mode != "bot":
         steps += [shows(a, A, B), shows(b, B, A)]
     if mode != "two":
         steps += [(who + " may share battles", bool(said(log, "armed " + role)), "") for log, who, role in ((a, A, "host"), (b, B, "guest"))]
+        steps += aside(a, A) + aside(b, B)
         began = said(a, "begins ([0-9a-f]{8})")
         wait = said(a, "no battle yet: (.*)")
         steps.append((A + " began a battle", bool(began), (began or wait).group(1) if began or wait else ""))
@@ -384,9 +396,9 @@ find_run() {
     note "Pair$who's run on ${host_of[$who]}: $found"
 }
 
-pull_log() { # the mod's lines of a player's log, whole at every look
+pull_log() { # the mod's lines of a player's log, and the auto-battle mod's, whole at every look
     find_run "$1" || return 0
-    if on "${host_of[$1]}" "grep -aF '[mod multiplayer]' '${run_of[$1]}/player.log'" > "$dir/$1.new" 2>/dev/null; then
+    if on "${host_of[$1]}" "grep -aF -e '[mod multiplayer]' -e '[mod smart-autobattle]' '${run_of[$1]}/player.log'" > "$dir/$1.new" 2>/dev/null; then
         mv -f "$dir/$1.new" "$dir/$1.mod.log"
     fi
 }

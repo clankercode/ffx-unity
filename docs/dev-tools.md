@@ -2773,7 +2773,8 @@ character is hidden in the player's own body, and only its name tag tells in the
 **The shared battle** is begun by PairA's mod (`ffxu.battle_sync.begin`): a random battle of the nearest room that has any.
 Confirm is pressed in both games every 2 s, which picks the first command there is and ends the screens after the battle.
 Who has not chosen after 5 s acts on instinct, and so do PairB's fiends. The other bundled mods are as a player has them, so
-Smarter Autobattle is on: that a battle is shared at all shows that it stepped aside.
+Smarter Autobattle is on, and its own log line has to say that it stepped aside. On a busy box FFXU may stop it while it loads
+(its 100 ms load budget): then nothing of that was tried, and the line says `PASS (Smarter Autobattle did not run for PairA: ...)`.
 
 **Logs:** `.scratch/mp-pair/runs/<stamp>/`: `steps.log` (each step with its second), `verdict.txt`, `relay.log`,
 `bot.jsonl`, `A.mod.log` and `B.mod.log` (the mod's lines), `A.run.log` and `B.run.log` (`tools/test-box.sh (not published)`'s output),

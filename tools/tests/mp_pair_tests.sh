@@ -142,7 +142,11 @@ two; rm "$d/B.mod.log"; judged 1 'FAIL: first missing step: PairB is in the fiel
 shared() { # KIND: two players and one shared battle
     two; sed -i "s/mode=4/mode=$1/" "$d/A.mod.log" "$d/B.mod.log"
     say 'armed host' 'no battle yet: a menu is open' 'begins 00080000' >> "$d/A.mod.log"; say 'armed guest' >> "$d/B.mod.log"
-    echo '[mod multiplayer] battle 00010001: over (1) after 9 turns, 9 hashes compared, 9 equal' | tee -a "$d/A.mod.log" >> "$d/B.mod.log"
+    { # the same lines in both logs
+        echo '[mod smart-autobattle] loaded Smarter Autobattle 1.5.0 (mod API 55)'
+        echo '[mod smart-autobattle] paused: battles are shared with other players'
+        echo '[mod multiplayer] battle 00010001: over (1) after 9 turns, 9 hashes compared, 9 equal'
+    } | tee -a "$d/A.mod.log" >> "$d/B.mod.log"
 }
 shared 1; judged 0 PASS coop "$d" yes
 judged 1 'FAIL: first missing step: PairA is in a Fiend Master room' fiends "$d" yes
@@ -155,6 +159,10 @@ shared 1; sed -i 's/9 equal/8 equal/' "$d/B.mod.log"; judged 1 "FAIL: first miss
 shared 1; sed -i 's/9 hashes compared, 9 equal/0 hashes compared, 0 equal/' "$d/B.mod.log"; judged 1 "FAIL: first missing step: PairB's game was" coop "$d" yes
 shared 1; echo '[mod multiplayer] battle 00010001: DESYNC at turn 3 with PairB' >> "$d/A.mod.log"
 judged 1 "FAIL: first missing step: PairA's game was the other's at every turn (battle 00010001: DESYNC at turn 3" coop "$d" yes
+shared 1; sed -i /paused:/d "$d/B.mod.log"; judged 1 "FAIL: first missing step: PairB's Smarter Autobattle stepped aside" coop "$d" yes
+shared 1; sed -i 's/loaded Smarter.*/took too long and was stopped; see Mods › Logs (loading: over its 100 ms budget)/; /paused:/d' "$d/A.mod.log"
+judged 0 'PASS (Smarter Autobattle did not run for PairA: whether it steps aside was not tried)' coop "$d" yes
+if mod_stopped "$d"; then bad "the auto-battle mod's stop reads as the multiplayer mod's"; fi; ok
 shared 1; sed -i 's/battle 00010001/battle 00010002/' "$d/B.mod.log"; judged 1 'FAIL: first missing step: both played the same battle' coop "$d" yes
 
 # ---- whole runs over stand-ins ---------------------------------------------------------------------------------------
@@ -271,7 +279,7 @@ for mode in coop fiends; do # nothing but the multiplayer mod is changed for the
     shared "$(kind_of "$mode")"; cp "$d/A.mod.log" "$t/A.log"; cp "$d/B.mod.log" "$t/B.log"
     rm -f "$t/sent"
     begin "--$mode"; ended
-    [[ $status == 0 ]] || bad "a good --$mode run gave $status: $(cat "$t/out")"; ok
+    [[ $status == 0 ]] && grep -qE '\] PASS$' "$t/out" || bad "a good --$mode run gave $status: $(cat "$t/out")"; ok
     [[ $(sort -u "$t/sent") == multiplayer ]] || bad "--$mode gave the players other mods too: $(cat "$t/sent")"; ok
     none_left "a good --$mode run"
 done
