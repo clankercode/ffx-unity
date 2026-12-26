@@ -219,9 +219,9 @@ namespace FFXU.Tests
             var host = Load(auto);
             Assert.That(host.AutoBattleOwner, Is.EqualTo("sab"));
             Assert.That(host.BattleOwner, Is.EqualTo("a"), "a mod may hold the battle before anything is armed");
-            Assert.That(host.BattleConflict(), Is.EqualTo("the mod Mod sab plays the auto-battle"));
-            host.SetEnabled("sab", false);
-            Assert.That(host.BattleConflict(), Is.Null);
+            Assert.That(host.BattleConflict(), Is.Null, "a mod that plays the auto-battle steps aside (AutoBattleStepAsideTests)");
+            auto.Changer = "Supercharge is on";
+            Assert.That(host.BattleConflict(), Is.EqualTo("Supercharge is on"), "beside it the others are still named");
         }
 
         [Test]

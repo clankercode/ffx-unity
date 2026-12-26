@@ -9,8 +9,8 @@
 # A shared battle is begun by the first player's mod (ffxu.battle_sync.begin): a random battle of the nearest room that has
 # any. Confirm is pressed in both games every 2 s, which picks the first command there is and ends the screens after the
 # battle; who has not chosen after 5 s acts on instinct, and so do the second player's fiends. It passes when both games played
-# it to its end and every hash they compared was equal. (The bundled Smarter Autobattle is off in these runs: FFXU shares no
-# battle while a mod plays the auto-battle.)
+# it to its end and every hash they compared was equal. (The other bundled mods are as a player has them: Smarter Autobattle is
+# on, and has to step aside by itself for a battle to be shared at all.)
 #
 #   --host auto|test-box|local-box   where the players run (auto: test-box while it has a free hidden slot, else local-box)
 #   --player DIR                the player to sync (default: this checkout's .build/player/linux64)
@@ -64,19 +64,6 @@ end_pid() { # PID of a child of this script: TERM, then KILL after 5 s
     for i in $(seq 50); do alive "$1" || break; sleep 0.1; done
     alive "$1" && kill -KILL "$1" 2>/dev/null || true
     wait "$1" 2>/dev/null || true
-}
-
-# FFXU shares no battle while a mod plays the auto-battle, and the bundled Smarter Autobattle, which does, is on by default:
-# a copy that is off takes its place in the player's mods. SRC (the bundled mods) DST
-AUTOBATTLE=smart-autobattle
-without_autobattle() {
-    local src=$1/$AUTOBATTLE dst=$2/$AUTOBATTLE
-    [[ -f $src/mod.toml ]] || src=$root/unity/FFXUnity/Assets/StreamingAssets/mods/$AUTOBATTLE
-    [[ -f $src/mod.toml ]] || return 1
-    mkdir -p "$2"; cp -r -- "$src" "$dst"
-    find "$dst" -name '*.meta' -delete
-    sed -i 's/^enabled = true/enabled = false/' "$dst/mod.toml"
-    grep -q '^enabled = false' "$dst/mod.toml"
 }
 
 kind_of() { case $1 in coop) echo 1 ;; fiends) echo 2 ;; *) echo 4 ;; esac; } # the protocol's number of a room's mode
@@ -374,7 +361,6 @@ start_player() { # A|B HOST create|join CODE
     fi
     reach "$h" || { why="no tunnel to $h ($dir/tunnel-$h.log)"; return 1; }
     prepare_mod "$mod" "$dir/$who.mods/multiplayer" "Pair$who" "$role" "$code" "$(kind_of "$mode")" || { why="the mod did not copy"; return 1; }
-    [[ $mode != coop && $mode != fiends ]] || without_autobattle "$(dirname -- "$mod")" "$dir/$who.mods" || { why="no $AUTOBATTLE to switch off beside the mod"; return 1; }
     mods=${remote_of[$h]}/.scratch/pair-$(basename -- "$dir")/$who
     on "$h" "mkdir -p '$mods'"
     rsync -a "$dir/$who.mods/" "$h:$mods/" || { why="the mod did not reach $h"; return 1; }

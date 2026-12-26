@@ -36,8 +36,9 @@ local KEYS = {
 
 -- ---- who may begin a battle ----------------------------------------------------------------------------------------------
 
--- The battle in a room that shares none (Wander): lent while fiends walk, since a mod that holds it keeps auto-battle mods
--- from playing. Armed as "guest" a battle that is begun is this player's alone. Lending again asks whether it still is ours.
+-- The battle in a room that shares none (Wander): lent while fiends walk, and no longer, since auto-battle mods step aside for
+-- as long as it is armed. Armed as "guest" a battle that is begun is this player's alone. Lending again asks whether it still is
+-- ours.
 -- can(): was it not refused just now? refused(): why the game did not begin a battle after all, once, or nil.
 -- hand_over(): another part of this mod holds it from now on, and gives it back itself.
 function extras.lender(sync)
@@ -275,8 +276,9 @@ function fiends.make(self)
   fiends.look(self, ffxu.clock.ms())
 end
 
--- Can this game do its part where fiends walk? All that it takes must be there, and nothing in the way of a battle: an
--- auto-battle mod or changed game files (`conflict`), another mod that has the battle, or that it was refused.
+-- Can this game do its part where fiends walk? All that it takes must be there, and nothing in the way of a battle: changed
+-- game files or Supercharge (`conflict`; an auto-battle mod is none, it steps aside), another mod that has the battle, or that
+-- it was refused.
 function fiends.look(self, now)
   self.look_ms = now + LOOK_MS
   local field, able, battle = ffxu.field, self.fiends:caps2(), self.battle
