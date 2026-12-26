@@ -65,9 +65,8 @@ grep -qF 'NAME, ROLE, CODE = "PairB", "join", "QWER"' "$t/mods/multiplayer/main.
 grep -qx 'local KIND = 4' "$t/mods/multiplayer/main.lua" || bad "a room is a Wander one unless said"; ok
 prepare_mod "$src" "$t/mods/multiplayer" PairA create '' "$(kind_of fiends)"
 grep -qx 'local KIND = 2' "$t/mods/multiplayer/main.lua" || bad "no Fiend Master room"; ok
-without_autobattle "$(dirname "$src")" "$t/mods" && grep -q '^enabled = false' "$t/mods/smart-autobattle/mod.toml" || bad "the auto-battle mod is not off"; ok
-grep -q '^enabled = true' "$(dirname "$src")/smart-autobattle/mod.toml" || bad "the checkout's auto-battle mod changed"; ok
-rm -r "$t/mods/smart-autobattle"
+[[ $(ls "$t/mods") == multiplayer ]] || bad "a copy of another mod hides the bundled one: $(ls "$t/mods")"; ok
+grep -q '^enabled = true' "$(dirname "$src")/smart-autobattle/mod.toml" || bad "the auto-battle mod is not on, as players have it"; ok
 [[ $(kind_of bot) == 4 && $(kind_of two) == 4 && $(kind_of coop) == 1 ]] || bad "the modes' numbers"; ok
 for f in "$t"/mods/multiplayer/main.lua "$t"/mods/multiplayer/lib/*.lua; do
     n=$(head -n 1 "$f" | grep -cF 'local ffxu = require("lib.pair")' || true)
@@ -202,6 +201,7 @@ case $1 in
     dir) echo "box:$STUB/box" ;;
     run)
         printf '%s\n' "$@" > "$STUB/args"
+        ls "$(sed -n 's/^--mods-dir=//p' "$STUB/args")" >> "$STUB/sent" # the mods this player is given
         name=A; [[ $* == */B\ * ]] && name=B
         setsid "$STUB/remote" "$STUB/box" "$name" "$(date +%Y%m%d-%H%M%S)-$$" < /dev/null &
         echo "box-$name $!" >> "$STUB/remotes"
@@ -266,6 +266,15 @@ two; cp "$d/A.mod.log" "$t/A.log"; cp "$d/B.mod.log" "$t/B.log"
 begin --two; ended
 [[ $status == 0 && -s $t/quit-A && -s $t/quit-B ]] || bad "a good --two run gave $status: $(cat "$t/out")"; ok
 none_left "a good --two run"
+
+for mode in coop fiends; do # nothing but the multiplayer mod is changed for these: the auto-battle mod is on, as players have it
+    shared "$(kind_of "$mode")"; cp "$d/A.mod.log" "$t/A.log"; cp "$d/B.mod.log" "$t/B.log"
+    rm -f "$t/sent"
+    begin "--$mode"; ended
+    [[ $status == 0 ]] || bad "a good --$mode run gave $status: $(cat "$t/out")"; ok
+    [[ $(sort -u "$t/sent") == multiplayer ]] || bad "--$mode gave the players other mods too: $(cat "$t/sent")"; ok
+    none_left "a good --$mode run"
+done
 
 : > "$t/A.log" # a player that never gets anywhere
 begin --bot

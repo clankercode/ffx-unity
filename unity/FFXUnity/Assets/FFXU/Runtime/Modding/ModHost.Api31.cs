@@ -2,6 +2,7 @@
 // cross-mod condition hooks (`ffxu.autobattle`), sandboxed mod data files (`ffxu.files`), draggable windows
 // (`draggable`, `drag_x`, `drag_y`, `on_move`), `ffxu.state.auto_battle`, and enemy trait fields on battlers.
 // Mod API numbers: 27 B399, 28 B421, 29 B415, 30 B431, 31 B432.
+// Lane mp-autobattle-step-aside (API 70): the takeover steps aside by itself while shared battles are armed (API 61).
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -59,14 +60,22 @@ namespace FFXU.Modding
 
         private string _autoBattleOwner;
         private bool _autoBattleHold;
+        /// <summary>The mod whose takeover stepped aside when the shared battles were armed: it has it back once they are not,
+        /// unless it let go of it or stopped meanwhile.</summary>
+        private string _suspendedAutoBattleOwner;
+        /// <summary>The auto-battle is kept from the mods (<see cref="BattleArmed"/>, as far as it was acted on), and whether the
+        /// mods are still to be told of a change.</summary>
+        private bool _autoBattleAside, _autoBattleAsideNews;
         private readonly Dictionary<string, CustomCondition> _customConditions =
             new Dictionary<string, CustomCondition>(StringComparer.Ordinal);
 
         /// <summary>Where sandboxed API 31 mod data files (<c>ffxu.files</c>) live (<c>&lt;data&gt;/mod-data</c>; temp in tests).</summary>
         public string DataFolder;
 
-        /// <summary>The mod ID currently holding auto-battle takeover, or null.</summary>
+        /// <summary>The mod ID currently holding auto-battle takeover, or null (also while it has stepped aside).</summary>
         public string AutoBattleOwner => _autoBattleOwner;
+        /// <summary>The mod whose takeover comes back when the shared battles end, or null.</summary>
+        internal string SuspendedAutoBattleOwner => _suspendedAutoBattleOwner;
 
         public sealed partial class Mod
         {
@@ -93,6 +102,11 @@ namespace FFXU.Modding
                 m.Budget.Charge(2);
                 return _autoBattleHold ? DynValue.True : DynValue.False;
             }, "held"));
+            ab.Set("suspended", DynValue.NewCallback((c, a) =>
+            {
+                m.Budget.Charge(2);
+                return BattleArmed ? DynValue.True : DynValue.False;
+            }, "suspended"));
             ab.Set("register_condition", DynValue.NewCallback((c, a) => RegisterCondition(m, a), "register_condition"));
             ab.Set("unregister_condition", DynValue.NewCallback((c, a) => UnregisterCondition(m, a), "unregister_condition"));
             ab.Set("conditions", DynValue.NewCallback((c, a) => ListConditions(m), "conditions"));
@@ -111,17 +125,8 @@ namespace FFXU.Modding
 
         private void StopApi31(Mod m)
         {
-            if (string.Equals(_autoBattleOwner, m.Id, StringComparison.Ordinal))
-            {
-                _autoBattleOwner = null;
-                _autoBattleHold = false;
-                if (_services is IModAutoBattle svc)
-                {
-                    svc.SetAutoBattleHold(false);
-                    svc.SetAutoBattleOverride(false);
-                    svc.AutoBattleOwnerChanged();
-                }
-            }
+            if (string.Equals(_autoBattleOwner, m.Id, StringComparison.Ordinal)) LetGoOfAutoBattle();
+            ForgetSuspendedAutoBattle(m);
             if (m.RegisteredConditions.Count > 0)
             {
                 for (int i = 0; i < m.RegisteredConditions.Count; i++)
@@ -181,23 +186,77 @@ namespace FFXU.Modding
                 if (BattleArmed) return Answer(BattleSharing); // lane B611: the other games would not have it
                 if (_autoBattleOwner != null && !string.Equals(_autoBattleOwner, m.Id, StringComparison.Ordinal))
                     return DynValue.NewTuple(DynValue.False, DynValue.NewString("auto-battle is already controlled by " + _autoBattleOwner));
-                if (!svc.SetAutoBattleOverride(true))
+                if (!GiveAutoBattle(m, svc))
                     return DynValue.NewTuple(DynValue.False, DynValue.NewString("failed to enable native auto-battle override"));
-                _autoBattleOwner = m.Id;
-                svc.AutoBattleOwnerChanged();
-                m.AbCacheStamp = long.MinValue;
                 return DynValue.True;
             }
-            if (string.Equals(_autoBattleOwner, m.Id, StringComparison.Ordinal))
-            {
-                _autoBattleOwner = null;
-                _autoBattleHold = false;
-                svc.SetAutoBattleHold(false);
-                svc.SetAutoBattleOverride(false);
-                svc.AutoBattleOwnerChanged();
-                m.AbCacheStamp = long.MinValue;
-            }
+            if (string.Equals(_autoBattleOwner, m.Id, StringComparison.Ordinal)) LetGoOfAutoBattle();
+            ForgetSuspendedAutoBattle(m); // it does not want it back either
             return DynValue.True;
+        }
+
+        /// <summary><paramref name="m"/> has the takeover from here on. False when the game does not take it: nothing changed.</summary>
+        private bool GiveAutoBattle(Mod m, IModAutoBattle svc)
+        {
+            if (!svc.SetAutoBattleOverride(true)) return false;
+            _autoBattleOwner = m.Id;
+            svc.AutoBattleOwnerChanged();
+            m.AbCacheStamp = long.MinValue;
+            return true;
+        }
+
+        /// <summary>Nobody has the takeover any more, nor a hold on the open turn: the game's own auto-battle plays.</summary>
+        private void LetGoOfAutoBattle()
+        {
+            if (Find(_autoBattleOwner) is { } owner) owner.AbCacheStamp = long.MinValue;
+            _autoBattleOwner = null;
+            _autoBattleHold = false;
+            if (_services is not IModAutoBattle svc) return;
+            svc.SetAutoBattleHold(false);
+            svc.SetAutoBattleOverride(false);
+            svc.AutoBattleOwnerChanged();
+        }
+
+        private void ForgetSuspendedAutoBattle(Mod m)
+        {
+            if (string.Equals(_suspendedAutoBattleOwner, m.Id, StringComparison.Ordinal)) _suspendedAutoBattleOwner = null;
+        }
+
+        // ---- API 70 (lane mp-autobattle-step-aside): no mod plays the auto-battle while battles are shared --------------
+
+        /// <summary>
+        /// Brings the takeover in line with <see cref="BattleArmed"/>: armed, its owner steps aside; armed no more, it has it
+        /// back. Called after whatever may have changed that, and each frame (<see cref="PollBattle"/>) for the ends that the
+        /// battle comes to by itself. Arming again with another role changes nothing here.
+        /// </summary>
+        private void SyncAutoBattleAside()
+        {
+            if (_autoBattleAside == BattleArmed) return;
+            _autoBattleAside = BattleArmed;
+            _autoBattleAsideNews = true;
+            if (_autoBattleAside)
+            {
+                if (_autoBattleOwner == null) return;
+                _suspendedAutoBattleOwner = _autoBattleOwner;
+                LetGoOfAutoBattle();
+                return;
+            }
+            var back = _suspendedAutoBattleOwner == null ? null : Find(_suspendedAutoBattleOwner);
+            _suspendedAutoBattleOwner = null;
+            // a game that does not take it now (it stopped) leaves it with nobody: the mod may ask again
+            if (back is { Running: true } && _services is IModAutoBattle svc) GiveAutoBattle(back, svc);
+        }
+
+        /// <summary>
+        /// Says <c>autobattle_suspended(suspended)</c> after a change. Only from <see cref="PollBattle"/>, never from the call
+        /// that armed: that is inside another mod's budget. What came and went since the last frame is told as well, with how
+        /// it stands now: the owner has its takeover back then, but not its hold on the open turn.
+        /// </summary>
+        private void TellAutoBattleAside()
+        {
+            if (!_autoBattleAsideNews) return;
+            _autoBattleAsideNews = false;
+            Fire(ModEvent.AutoBattleSuspended, _autoBattleAside);
         }
 
         /// <summary>API 31: <c>ffxu.autobattle.hold(on)</c>. Only the owner: it holds the open turn itself (its

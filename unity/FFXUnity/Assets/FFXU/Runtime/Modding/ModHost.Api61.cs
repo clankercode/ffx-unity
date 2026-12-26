@@ -46,17 +46,15 @@ namespace FFXU.Modding
 
         /// <summary>
         /// What else changes battles here, named, or null. The other games of a shared battle would not have it, and
-        /// the battles would come apart.
+        /// the battles would come apart. A mod that plays the auto-battle is none: it steps aside
+        /// (<see cref="SyncAutoBattleAside"/>).
         /// </summary>
         internal string BattleConflict()
         {
-            if (_autoBattleOwner != null) return $"the mod {NameOf(_autoBattleOwner)} plays the auto-battle";
             foreach (var m in _mods)
                 if (m.FileOverrides.Count > 0) return $"the mod {m.Name} replaces game files";
             return (_services as IModBattleSync)?.BattleChanger();
         }
-
-        private string NameOf(string id) => Find(id) is { Name: { Length: > 0 } name } ? name : id;
 
         /// <summary>
         /// The file mods or the enemy editor's files in use, from the native summary (<c>ffxu_file_mods_summary</c>), or
@@ -156,7 +154,7 @@ namespace FFXU.Modding
             });
             Call("poll", 8, a => BattlePoll(m, a.AsType(0, "poll", DataType.Number, true)));
             Call("status", 32, a => BattleStatus(m));
-            Own("abort", 16, (a, game) => Answer(_battle.Abort(game, Clip(a.AsType(0, "abort", DataType.String, true) is { Type: DataType.String } why ? NetLine(why.String) : "the mod ended it", 200))));
+            Own("abort", 16, (a, game) => Answer(BattleAbort(game, Clip(a.AsType(0, "abort", DataType.String, true) is { Type: DataType.String } why ? NetLine(why.String) : "the mod ended it", 200))));
             if (m.Manifest.Api >= 64) Api64Battle(m, bs); // lane mp-overdrive: overdrive_result
             ffxu.Set("battle_sync", ReadOnly(m, bs, "ffxu.battle_sync"));
         }
@@ -249,6 +247,7 @@ namespace FFXU.Modding
             if (role.IsNil())
             {
                 if (BattleArmed) _battle.End(game, "the mod let it go");
+                SyncAutoBattleAside();
                 return null;
             }
             if (role.String != "host" && role.String != "guest") throw new ScriptRuntimeException("ffxu.battle_sync.arm: role must be \"host\", \"guest\" or nil");
@@ -256,6 +255,7 @@ namespace FFXU.Modding
             if (!InSession(m)) return BattleNoLink;
             string refused = BattleConflict() ?? _battle.Arm(game, role.String == "host" ? SharedBattle.Roles.Host : SharedBattle.Roles.Guest, rules);
             if (refused == null) _battleSession = m.NetLink.Info.Session;
+            SyncAutoBattleAside(); // refused or not: a game that does not arm again is armed no more
             return refused;
         }
 
@@ -533,6 +533,15 @@ namespace FFXU.Modding
             _battle.End(BattleGame, null);
             _battle.Forget();
             _battleOwner = null;
+            SyncAutoBattleAside();
+        }
+
+        /// <summary>The battle goes on alone. The role stays, unless the game does not arm again.</summary>
+        private string BattleAbort(IBattleSyncGame game, string why)
+        {
+            string refused = _battle.Abort(game, why);
+            SyncAutoBattleAside();
+            return refused;
         }
 
         /// <summary>
@@ -547,10 +556,12 @@ namespace FFXU.Modding
                 else if (BattleArmed && (!InSession(_battleOwner) || _battleOwner.NetLink.Info.Session != _battleSession)) _battle.End(BattleGame, "the link to the other players is gone");
             }
             if (!_battle.Idle) _battle.Tick(BattleGame, _clock());
+            SyncAutoBattleAside();
+            TellAutoBattleAside();
         }
 
         /// <summary>The player leaves the shared battle (the Esc menu) and plays it on alone. False when none is shared.</summary>
-        internal bool LeaveBattle() => BattleGame is { Running: true } game && _battle.Abort(game, "the player left the shared battle") == null;
+        internal bool LeaveBattle() => BattleGame is { Running: true } game && BattleAbort(game, "the player left the shared battle") == null;
 
         /// <summary>The mod stops, for whatever reason: a battle it holds is let go of.</summary>
         private void StopApi61(Mod m)

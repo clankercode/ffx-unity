@@ -1699,7 +1699,7 @@ mid-battle hands control straight back to the player's manual battle menu on the
 | Name | What it does |
 | --- | --- |
 | `ffxu.state.auto_battle` | Read-only boolean: `true` while F4 auto-battle is active. |
-| `ffxu.autobattle.take_over(on)` | Claims (`true`) or releases (`false`) the single auto-battle owner slot. Returns `true` on success, or `false, why` when another mod already owns it. Releasing (or unloading/reloading/stopping the owning mod) restores vanilla auto-battle at once. |
+| `ffxu.autobattle.take_over(on)` | Claims (`true`) or releases (`false`) the single auto-battle owner slot. Returns `true` on success, or `false, why` when another mod already owns it. Releasing (or unloading/reloading/stopping the owning mod) restores vanilla auto-battle at once. While battles are shared with other players the takeover [steps aside by itself](#api-version-70). |
 | `ffxu.autobattle.owner()` | The `id` of the mod currently owning auto-battle, or `nil` when vanilla owns it. |
 | `ffxu.autobattle.state()` | Read-only snapshot of the current battle turn (`nil` outside battle): `update`, `turn_seq`, `in_battle`, `auto_battle`, `override_active`, `turn_ready`, `command_missed`, `in_flight`, `swap_allowed`, `actor`, `actor_str`, `actor_mag`, `depth`, `window_kind`, `enemies` (each with `index`, `monster_id`, `flying`, `armored`, `stealable`, `chest`, `evasion`, `steal_count`, `steal_chance`, `steal_common`, `weak`, `absorb`, `immune`, `half`), `ctb` (array of `{actor, ticks}`), `commands` (available actions for `actor`: `{id, parent_id, window_kind, name, usable, is_item, is_overdrive, is_defend, is_steal, is_multi, is_damaging, is_heal, mp, count, power, formula}`), and `reserve` (bench party members: `{index, dead, stone, can_act, can_steal, can_mug, hp_pct}`). `party_thief` (an active member who can act now has Steal or Mug) and `party_thief_knows` (any active member has one) are set only under a takeover. |
 | `ffxu.autobattle.hold(on)` / `ffxu.autobattle.held()` | Only the owner: it holds the open turn itself (its Pause). A hold suspends the native decision watchdog; `hold` returns `true`, or `false, why`. Released with the takeover. |
@@ -1766,6 +1766,9 @@ rules (editable `.txt` files under `<data>/mod-data/smart-autobattle/profiles/`)
 - **In-battle control panel**: draggable, collapsible top-right window (position persisted via `ffxu.store`) with
   Pause/Resume (`P`), Step 1 Turn (`O`), profile switcher, and quick rule toggles, plus per-session JSONL battle logs
   (`logs/session-*.jsonl`), Battle Stats (last 20 battles), and non-auto-applied rule Suggestions on Esc › Mods.
+- **Multiplayer**: while battles are shared with other players it is paused, by itself: its windows are closed, a field run
+  stops, F4 is the game's own auto-battle, and Esc › Mods says so. Afterwards it goes on ([API 70](#api-version-70)).
+  "Replace F4 auto-battle" switched off or on meanwhile counts from then on.
 - **Auto-revive** (lane B523): the panel's `Auto-revive: on/off` checkbox (default on; also a Settings row) runs the
   standard routine in `lib/std.lua` before the profile's rules: a Phoenix Down on the first KO'd ally, else Life when
   it costs 1 MP. A KO'd Zombie is passed by: the game ignores a revive on one until Holy Water cures it, so the
@@ -3894,9 +3897,11 @@ and puts it back whole after the battle, with the gil, the items and the AP of a
 **While a battle is shared** the game runs at ×1, nothing pauses it (the Esc menu opens over it), and the speed booster
 and Supercharge are off. What the player had comes back afterwards. `ffxu.autobattle.take_over` and
 `ffxu.data.override_file` are refused from `arm` on, `ffxu.cheats` and `ffxu.equip_marks.set` during the battle: the other
-games would not have the change. `arm` is refused, with its name, while a mod plays the auto-battle or replaces game
-files, or while file mods, the enemy editor's changes or Supercharge are in use. `start_message` and `apply_start` ask
-again, as the player can switch one on later: a host should `abort` then, or the battle waits its 60 s.
+games would not have the change. A mod that plays the auto-battle is in nobody's way: it steps aside at `arm` and has
+its takeover back once nothing is armed any more ([API 70](#api-version-70)). `arm` is refused, with its name, while a
+mod replaces game files, or while file mods, the enemy editor's changes or Supercharge are in use. `start_message` and
+`apply_start` ask again, as the player can switch one on later: a host should `abort` then, or the battle waits its 60
+s.
 
 **Other players are strangers.** FFXU checks a Start's every length and count, and of a command its length, its actor,
 its entries, the ids and the target slots; the actor must have a seat of another player, and the turn may be at most 64
@@ -4790,6 +4795,50 @@ ffxu.on("update", function()
 end)
 ```
 
+## API version 70
+
+Lane mp-autobattle-step-aside. While battles are shared with other players' games (`ffxu.battle_sync`,
+[API 61](#api-version-61)) no mod plays the auto-battle: the other games would not have its choices. FFXU used to refuse the
+sharing then. Now the mod's takeover **steps aside** and comes back by itself.
+
+These two are there for **every mod at `api = 31` or higher**, not only at 70: FFXU may take the takeover of any of them
+away, so each can hear of it. A mod that also runs on an older FFXU asks `ffxu.api >= 70` first, since `ffxu.on` raises an
+error for an event it does not know.
+
+| Name | What it does |
+| --- | --- |
+| `ffxu.autobattle.suspended()` | `true` while no mod may play the auto-battle, from `ffxu.battle_sync.arm("host")` or `arm("guest")` until nothing is armed. It is up to date at once. |
+
+| Event | When |
+| --- | --- |
+| `autobattle_suspended(suspended)` | That changed: `true`, the auto-battle is the game's own now; `false`, mods may play it again. It comes with the next frame, also while the game is paused. Arming again with another role or other rules is no change. When it changed and changed back between two frames it comes once, with what holds now. |
+
+**At `true`** the takeover is gone already, and a `hold` with it: `owner()` is nil, `choose` and `hold` answer
+`false, why`, and `take_over(true)` answers `false, "Not during a shared multiplayer battle."`. F4 goes on as the game's own
+auto-battle. Drop the turn you hold and close your windows. `autobattle_changed` and `autobattle_turn` still come.
+
+**At `false`** the mod that had the takeover has it again, and a turn that is open is announced again. A `hold` is not given
+back: call `hold(true)` again if you still want it. It does not come back to a mod that called `take_over(false)` meanwhile,
+stopped or was reloaded, nor when there is no game to take it from. Such a mod, or one that was loaded meanwhile, may call
+`take_over(true)` now. For the owner that call changes nothing but to announce an open turn again, so a mod can simply always
+make it.
+
+```lua
+-- mod.toml: api = 31. Takes the auto-battle over whenever it may.
+local function take()
+  if ffxu.autobattle.suspended() then return end -- the event comes when it is over
+  local ok, why = ffxu.autobattle.take_over(true)
+  if not ok then ffxu.log(why) end
+end
+take()
+ffxu.on("autobattle_suspended", function(suspended)
+  if suspended then ffxu.log("paused") else take() end
+end)
+ffxu.on("autobattle_turn", function(turn_seq)
+  if ffxu.autobattle.owner() == ffxu.id then ffxu.autobattle.choose(turn_seq, { mode = "fallback" }) end
+end)
+```
+
 ## Live reload
 
 A file watcher notes a change to any file in a mod's folder (the player's and the bundled one); a poll of each mod folder every 2 s stands behind it,
@@ -4830,6 +4879,10 @@ end)
 
 ## Checks
 
+- EditMode `AutoBattleStepAsideTests` (API 70, lane mp-autobattle-step-aside): the takeover gone at `arm` and back after every
+  way the sharing ends; what still refuses `arm`, with the takeover untouched; who does not get it back; the event once a change,
+  with nothing allocated while nothing changes; Smarter Autobattle's windows, held turn and field run; it and the bundled
+  multiplayer mod together in Co-op, Fiend Master and with visible fiends; the example above run as written.
 - EditMode `WalkMeshFloorTests`, `RemoteFigureFiendTests` and `ModdingTests` (`ModFiendsHost*Tests.cs`), API 68, lane
   mp-fiends-host: the floor on made-up walk meshes (slopes, a bridge over a road, ledges, gaps, steps, cliffs, closed and
   switched parts, broken files) against a search of the whole mesh, with nothing allocated; the three calls' answers,
