@@ -440,6 +440,7 @@ namespace FFXU.Tests
 
         private ModWindow Window(string id, string mod = Sab) => _host.Find(mod).OpenWindows.FirstOrDefault(w => w.Id == id);
         private string MenuHead => _host.Find(Sab).MenuSections.First(s => s.Id == "sab-controls").Label;
+        private string MenuNote => _host.Find(Sab).MenuSections.First(s => s.Id == "sab-controls").Description;
 
         private void InBattle()
         {
@@ -554,6 +555,24 @@ namespace FFXU.Tests
             Frame();
             if (on) Back(Sab); else Nobodys();
             Assert.That(_services.Of(Sab), Has.None.Contains("refused"));
+        }
+
+        /// <summary>With "Replace F4 auto-battle" off nothing of it is paused, and nothing goes on by itself afterwards.</summary>
+        [Test]
+        public void TheMenuSaysPausedOnlyWhileTheReplaceSwitchIsOn()
+        {
+            Load(bundled: true);
+            Assert.That(_host.SetModSettingValue(Sab, "override_vanilla", false), Is.True);
+            Arm();
+            Frame();
+            foreach (bool on in new[] { false, true, false })
+            {
+                Assert.That(_host.SetModSettingValue(Sab, "override_vanilla", on), Is.True);
+                Frame();
+                Assert.That(MenuHead, on ? Is.EqualTo("Controls - paused during multiplayer") : Is.EqualTo("Controls"));
+                Assert.That(MenuNote.Contains("goes on by itself afterwards"), Is.EqualTo(on), MenuNote);
+            }
+            Runs(Sab);
         }
 
         [Test]

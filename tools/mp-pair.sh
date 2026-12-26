@@ -10,7 +10,8 @@
 # any. Confirm is pressed in both games every 2 s, which picks the first command there is and ends the screens after the
 # battle; who has not chosen after 5 s acts on instinct, and so do the second player's fiends. It passes when both games played
 # it to its end and every hash they compared was equal. (The other bundled mods are as a player has them. Smarter Autobattle
-# is on, and has to step aside by itself; where FFXU stopped it while it loaded, the PASS says that this was not tried.)
+# is on, and has to step aside by itself; where FFXU stopped it for its load budget, the PASS says that this was not tried.
+# Any other reason not to load is a FAIL, and so is an error of it later on.)
 #
 #   --host auto|test-box|local-box   where the players run (auto: test-box while it has a free hidden slot, else local-box)
 #   --player DIR                the player to sync (default: this checkout's .build/player/linux64)
@@ -209,12 +210,22 @@ def text(name):
 def said(log, pattern):
     return re.search(r"\[mod multiplayer\] PAIR " + pattern, log, re.M)
 
+# How FFXU words the end of a mod (ModHost.Fail): a script error, a time or UI budget, an exception of its own.
+STOPPED = re.compile(r".*\.lua:\(|took too long and was stopped|[^:]*: more than \d+ UI calls this frame|[^:]*: \w+Exception: ")
+
 def aside(log, who):
-    """The bundled auto-battle mod is on: it has to step aside. One that did not load (its load budget, on a busy box) shows nothing."""
-    if not re.search(r"^\[mod smart-autobattle\] loaded ", log, re.M):
-        untried.append(who)
-        return []
-    return [(who + "'s Smarter Autobattle stepped aside", bool(re.search(r"^\[mod smart-autobattle\] paused: ", log, re.M)), "")]
+    """The bundled auto-battle mod is on: it has to load, to step aside and to run on. Only a stop for its load budget (a busy box) is
+    excused: that shows nothing."""
+    said = re.findall(r"^\[mod smart-autobattle\] (.*)", log, re.M)
+    its = who + "'s Smarter Autobattle "
+    if not any(line.startswith("loaded ") for line in said):
+        if any(re.search(r"was stopped.*\(loading: ", line) for line in said):
+            untried.append(who)
+            return []
+        return [(its + "loaded", False, said[-1] if said else "no line of it in the log")]
+    end = next((line for line in said if STOPPED.match(line)), "")
+    paused = any(line.startswith("paused: ") for line in said)
+    return [(its + "stepped aside", paused, "" if paused else end), (its + "ran on after it stepped aside", not end, end)]
 
 untried = []
 
