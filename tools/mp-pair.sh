@@ -9,8 +9,9 @@
 # A shared battle is begun by the first player's mod (ffxu.battle_sync.begin): a random battle of the nearest room that has
 # any. Confirm is pressed in both games every 2 s, which picks the first command there is and ends the screens after the
 # battle; who has not chosen after 5 s acts on instinct, and so do the second player's fiends. It passes when both games played
-# it to its end and every hash they compared was equal. (The bundled Smarter Autobattle is off in these runs: FFXU shares no
-# battle while a mod plays the auto-battle.)
+# it to its end and every hash they compared was equal. (The other bundled mods are as a player has them. Smarter Autobattle
+# is on, and has to step aside by itself; where FFXU stopped it for its load budget, the PASS says that this was not tried.
+# Any other reason not to load is a FAIL, and so is an error of it later on.)
 #
 #   --host auto|test-box|local-box   where the players run (auto: test-box while it has a free hidden slot, else local-box)
 #   --player DIR                the player to sync (default: this checkout's .build/player/linux64)
@@ -64,19 +65,6 @@ end_pid() { # PID of a child of this script: TERM, then KILL after 5 s
     for i in $(seq 50); do alive "$1" || break; sleep 0.1; done
     alive "$1" && kill -KILL "$1" 2>/dev/null || true
     wait "$1" 2>/dev/null || true
-}
-
-# FFXU shares no battle while a mod plays the auto-battle, and the bundled Smarter Autobattle, which does, is on by default:
-# a copy that is off takes its place in the player's mods. SRC (the bundled mods) DST
-AUTOBATTLE=smart-autobattle
-without_autobattle() {
-    local src=$1/$AUTOBATTLE dst=$2/$AUTOBATTLE
-    [[ -f $src/mod.toml ]] || src=$root/unity/FFXUnity/Assets/StreamingAssets/mods/$AUTOBATTLE
-    [[ -f $src/mod.toml ]] || return 1
-    mkdir -p "$2"; cp -r -- "$src" "$dst"
-    find "$dst" -name '*.meta' -delete
-    sed -i 's/^enabled = true/enabled = false/' "$dst/mod.toml"
-    grep -q '^enabled = false' "$dst/mod.toml"
 }
 
 kind_of() { case $1 in coop) echo 1 ;; fiends) echo 2 ;; *) echo 4 ;; esac; } # the protocol's number of a room's mode
@@ -222,6 +210,25 @@ def text(name):
 def said(log, pattern):
     return re.search(r"\[mod multiplayer\] PAIR " + pattern, log, re.M)
 
+# How FFXU words the end of a mod (ModHost.Fail): a script error, a time or UI budget, an exception of its own.
+STOPPED = re.compile(r".*\.lua:\(|took too long and was stopped|[^:]*: more than \d+ UI calls this frame|[^:]*: \w+Exception: ")
+
+def aside(log, who):
+    """The bundled auto-battle mod is on: it has to load, to step aside and to run on. Only a stop for its load budget (a busy box) is
+    excused: that shows nothing."""
+    said = re.findall(r"^\[mod smart-autobattle\] (.*)", log, re.M)
+    its = who + "'s Smarter Autobattle "
+    if not any(line.startswith("loaded ") for line in said):
+        if any(re.search(r"was stopped.*\(loading: ", line) for line in said):
+            untried.append(who)
+            return []
+        return [(its + "loaded", False, said[-1] if said else "no line of it in the log")]
+    end = next((line for line in said if STOPPED.match(line)), "")
+    paused = any(line.startswith("paused: ") for line in said)
+    return [(its + "stepped aside", paused, "" if paused else end), (its + "ran on after it stepped aside", not end, end)]
+
+untried = []
+
 def finish(steps):
     for name, ok, detail in steps:
         if not ok:
@@ -230,6 +237,8 @@ def finish(steps):
         print("ok: " + name + (" (" + detail + ")" if detail else ""))
     if figures != "yes":
         print("PASS (without figures: this mod does not draw the others yet)")
+    elif untried:
+        print("PASS (Smarter Autobattle did not run for " + " and ".join(untried) + ": whether it steps aside was not tried)")
     else:
         print("PASS")
     return 0
@@ -273,6 +282,7 @@ if mode != "bot":
         steps += [shows(a, A, B), shows(b, B, A)]
     if mode != "two":
         steps += [(who + " may share battles", bool(said(log, "armed " + role)), "") for log, who, role in ((a, A, "host"), (b, B, "guest"))]
+        steps += aside(a, A) + aside(b, B)
         began = said(a, "begins ([0-9a-f]{8})")
         wait = said(a, "no battle yet: (.*)")
         steps.append((A + " began a battle", bool(began), (began or wait).group(1) if began or wait else ""))
@@ -374,7 +384,6 @@ start_player() { # A|B HOST create|join CODE
     fi
     reach "$h" || { why="no tunnel to $h ($dir/tunnel-$h.log)"; return 1; }
     prepare_mod "$mod" "$dir/$who.mods/multiplayer" "Pair$who" "$role" "$code" "$(kind_of "$mode")" || { why="the mod did not copy"; return 1; }
-    [[ $mode != coop && $mode != fiends ]] || without_autobattle "$(dirname -- "$mod")" "$dir/$who.mods" || { why="no $AUTOBATTLE to switch off beside the mod"; return 1; }
     mods=${remote_of[$h]}/.scratch/pair-$(basename -- "$dir")/$who
     on "$h" "mkdir -p '$mods'"
     rsync -a "$dir/$who.mods/" "$h:$mods/" || { why="the mod did not reach $h"; return 1; }
@@ -398,9 +407,9 @@ find_run() {
     note "Pair$who's run on ${host_of[$who]}: $found"
 }
 
-pull_log() { # the mod's lines of a player's log, whole at every look
+pull_log() { # the mod's lines of a player's log, and the auto-battle mod's, whole at every look
     find_run "$1" || return 0
-    if on "${host_of[$1]}" "grep -aF '[mod multiplayer]' '${run_of[$1]}/player.log'" > "$dir/$1.new" 2>/dev/null; then
+    if on "${host_of[$1]}" "grep -aF -e '[mod multiplayer]' -e '[mod smart-autobattle]' '${run_of[$1]}/player.log'" > "$dir/$1.new" 2>/dev/null; then
         mv -f "$dir/$1.new" "$dir/$1.mod.log"
     fi
 }

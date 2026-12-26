@@ -44,7 +44,16 @@ local app = {
   battle_turn = 0,
   actor_turns = {},
   battle_logging = false,
+  -- Battles are shared with other players' games (multiplayer): FFXU has taken the auto-battle back until they are not,
+  -- and this mod is paused (app:step_aside, app:come_back). It may have been loaded into that.
+  mp_suspended = ffxu.autobattle.suspended(),
 }
+
+-- Whether the auto-battle is this mod's now: the player wants it, and no battles are shared. (FFXU is asked, not
+-- mp_suspended: a task or a click may come in the frame before autobattle_suspended does.)
+function app:plays()
+  return self.override_enabled and not ffxu.autobattle.suspended()
+end
 
 app.logger = Logger.new(app.store)
 app.ui = Ui.new(app)
@@ -461,7 +470,7 @@ end
 -- The hold is on too while a task decides a turn that is not paused: until the decision is submitted the turn
 -- is the mod's to take (B464 review: a turn is no longer decided in the event itself).
 local function sync_hold()
-  if (app.paused or app.deciding_seq ~= nil) and app.override_enabled then
+  if (app.paused or app.deciding_seq ~= nil) and app:plays() then
     local ok, why = ffxu.autobattle.hold(true)
     if not ok and app.hold_refused ~= why then
       app.hold_refused = why
@@ -536,7 +545,9 @@ end
 -- is submitted, and until then a Pause holds it. The copy is counted on the real memo at the submit.
 function app:release_turn(turn_seq, actor, sliced)
   local function done() self:end_deciding(turn_seq) end
-  if self.held_turn_seq ~= turn_seq then return done() end -- the turn went before this resume
+  -- The turn went (the battle ended, F4 went off), or battles are shared since a moment ago: then it is not ours.
+  local function gone() return self.held_turn_seq ~= turn_seq or ffxu.autobattle.suspended() end
+  if gone() then return done() end
   local ab = ffxu.autobattle.state()
   if not ab or not ab.in_battle or not ab.auto_battle or not ab.turn_ready or ab.turn_seq ~= turn_seq then
     return done()
@@ -544,7 +555,7 @@ function app:release_turn(turn_seq, actor, sliced)
   self.logger:observe_enemies(ab, ffxu.state.enemies)
   local function pause()
     ffxu.yield()
-    return self.held_turn_seq == turn_seq -- false: the turn went meanwhile (the battle ended, F4 went off)
+    return not gone()
   end
   local function held_back()
     return self.paused and self.step_seq ~= turn_seq
@@ -756,11 +767,39 @@ end
 
 local function sync_takeover()
   local want = app.override_enabled
+  -- not while battles are shared: it is asked for when they are not any more (app:come_back)
+  if want and ffxu.autobattle.suspended() then return end
   local ok, why = ffxu.autobattle.take_over(want)
   if not ok then
     ffxu.log("take_over(" .. tostring(want) .. ") refused: " .. tostring(why))
   end
   sync_hold()
+end
+
+-- Battles are shared with other players' games from now on (Co-op, Fiend Master, visible fiends): FFXU has taken the
+-- auto-battle back, since the other games would not have this mod's choices. All that waits for a turn is dropped, and
+-- the windows go. F4 is the game's own auto-battle meanwhile.
+function app:step_aside()
+  self.mp_suspended = true
+  self.held_turn_seq, self.held_actor = nil, nil
+  self.deciding_seq, self.step_seq = nil, nil
+  self.next_preview = nil
+  self.ui:close_window()
+  self.autorun:stop("Stopped: multiplayer")
+  self.autorun:close()
+  self:redraw("menu")
+  ffxu.log("paused: battles are shared with other players")
+end
+
+-- They are shared no more. FFXU gave the takeover back if this mod had it; it is asked for all the same, for a mod that
+-- was loaded or switched on meanwhile.
+function app:come_back()
+  if self.mp_suspended then ffxu.log("on again: battles are not shared any more") end
+  self.mp_suspended = false
+  if self.override_enabled then sync_takeover() end
+  self:redraw("menu")
+  self.ui:refresh_window(true)
+  self.autorun:refresh(true)
 end
 
 -- Settings › Mods declarative rows (API 14).
@@ -774,6 +813,7 @@ ffxu.ui.settings({
     on_change = function(_, v)
       app.override_enabled = v == true
       sync_takeover()
+      app:redraw("menu") -- its head says "paused during multiplayer" only while this is on
       app:refresh_panel_later()
     end,
   },
@@ -856,6 +896,10 @@ bind_key("pause", "Smarter Autobattle: Pause / Resume", { "P", "Y", "L", "Numpad
 bind_key("step", "Smarter Autobattle: Step 1 turn", { "O", "L", "Y", "Numpad0" })
 
 -- Events (zero update/frame polling -> 0 B/frame when idle!).
+ffxu.on("autobattle_suspended", function(suspended)
+  if suspended then app:step_aside() else app:come_back() end
+end)
+
 ffxu.on("autobattle_changed", function(on)
   if not on then
     app.held_turn_seq = nil
@@ -863,7 +907,8 @@ ffxu.on("autobattle_changed", function(on)
     app.deciding_seq = nil -- a decision in flight is not this mod's turn any more
     app.ui:close_window()
   else
-    if ffxu.state.battle and not app.battle_logging and (app.override_enabled or app.log_vanilla) then
+    if ffxu.state.battle and not app.battle_logging and not app.mp_suspended
+      and (app.override_enabled or app.log_vanilla) then
       app.battle_logging = true
       app.logger:start_battle(app.profile_name, not app.override_enabled)
     end
@@ -873,7 +918,7 @@ ffxu.on("autobattle_changed", function(on)
 end)
 
 ffxu.on("autobattle_turn", function(turn_seq, actor)
-  if not app.override_enabled then return end
+  if not app:plays() then return end
   if not app.battle_logging then
     app.battle_logging = true
     app.logger:start_battle(app.profile_name, false)
@@ -901,9 +946,12 @@ ffxu.on("battle_start", function()
   app.chest_memo = {}
   if app.editor then app.editor:refresh_flow() end -- the last battle's route is not this one's
   app.paused = ffxu.settings.start_paused == true
-  sync_hold()
+  -- A sharing that ended with the game itself (back to the title) gave the takeover to nobody: there was no game to take
+  -- it from. The first battle of the next game asks again.
+  if app:plays() and ffxu.autobattle.owner() == nil then sync_takeover() else sync_hold() end
   app.battle_logging = false
-  if ffxu.state.auto_battle and (app.override_enabled or app.log_vanilla) then
+  -- (no log of a shared battle: most of its turns are other players')
+  if ffxu.state.auto_battle and not app.mp_suspended and (app.override_enabled or app.log_vanilla) then
     app.battle_logging = true
     app.logger:start_battle(app.profile_name, not app.override_enabled)
   end
@@ -951,7 +999,7 @@ ffxu.on("battle_end", function(seconds, result)
 end)
 
 ffxu.on("key", function(name)
-  if not ffxu.state.battle or not ffxu.state.auto_battle or not app.override_enabled then return end
+  if not ffxu.state.battle or not ffxu.state.auto_battle or not app:plays() then return end
   if name == "pause" then app:toggle_pause()
   elseif name == "step" then app:step_once() end
 end)
@@ -960,7 +1008,7 @@ ffxu.on("look_changed", function()
   if app.ui.window_open then app.ui:refresh_window(true) end
 end)
 
--- Boot: seed profile files, load active profile, claim takeover when enabled.
+-- Boot: seed profile files, load active profile, claim takeover when enabled (not while battles are shared).
 seed_bundled_profiles()
 app:load_profile(app.profile_name, { sync = true })
 sync_takeover()
