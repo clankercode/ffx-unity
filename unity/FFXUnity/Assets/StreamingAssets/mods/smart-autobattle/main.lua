@@ -813,6 +813,7 @@ ffxu.ui.settings({
     on_change = function(_, v)
       app.override_enabled = v == true
       sync_takeover()
+      app:redraw("menu") -- its head says "paused during multiplayer" only while this is on
       app:refresh_panel_later()
     end,
   },

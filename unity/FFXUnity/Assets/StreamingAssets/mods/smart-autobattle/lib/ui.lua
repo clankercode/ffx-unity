@@ -165,9 +165,11 @@ function M.build_menu(self)
   self.menu_ids = {}
   local function track(id) self.menu_ids[#self.menu_ids + 1] = id end
 
-  -- 1. Controls (their head says why nothing happens while battles are shared with other players)
-  ffxu.menu.section("sab-controls", app.mp_suspended and "Controls - paused during multiplayer" or "Controls", { collapsed = false,
-    description = app.mp_suspended
+  -- 1. Controls (their head says why nothing happens while battles are shared with other players; with "Replace F4
+  -- auto-battle" off nothing of this mod is paused, and nothing goes on afterwards)
+  local paused = app.mp_suspended and app.override_enabled
+  ffxu.menu.section("sab-controls", paused and "Controls - paused during multiplayer" or "Controls", { collapsed = false,
+    description = paused
       and "Battles are shared with other players now, so F4 is the game's own auto-battle. This mod goes on by itself afterwards."
       or "Pause/step, window position, and quick resets (works with keys, mouse, and gamepad)." })
   track("sab-controls")
