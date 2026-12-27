@@ -157,6 +157,17 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void ACheckThatKeepsItsSettingsInMemoryLeavesUnitysScreenPrefsOnTheSavedChoice()
+        {
+            var start = DisplayChoice.FromSaved(0, 0, -1, -1);
+            var changed = new UserSettings { Width = 1024, Height = 768, WindowMode = 1, Monitor = 1 };
+            Assert.That(OptionsPanel.ScreenPrefsFor(changed, start).Width, Is.EqualTo(1024), "a player's own run follows the setting");
+            UserSettings.HoldsFile = true;
+            var kept = OptionsPanel.ScreenPrefsFor(changed, start);
+            Assert.That((kept.Width, kept.Height, kept.WindowMode, kept.Monitor), Is.EqualTo((0, 0, -1, -1)));
+        }
+
+        [Test]
         public void CommandLineWindowModeStillTogglesLiveWithoutOverwritingSavedFile()
         {
             var prefs = UserSettings.Current;
