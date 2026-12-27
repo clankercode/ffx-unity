@@ -518,8 +518,9 @@ fn ask(e: &mut Exec, r: &Request) -> Result<(Formation, i8), Refusal> {
     let rebuilt = e.call_cdecl(EI_ABM_PARA_GET, &[]);
     e.mem().write_bytes(SAVE_BLOCK, &own);
     if let Err(why) = rebuilt {
-        // a call fails only as the run ends: nobody plays on with the stale records, and the refusal stands
-        ffx_host::log::note(&format!("ffx battle drive: eiAbmParaGet on the own save after a refused start: {why}"));
+        // a call fails only as the run ends: nobody plays on with the stale records, and the refusal stands. Printed, not
+        // a host note: only a run's first 400 of those are kept
+        eprintln!("ffx battle drive: eiAbmParaGet on the own save after a refused start: {why}");
     }
     Err(Refusal::Game)
 }
@@ -1065,8 +1066,6 @@ pub(super) mod tests {
         assert!(live(&e) == own, "the live block changed");
         assert_eq!(e.mem().read::<i8>(FIRST_ATTACK_SET), -1);
         assert_eq!(told(0).iter().map(|t| (t.0, t.3[0])).collect::<Vec<_>>(), [(EVENT_REFUSED, Refusal::Game as u32)]);
-        let notes = ffx_host::log::notes();
-        assert_eq!(notes.iter().filter(|n| n.contains("after a refused start")).count(), 1, "{notes:#?}");
     }
 
     /// Lane B611: with a block or on the live one, a start whose player's own block is not kept writes nothing.
