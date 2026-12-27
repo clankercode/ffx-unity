@@ -595,33 +595,22 @@ fn read_worker_state(mem: &impl Mem, index: u16) -> Option<WorkerState> {
     {
         return None;
     }
-    let w = base.wrapping_add(worker_offset(i32::from(index), classes));
-    let entry: u16 = mem.read(w.wrapping_add(bridge::signal::sigwork::ENTRY));
-    let lv: u8 = if index < classes.actors {
-        mem.read(w.wrapping_add(worker::LEVEL))
-    } else {
-        0
-    };
-    let pc = if index < classes.actors && lv <= 8 {
-        let blk: u32 = mem.read(w.wrapping_add(worker::BLOCK));
-        if blk != 0 {
-            let code_start = blk.wrapping_add(mem.read::<u32>(blk.wrapping_add(block::CODE)));
-            let lv_addr = w
-                .wrapping_add(worker::LEVELS)
-                .wrapping_add(u32::from(lv) * level::SIZE);
-            let abs_pc: u32 = mem.read(lv_addr.wrapping_add(level::PC));
-            abs_pc.checked_sub(code_start)
-        } else {
-            None
+    let w = base.checked_add(worker_offset(i32::from(index), classes))?;
+    let entry: u16 = mem.read(w.checked_add(bridge::signal::sigwork::ENTRY)?);
+    let lv: u8 = if index < classes.actors { mem.read(w.checked_add(worker::LEVEL)?) } else { 0 };
+    let pc = || {
+        if index >= classes.actors || lv > 8 {
+            return None;
         }
-    } else {
-        None
+        let blk: u32 = mem.read(w.checked_add(worker::BLOCK)?);
+        if blk == 0 {
+            return None;
+        }
+        let code_start = blk.checked_add(mem.read(blk.checked_add(block::CODE)?))?;
+        let level_at = w.checked_add(worker::LEVELS)?.checked_add(u32::from(lv) * level::SIZE)?;
+        mem.read::<u32>(level_at.checked_add(level::PC)?).checked_sub(code_start)
     };
-    Some(WorkerState {
-        entry,
-        level: lv,
-        pc,
-    })
+    Some(WorkerState { entry, level: lv, pc: pc() })
 }
 
 fn is_stalled(mem: &impl Mem, story: u16, stall: Stall) -> bool {
@@ -2092,6 +2081,9 @@ mod tests {
         // base + worker_offset overflow -> None.
         f.u32(CTRL0 + ctrl::WORK, 0xffff_fff0);
         assert_eq!(worker_entry_slot(&f, 19, 2), None);
+        // nor is there a state to read, which would pass for a worker that runs nothing
+        assert_eq!(read_worker_state(&f, 19), None);
+        assert!(!is_stalled(&f, 1545, Stall::StoryNotRunning { story: 1545, worker: 19, entry: 2 }));
     }
 
     #[test]
