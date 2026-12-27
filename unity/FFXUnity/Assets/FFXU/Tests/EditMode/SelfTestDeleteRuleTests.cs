@@ -40,6 +40,9 @@ namespace FFXU.Tests
                 if (!rel.StartsWith("SelfTests/", StringComparison.Ordinal) && !code.Contains("SelfTestExit.")) continue;
                 deletes += Delete.Matches(code).Count;
                 found.AddRange(Violations(code).Select(what => rel + ": " + what));
+                // the native side deletes the editor mod's folder, which --mods-dir can name
+                if (code.Contains("RevertWholeMod(") && !code.Contains("SelfTestEditorMod.NotOurs("))
+                    found.Add(rel + ": RevertWholeMod() without asking SelfTestEditorMod.NotOurs first");
             }
             Assert.That(deletes, Is.GreaterThan(20), "the scan still reads the self-tests that delete their folders");
             Assert.That(found, Is.Empty, "a self-test deletes a folder that is not Path.Combine(Paths.Data, \"selftest-...\"); a "
@@ -65,6 +68,17 @@ namespace FFXU.Tests
                 + " test._shots = Path.IsPathRooted(shots) ? shots : Path.Combine(Paths.Data, shots);\n string given = Path.Combine(Paths.Data, \"selftest-b\");\n}\n"
                 + "private void Prepare(string given)\n{\n" + body + "\n}\n";
             Assert.That(Violations(WithoutComments(code)).Count, Is.EqualTo(violations));
+        }
+
+        [Test]
+        public void ACheckLeavesSomeoneElsesEditorModAlone()
+        {
+            string folder = Path.Combine(FFXU.Runtime.Paths.Data, "mods", "ffxu-editor");
+            Assert.That(FFXU.Runtime.DebugTools.SelfTestEditorMod.NotOurs(folder), Is.Null, "none there");
+            Directory.CreateDirectory(folder);
+            Assert.That(FFXU.Runtime.DebugTools.SelfTestEditorMod.NotOurs(folder), Does.Contain(folder), "someone's");
+            FFXU.Runtime.DebugTools.SelfTestEditorMod.Claim(folder);
+            Assert.That(FFXU.Runtime.DebugTools.SelfTestEditorMod.NotOurs(folder), Is.Null, "a check's own, which its next run may revert");
         }
 
         private static List<string> Violations(string code)
