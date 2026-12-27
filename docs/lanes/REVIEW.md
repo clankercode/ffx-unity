@@ -31,6 +31,9 @@ same rules (`docs/lanes/RULES.md`).
 
 ## Report (at most 300 words)
 
+Write it to `.scratch/<lane>/REVIEW.md` and don't commit it. The first line is the verdict and the lane's head commit
+after your fixes: `land <sha>` or `hold <sha>`. The land batch reads that line and skips a lane whose head has moved.
+
 Findings by severity (each: file:line, what, fixed or not, and why not), the checks' results
 before and after (quoted key lines), and anything the lead must decide.
 
