@@ -422,7 +422,7 @@ Both together, against HEAD:
 | Remastered kami01 | 4.50/10.46 (212) | 4.17/8.57 (228) |
 
 Every Classic and Remastered scene now has a work p99 under 10 ms, so the 1% low clears 100 fps (room changes
-excepted). The full after table (one run each) is in `.scratch/frame-audit/REPORT.md` on the lane branch. Checks:
+excepted). The full after table (one run each) is in the ticket log (`lanes/frame-audit/REPORT.md`). Checks:
 `tools/xleft.sh sweep 7 15 27` exact 3/3; EditMode 1269 of 1276 passed, 0 failed (7 skipped);
 `--selftest-effects --devsave=7` PASS with cloth still measured.
 

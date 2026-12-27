@@ -36,7 +36,7 @@ range, raised to 16 in the same lane. Two native tests fail while the three disa
 - The virtual clock (the tests', the replays', lockstep) has no speed and ignores the setting, so ffx-rust's own
   tests do not change.
 
-What ×16 reaches in the field is in the lane's report (`.scratch/speed-16x/REPORT.md` in the lane's worktree).
+What ×16 reaches in the field is in the lane's report (`lanes/speed-16x/REPORT.md` in the ticket log).
 
 ## Dropping it
 

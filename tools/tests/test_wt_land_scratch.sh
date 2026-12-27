@@ -29,6 +29,15 @@ grep -q '.scratch/adds/REPORT.md' "$tmp/out"
 if land adds "$(git -C "$d" rev-parse HEAD)"; then echo "FAIL: one commit with a .scratch file landed"; exit 1; fi
 [[ $(git -C "$main" rev-parse HEAD) == "$before" ]]
 
+# changing a tracked file there, or renaming one into it, is refused too
+lane changes; c=$tmp/main-wt/changes
+printf 'new\n' > "$c/.scratch/old/REPORT.md"; git -C "$c" commit -q -m changes -- .scratch/old/REPORT.md
+if land changes; then echo "FAIL: a lane that changes a .scratch file landed"; exit 1; fi
+lane renames; c=$tmp/main-wt/renames
+git -C "$c" mv .gitignore .scratch/old/ignore.txt; git -C "$c" commit -q -m renames
+if land renames; then echo "FAIL: a lane that renames a file into .scratch landed"; exit 1; fi
+[[ $(git -C "$main" rev-parse HEAD) == "$before" ]]
+
 # the advice in the message works: the file leaves git, stays on disk, and the lane lands
 git -C "$d" rm -r --cached --quiet .scratch; git -C "$d" commit -q -m untrack
 [[ -f $d/.scratch/adds/REPORT.md ]]
