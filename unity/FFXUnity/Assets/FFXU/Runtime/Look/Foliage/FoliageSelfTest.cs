@@ -11,6 +11,8 @@ using FFXU.Runtime.Cameras;
 using FFXU.Runtime.Allocation;
 using FFXU.Runtime.Looks.Flora;
 using UnityEngine;
+using UnityEngine.LowLevel;
+using UnityEngine.PlayerLoop;
 using UnityEngine.Rendering;
 
 namespace FFXU.Runtime.Looks.Foliage
@@ -30,6 +32,9 @@ namespace FFXU.Runtime.Looks.Foliage
     /// <item><c>--foliage-turn=DEG</c>: turns the third-person camera this far round the leader for the pictures.</item>
     /// <item><c>--foliage-cam=@tag:...</c> (lane B401): a view whose eye and target are offsets from the party leader.</item>
     /// <item><c>--foliage-cam-clip=S</c> (lane B548): S seconds of each <c>--foliage-cam</c> view at 60 fps, game running.</item>
+    /// <item><c>--foliage-view-cost=S</c> (lane grass-cull): the cost by view, along the planted ground, away from it and
+    /// from the game's camera, with ambient occlusion on and off: held pictures at one fixed wind clock, then S s of
+    /// each, two rounds (main-thread work, render thread, GPU).</item>
     /// </list>
     /// Fails when the rules find no plant in a Besaid room, or a picture pair of a planted room (5+ plant parts or
     /// grass) does not differ. A walk that does not move for 5 s fails at once (RULES: checks that walk stop when stuck).
@@ -186,6 +191,8 @@ namespace FFXU.Runtime.Looks.Foliage
                     yield return CustomViews(host, foliage, $"{step:00}-{room}", customCam);
                 if (GameSettings.Int("foliage-distance-ab", 0) is int abSeconds && abSeconds > 0)
                     yield return DistanceAB(host, foliage, $"{step:00}-{room}", abSeconds);
+                if (GameSettings.Int("foliage-view-cost", 0) is int viewSeconds && viewSeconds > 0)
+                    yield return ViewCost(host, foliage, $"{step:00}-{room}", viewSeconds);
                 if (!GameSettings.Flag("foliage-no-views") && (foliage.Plants >= 5 || foliage.Blades > 0 || foliage.VineCount > 0 || foliage.JointPlantCount > 0))
                     yield return Views(host, foliage, $"{step:00}-{room}");
                 if (step >= rooms.Count) break;
@@ -372,6 +379,17 @@ namespace FFXU.Runtime.Looks.Foliage
                     $" (game channel eye {cam.Eye.x:F1},{cam.Eye.y:F1},{cam.Eye.z:F1} target {cam.Target.x:F1},{cam.Target.y:F1},{cam.Target.z:F1} fov {cam.FovY * Mathf.Rad2Deg:F1})");
             _report.AppendLine(line);
             Debug.Log("ffx foliage check:" + line);
+        }
+
+        /// <summary>Pixels that are not exactly the same; -1 when a picture is missing.</summary>
+        private static long Unequal(Texture2D? first, Texture2D? second)
+        {
+            if (first == null || second == null) return -1;
+            var a = first.GetPixels32(); var b = second.GetPixels32();
+            if (a.Length != b.Length) return -1;
+            long differ = 0;
+            for (int i = 0; i < a.Length; i++) if (a[i].r != b[i].r || a[i].g != b[i].g || a[i].b != b[i].b) differ++;
+            return differ;
         }
 
         private static long DiffPixels(Texture2D? first, Texture2D? second)
@@ -1295,6 +1313,218 @@ namespace FFXU.Runtime.Looks.Foliage
                 "    distance delta: main-work {0:+0.000;-0.000;0.000} ms, render {1:+0.000;-0.000;0.000} ms, GPU {2:+0.000;-0.000;0.000} ms (p99 {3:+0.000;-0.000;0.000})",
                 Mean(mainS[1]) - Mean(mainS[0]), Mean(renderS[1]) - Mean(renderS[0]), Mean(gpuS[1]) - Mean(gpuS[0]),
                 Percentile(gpuS[1], .99) - Percentile(gpuS[0], .99)));
+        }
+
+        /// <summary>
+        /// Lane grass-cull: what the plants cost by where the camera looks. Three views: the game's own camera, one from
+        /// the thickest of the planted ground to where most of it lies, and one from the same eye to where least of it
+        /// does (<see cref="AlongAndAway"/>); each with ambient occlusion on and off (on, the plants draw a second time in
+        /// the depth-normals prepass). First a held picture of each at one wind clock, then <paramref name="seconds"/> s of
+        /// each with the game running, uncapped, in two rounds, with only the plants in view drawn ("seen") and with every
+        /// plant ("all", as before lane grass-cull).
+        /// </summary>
+        private IEnumerator ViewCost(GameHost host, FoliageRuntime foliage, string name, int seconds)
+        {
+            var views = new List<(string Tag, FoliageView? View)> { ("game", null) };
+            if (AlongAndAway(foliage) is { } pair)
+            {
+                views.Add(("along", pair.Along));
+                views.Add(("away", pair.Away));
+                _report.AppendLine(FormattableString.Invariant(
+                    $"  {name}: views from {pair.Along.Eye:F1}, along to {pair.Along.Target:F1}, away to {pair.Away.Target:F1}"));
+            }
+            var holder = gameObject.GetComponent<FoliageViewCamera>() ?? gameObject.AddComponent<FoliageViewCamera>();
+            var occlusion = new[] { true, false };
+            foliage.Apply(true, true, true);
+
+            host.HoldPause(this, true);
+            GameStateView.Frozen = true;
+            foliage.HeldClock = 100;
+            foreach (bool ao in occlusion)
+            {
+                AmbientOcclusion.AmbientOcclusionRuntime.SetOverride(ao);
+                foreach (var (tag, view) in views)
+                {
+                    holder.Hold = view;
+                    for (int i = 0; i < 6; i++) yield return null;
+                    string shot = $"{name}-view-{tag}-ao-{(ao ? "on" : "off")}";
+                    // the same held frame by turns with the plants the camera sees and with every plant: a few pixels of some
+                    // rooms change by themselves from frame to frame, so each kind is taken three times
+                    var seen = new Texture2D?[3];
+                    var all = new Texture2D?[3];
+                    for (int turn = 0; turn < 3; turn++)
+                    {
+                        int slot = turn;
+                        PlantView.DrawAll = false;
+                        yield return null;
+                        yield return Shot(Path.Combine(_dir, shot + (turn == 0 ? ".png" : $"-{turn + 1}.png")), t => seen[slot] = t);
+                        PlantView.DrawAll = true;
+                        yield return null;
+                        yield return Shot(Path.Combine(_dir, $"{shot}-all{(turn == 0 ? "" : $"-{turn + 1}")}.png"), t => all[slot] = t);
+                    }
+                    PlantView.DrawAll = false;
+                    long between = long.MaxValue, among = long.MaxValue;
+                    for (int i = 0; i < 3; i++)
+                        for (int k = 0; k < 3; k++)
+                        {
+                            between = Math.Min(between, Unequal(seen[i], all[k]));
+                            if (i < k) among = Math.Min(among, Math.Min(Unequal(seen[i], seen[k]), Unequal(all[i], all[k])));
+                        }
+                    _report.AppendLine($"  {shot}: {between} pixel(s) differ between the plants in view and every plant drawn (closest of 3 x 3; {among} between two pictures of one kind)");
+                    foreach (var t in seen) if (t != null) Destroy(t);
+                    foreach (var t in all) if (t != null) Destroy(t);
+                }
+            }
+            foliage.HeldClock = null;
+            GameStateView.Frozen = false;
+            host.HoldPause(this, false);
+
+            int was = Application.targetFrameRate, vsync = QualitySettings.vSyncCount;
+            QualitySettings.vSyncCount = 0;
+            Application.targetFrameRate = -1;
+            var work = new Dictionary<string, FrameWork>();
+            using (var recorders = new WorkRecorders())
+                for (int round = 0; round < 2; round++)
+                    foreach (bool ao in occlusion)
+                    {
+                        AmbientOcclusion.AmbientOcclusionRuntime.SetOverride(ao);
+                        foreach (var (tag, view) in views)
+                        {
+                            holder.Hold = view;
+                            foreach (bool every in new[] { false, true })
+                            {
+                                PlantView.DrawAll = every;
+                                string key = $"{tag,-6} ao {(ao ? "on " : "off")} {(every ? "all " : "seen")}";
+                                if (!work.TryGetValue(key, out var w)) work[key] = w = new FrameWork();
+                                double until = Time.realtimeSinceStartupAsDouble + seconds;
+                                for (int n = -30; Time.realtimeSinceStartupAsDouble < until; n++)
+                                {
+                                    yield return null;
+                                    if (n >= 0) recorders.Take(w);
+                                }
+                            }
+                            PlantView.DrawAll = false;
+                        }
+                    }
+            AmbientOcclusion.AmbientOcclusionRuntime.SetOverride(null);
+            holder.Hold = null;
+            Application.targetFrameRate = was;
+            QualitySettings.vSyncCount = vsync;
+            _report.AppendLine(FormattableString.Invariant(
+                $"  {name}: view cost ({seconds} s x2 rounds each, uncapped, {Screen.width}x{Screen.height}; blades={foliage.Blades}, cover={foliage.CoverCount}, bushes={foliage.BushCount}, underwater={foliage.UnderwaterCount}, detail={foliage.DetailCount}, joints={foliage.JointPlantCount}, crystal={foliage.CrystalCount}):"));
+            foreach (var kv in work) _report.AppendLine($"    view {kv.Key}: {kv.Value.Summary()}");
+        }
+
+        /// <summary>Samples of one phase: main-thread work less its present waits, render thread, GPU (ms) and draws.</summary>
+        private sealed class FrameWork
+        {
+            public readonly List<double> Main = new(), Render = new(), Gpu = new(), Draws = new();
+
+            public string Summary()
+            {
+                Main.Sort(); Render.Sort(); Gpu.Sort();
+                return FormattableString.Invariant(
+                    $"main-work {Mean(Main):F3} ms (p50 {Percentile(Main, .5):F3}, p95 {Percentile(Main, .95):F3}, p99 {Percentile(Main, .99):F3}), ")
+                    + FormattableString.Invariant($"render {Mean(Render):F3} ms (p95 {Percentile(Render, .95):F3}, p99 {Percentile(Render, .99):F3}), ")
+                    + FormattableString.Invariant($"GPU {Mean(Gpu):F3} ms (p50 {Percentile(Gpu, .5):F3}, p95 {Percentile(Gpu, .95):F3}, p99 {Percentile(Gpu, .99):F3}), ")
+                    + FormattableString.Invariant($"draws {Mean(Draws):F0}, n={Gpu.Count}");
+            }
+        }
+
+        /// <summary>
+        /// Reads each frame's work. The main thread's is timed over the player loop, as <c>--bench</c> does: from the end
+        /// of Unity's frame-limit and present wait to the end of the last phase, less the wait for the present in between
+        /// (Unity's own main-thread counter takes a whole frame held by the display for waiting).
+        /// </summary>
+        private sealed class WorkRecorders : IDisposable
+        {
+            private readonly ProfilerRecorder _gpu = StartRecorder(ProfilerCategory.Render, "GPU Frame Time"),
+                _render = StartRecorder(ProfilerCategory.Render, "CPU Render Thread Frame Time"),
+                _gfxWait = StartRecorder(ProfilerCategory.Render, "Gfx.WaitForPresentOnGfxThread"),
+                _draws = StartRecorder(ProfilerCategory.Render, "Draw Calls Count");
+            private readonly PlayerLoopSystem _loop = PlayerLoop.GetCurrentPlayerLoop();
+            private long _start = -1;
+            private double _work;
+
+            public WorkRecorders()
+            {
+                var timed = _loop;
+                var phases = new List<PlayerLoopSystem>();
+                foreach (var phase in _loop.subSystemList)
+                {
+                    var p = phase;
+                    if (p.type == typeof(TimeUpdate))
+                        p.subSystemList = With(p.subSystemList, typeof(TimeUpdate.WaitForLastPresentationAndUpdateTime), Begin);
+                    phases.Add(p);
+                }
+                timed.subSystemList = With(phases.ToArray(), typeof(PostLateUpdate), End);
+                PlayerLoop.SetPlayerLoop(timed);
+            }
+
+            private static PlayerLoopSystem[] With(PlayerLoopSystem[] systems, Type after, PlayerLoopSystem.UpdateFunction run)
+            {
+                var list = new List<PlayerLoopSystem>(systems);
+                int at = list.FindIndex(x => x.type == after);
+                if (at >= 0) list.Insert(at + 1, new PlayerLoopSystem { type = typeof(WorkRecorders), updateDelegate = run });
+                return list.ToArray();
+            }
+
+            private void Begin() => _start = System.Diagnostics.Stopwatch.GetTimestamp();
+
+            private void End()
+            {
+                if (_start < 0) return;
+                double ms = (System.Diagnostics.Stopwatch.GetTimestamp() - _start) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+                _work = Math.Max(0, ms - Ms(_gfxWait));
+                _start = -1;
+            }
+
+            private static double Ms(ProfilerRecorder r) => r.Valid && r.Count > 0 ? r.LastValue * 1e-6 : 0;
+
+            public void Take(FrameWork into)
+            {
+                double gpu = Ms(_gpu), render = Ms(_render);
+                if (gpu > 0) into.Gpu.Add(gpu);
+                if (_work > 0) into.Main.Add(_work);
+                if (render > 0) into.Render.Add(render);
+                if (_draws.Valid && _draws.Count > 0) into.Draws.Add(_draws.LastValue);
+            }
+
+            public void Dispose()
+            {
+                PlayerLoop.SetPlayerLoop(_loop);
+                foreach (var r in new[] { _gpu, _render, _gfxWait, _draws }) if (r.Valid) r.Dispose();
+            }
+        }
+
+        /// <summary>
+        /// The two views of <see cref="ViewCost"/>, by rule in any planted room: the eye 1.5 m over the thickest patch of
+        /// grass (the game's own plants where none is generated), looking to the side where most of it lies within
+        /// 80 m, and to the side where least does.
+        /// </summary>
+        private static (FoliageView Along, FoliageView Away)? AlongAndAway(FoliageRuntime foliage)
+        {
+            var points = new List<Vector3>(foliage.GrassPoints);
+            if (points.Count < 64) { points.Clear(); foliage.PlantPoints(points); }
+            if (points.Count < 8 || !FoliageViews.Densest(points, 120, out var eye, out _)) return null;
+            eye.y += 15;
+            int most = -1, least = int.MaxValue;
+            Vector3 along = default, away = default;
+            for (int turn = 0; turn < 24; turn++)
+            {
+                var to = Quaternion.Euler(0, turn * 15, 0) * Vector3.forward;
+                int seen = 0;
+                foreach (var p in points)
+                {
+                    var d = new Vector3(p.x - eye.x, 0, p.z - eye.z);
+                    if (d.sqrMagnitude < 800 * 800 && Vector3.Angle(d, to) < 40) seen++;
+                }
+                if (seen > most) { most = seen; along = to; }
+                if (seen < least) { least = seen; away = to; }
+            }
+            FoliageView View(string tag, Vector3 to) =>
+                new() { Name = tag, Eye = eye, Target = eye + to * 100 + Vector3.down * 12, Fov = 50 };
+            return (View("along", along), View("away", away));
         }
 
         /// <summary>A view from one end of the room's plants (and grass) along their longest extent, eye raised.</summary>

@@ -24,8 +24,14 @@ namespace FFXU.Runtime.Looks.Flora
         }
 
         internal const int Stride = 48;
+        /// <summary>The meshes' vertices, by kind (<see cref="SmallFernMesh"/>, <see cref="CloverMesh"/>, <see cref="FieldTuftMesh"/>).</summary>
+        internal static readonly int[] Vertices = { 60, 12, 63 };
+
+        /// <summary>How far a plant can be drawn from its place along any axis: its mesh's size and its sway, in step with
+        /// <c>CoverVert</c>.</summary>
+        internal static float Reach(Item b) =>
+            b.Scale * (b.Kind >= 1.5f ? 5.1f + 1.1f * PlantCells.Sway : b.Kind < .5f ? 2.8f + .6f * PlantCells.Sway : 1.8f + .2f * PlantCells.Sway);
         private static readonly int ItemsId = Shader.PropertyToID("_FloraItems");
-        private static readonly int BaseId = Shader.PropertyToID("_InstanceBase");
         private static readonly int MaxDistId = Shader.PropertyToID("_MaxDistance");
         private static readonly int TexId = Shader.PropertyToID("_Tex");
         private static readonly int MaterialColourId = Shader.PropertyToID("_MaterialColour");
@@ -48,6 +54,7 @@ namespace FFXU.Runtime.Looks.Flora
         private bool _atlasBound;
         private readonly List<Group> _groups = new List<Group>();
         private GraphicsBuffer? _buffer;
+        private PlantCells? _cells;
 
         public int Ferns { get; private set; }
         public int Clovers { get; private set; }
@@ -161,6 +168,7 @@ namespace FFXU.Runtime.Looks.Flora
             public readonly List<Item> AllItems = new List<Item>();
             public readonly List<(int MaterialIndex, int FernStart, int FernCount, int CloverStart, int CloverCount, int TuftStart, int TuftCount)> Groups = new();
             public int Ferns, Clovers, TallTufts;
+            public readonly PlantCells Cells = new PlantCells();
         }
 
         /// <summary>Lane B83/B179: thread-safe worker computation of biome-appropriate ground cover over pre-extracted ground submeshes.</summary>
@@ -221,6 +229,9 @@ namespace FFXU.Runtime.Looks.Flora
                 result.Clovers += clovers.Count;
                 result.TallTufts += tufts.Count;
                 result.Groups.Add((matIdx, fStart, ferns.Count, cStart, clovers.Count, tStart, tufts.Count));
+                result.Cells.Add(result.AllItems, fStart, ferns.Count, Vertices[0], b => b.Position, Reach);
+                result.Cells.Add(result.AllItems, cStart, clovers.Count, Vertices[1], b => b.Position, Reach);
+                result.Cells.Add(result.AllItems, tStart, tufts.Count, Vertices[2], b => b.Position, Reach);
             }
             return result;
         }
@@ -248,6 +259,7 @@ namespace FFXU.Runtime.Looks.Flora
             Ferns = data.Ferns;
             Clovers = data.Clovers;
             TallTufts = data.TallTufts;
+            _cells = data.Cells;
             if (_material != null)
             {
                 EnsureAtlas();
@@ -341,31 +353,31 @@ namespace FFXU.Runtime.Looks.Flora
         public void QueueDraws(FloraDrawPass pass)
         {
             if (_buffer == null || _material == null || Total == 0) return;
+            float far = Mathf.Max(MaxDistance, 1f);
             foreach (var g in _groups)
             {
                 if (g.Source == null) continue;
                 if (g.FernCount > 0)
                 {
-                    SetupBlock(g.FernBlock, g.Source, g.FernStart);
-                    pass.Add(_fernMesh, _material, g.FernCount, g.FernBlock);
+                    SetupBlock(g.FernBlock, g.Source);
+                    pass.Add(_fernMesh, _material, _cells, g.FernStart, g.FernCount, far, g.FernBlock);
                 }
                 if (g.CloverCount > 0)
                 {
-                    SetupBlock(g.CloverBlock, g.Source, g.CloverStart);
-                    pass.Add(_cloverMesh, _material, g.CloverCount, g.CloverBlock);
+                    SetupBlock(g.CloverBlock, g.Source);
+                    pass.Add(_cloverMesh, _material, _cells, g.CloverStart, g.CloverCount, far, g.CloverBlock);
                 }
                 if (g.TuftCount > 0)
                 {
-                    SetupBlock(g.TuftBlock, g.Source, g.TuftStart);
-                    pass.Add(_tuftMesh, _material, g.TuftCount, g.TuftBlock);
+                    SetupBlock(g.TuftBlock, g.Source);
+                    pass.Add(_tuftMesh, _material, _cells, g.TuftStart, g.TuftCount, far, g.TuftBlock);
                 }
             }
         }
 
-        private void SetupBlock(MaterialPropertyBlock block, Material source, int start)
+        private void SetupBlock(MaterialPropertyBlock block, Material source)
         {
             block.SetBuffer(ItemsId, _buffer);
-            block.SetInteger(BaseId, start);
             block.SetFloat(MaxDistId, Mathf.Max(MaxDistance, 1f));
             var tex = source.HasProperty(TexId) ? source.GetTexture(TexId) : null;
             block.SetTexture(TexId, tex != null ? tex : Texture2D.whiteTexture);
@@ -380,6 +392,7 @@ namespace FFXU.Runtime.Looks.Flora
         {
             _buffer?.Release();
             _buffer = null;
+            _cells = null;
             _groups.Clear();
             Ferns = Clovers = TallTufts = 0;
         }

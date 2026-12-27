@@ -42,6 +42,7 @@ namespace FFXU.Runtime.Looks.Flora
             public List<Vector3> Samples = new List<Vector3>();
             public int TuftCount, MossCount, FernCount;
             public double ComputeMs;
+            public readonly PlantCells Cells = new PlantCells();
         }
 
         [StructLayout(LayoutKind.Sequential)]
@@ -56,13 +57,19 @@ namespace FFXU.Runtime.Looks.Flora
         }
 
         internal const int Stride = 48;
+        /// <summary>The meshes' vertices, by kind (<see cref="JointTuftMesh"/>, <see cref="MossCushionMesh"/>, <see cref="TinyFernMesh"/>).</summary>
+        internal static readonly int[] Vertices = { 30, 12, 32 };
+
+        /// <summary>How far a plant can be drawn from its place along any axis: its mesh's size and its sway, in step with
+        /// <c>JointVert</c>.</summary>
+        internal static float Reach(JointItem b) => b.Scale * (b.Kind < .5f ? 1.2f + .32f * PlantCells.Sway
+            : b.Kind < 1.5f ? .7f + .05f * PlantCells.Sway : 1.3f + .42f * PlantCells.Sway);
         internal const float MaxStoneTopHeight = .44f;
         internal const float MinJointMask = .42f;
         internal const float MinCenterJointMask = .60f;
         internal const float MaxCenterHeight = .36f;
 
         private static readonly int ItemsId = Shader.PropertyToID("_FloraJointItems");
-        private static readonly int BaseId = Shader.PropertyToID("_InstanceBase");
         private static readonly int MaxDistId = Shader.PropertyToID("_MaxDistance");
         private static readonly int TexId = Shader.PropertyToID("_Tex");
         private static readonly int AtlasId = Shader.PropertyToID("_FloraAtlas");
@@ -86,6 +93,7 @@ namespace FFXU.Runtime.Looks.Flora
         private readonly List<Vector3> _samples = new List<Vector3>();
         private bool _atlasBound;
         private GraphicsBuffer? _buffer;
+        private PlantCells? _cells;
 
         public int TuftCount { get; private set; }
         public int MossCount { get; private set; }
@@ -241,6 +249,12 @@ namespace FFXU.Runtime.Looks.Flora
             int stride = Math.Max(1, result.AllItems.Count / 400);
             for (int i = 0; i < result.AllItems.Count; i += stride)
                 result.Samples.Add(result.AllItems[i].Position);
+            foreach (var gr in result.Groups)
+            {
+                result.Cells.Add(result.AllItems, gr.TuftStart, gr.TuftCount, Vertices[0], b => b.Position, Reach);
+                result.Cells.Add(result.AllItems, gr.MossStart, gr.MossCount, Vertices[1], b => b.Position, Reach);
+                result.Cells.Add(result.AllItems, gr.FernStart, gr.FernCount, Vertices[2], b => b.Position, Reach);
+            }
             result.ComputeMs = sw.Elapsed.TotalMilliseconds;
             return result;
         }
@@ -268,6 +282,7 @@ namespace FFXU.Runtime.Looks.Flora
             TuftCount = data.TuftCount;
             MossCount = data.MossCount;
             FernCount = data.FernCount;
+            _cells = data.Cells;
             if (_material != null && _groups.Count > 0)
             {
                 _buffer = new GraphicsBuffer(GraphicsBuffer.Target.Structured, data.AllItems.Count, Stride) { name = "FloraJointPlants" };
@@ -348,32 +363,32 @@ namespace FFXU.Runtime.Looks.Flora
         public void QueueDraws(FloraDrawPass pass)
         {
             if (_buffer == null || _material == null || Total == 0) return;
+            float far = Mathf.Max(MaxDistance, 1f);
             for (int i = 0; i < _groups.Count; i++)
             {
                 var g = _groups[i];
                 if (g.Source == null) continue;
                 if (g.TuftCount > 0)
                 {
-                    SetupBlock(g.TuftBlock, g.Source, g.TuftStart);
-                    pass.Add(_tuftMesh, _material, g.TuftCount, g.TuftBlock);
+                    SetupBlock(g.TuftBlock, g.Source);
+                    pass.Add(_tuftMesh, _material, _cells, g.TuftStart, g.TuftCount, far, g.TuftBlock);
                 }
                 if (g.MossCount > 0)
                 {
-                    SetupBlock(g.MossBlock, g.Source, g.MossStart);
-                    pass.Add(_mossMesh, _material, g.MossCount, g.MossBlock);
+                    SetupBlock(g.MossBlock, g.Source);
+                    pass.Add(_mossMesh, _material, _cells, g.MossStart, g.MossCount, far, g.MossBlock);
                 }
                 if (g.FernCount > 0)
                 {
-                    SetupBlock(g.FernBlock, g.Source, g.FernStart);
-                    pass.Add(_fernMesh, _material, g.FernCount, g.FernBlock);
+                    SetupBlock(g.FernBlock, g.Source);
+                    pass.Add(_fernMesh, _material, _cells, g.FernStart, g.FernCount, far, g.FernBlock);
                 }
             }
         }
 
-        private void SetupBlock(MaterialPropertyBlock block, Material source, int start)
+        private void SetupBlock(MaterialPropertyBlock block, Material source)
         {
             block.SetBuffer(ItemsId, _buffer);
-            block.SetInteger(BaseId, start);
             block.SetFloat(MaxDistId, Mathf.Max(MaxDistance, 1f));
             var tex = source.HasProperty(TexId) ? source.GetTexture(TexId) : null;
             block.SetTexture(TexId, tex != null ? tex : Texture2D.whiteTexture);
@@ -387,6 +402,7 @@ namespace FFXU.Runtime.Looks.Flora
         {
             _buffer?.Release();
             _buffer = null;
+            _cells = null;
             _groups.Clear();
             _samples.Clear();
             TuftCount = MossCount = FernCount = 0;

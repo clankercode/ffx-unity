@@ -63,6 +63,13 @@ Proposed and built: A and B together, behind one setting. C is a later lane if t
   blade must stand within 8 m of the room's walk mesh and near its height (`FoliageRuntime.OnGround`), and a grassy
   part that is mostly off the ground grows nothing. The beach's only "grassy" material is the flat tops of its tree
   canopies, so the beach grows no blades; the crossroads and the village grow on their real grass.
+- **Only the plants in view are drawn** (lane grass-cull, `Look/Flora/PlantCells.cs`). The worker sorts each instanced
+  layer's buffer (grass, sea plants, ground cover, bushes, detail, joint plants, crystals) into 6.4 m ground cells, each
+  with its plants' box and their `Reach`: the furthest a plant's shader can draw it from its place, sway and all. When
+  the world camera starts to render, `PlantView` finds the cells in its frustum and nearer than the layer's fade, and
+  each run of neighbours in the buffer is one draw, for the colour pass and the depth-normals prepass alike. A change to
+  a plant's mesh size or motion must keep its `Reach` in step (`PlantCellsTests`). `PlantView.DrawAll` draws every plant,
+  for the check.
 - Under water means below the room's water surface and within its extent over the ground, so a pond above the
   village floor leaves the village's plants in the wind.
 

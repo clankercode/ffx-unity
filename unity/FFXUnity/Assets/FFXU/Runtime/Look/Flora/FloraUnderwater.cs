@@ -24,8 +24,19 @@ namespace FFXU.Runtime.Looks.Flora
         }
 
         internal const int Stride = 48;
+        /// <summary>The meshes' vertices, by kind (<see cref="SeaGrassMesh"/>, <see cref="KelpRibbonMesh"/>, <see cref="CoralFanMesh"/>, <see cref="MoteMesh"/>).</summary>
+        internal static readonly int[] Vertices = { 36, 26, 18, 8 };
+
+        /// <summary>How far a plant can be drawn from its place along any axis: its mesh's size (1.2 at scale 1, at most) and
+        /// its sway and wave (a mote's drift), in step with <c>SeaVert</c>.</summary>
+        internal static float Reach(SeaItem b)
+        {
+            float size = 1.2f * Mathf.Max(b.Scale.x, b.Scale.y);
+            return b.Kind < .5f ? size + Mathf.Clamp(b.Scale.y * .26f, .6f, 2.4f) * PlantCells.Sway + b.Scale.y * .07f
+                : b.Kind < 1.5f ? size + Mathf.Clamp(b.Scale.y * .22f, 1.2f, 4.2f) * PlantCells.Sway + b.Scale.y * .09f
+                : b.Kind < 2.5f ? size + .2f * PlantCells.Sway : size + 10.5f;
+        }
         private static readonly int ItemsId = Shader.PropertyToID("_FloraSea");
-        private static readonly int BaseId = Shader.PropertyToID("_InstanceBase");
         private static readonly int MaxDistId = Shader.PropertyToID("_MaxDistance");
         private static readonly int AtlasId = Shader.PropertyToID("_FloraAtlas");
 
@@ -33,6 +44,7 @@ namespace FFXU.Runtime.Looks.Flora
         private readonly Mesh _seaGrassMesh, _kelpMesh, _coralMesh, _moteMesh;
         private bool _atlasBound;
         private GraphicsBuffer? _buffer;
+        private PlantCells? _cells;
         private readonly MaterialPropertyBlock _grassBlock = new MaterialPropertyBlock();
         private readonly MaterialPropertyBlock _kelpBlock = new MaterialPropertyBlock();
         private readonly MaterialPropertyBlock _coralBlock = new MaterialPropertyBlock();
@@ -527,6 +539,7 @@ namespace FFXU.Runtime.Looks.Flora
         {
             public readonly List<SeaItem> AllItems = new List<SeaItem>();
             public int GrassStart, GrassCount, KelpStart, KelpCount, CoralStart, CoralCount, MoteStart, MoteCount;
+            public readonly PlantCells Cells = new PlantCells();
         }
 
         /// <summary>Lane B83: thread-safe worker computation of underwater flora over pre-extracted parts.</summary>
@@ -620,6 +633,10 @@ namespace FFXU.Runtime.Looks.Flora
             result.KelpStart = result.AllItems.Count; result.KelpCount = kelpList.Count; result.AllItems.AddRange(kelpList);
             result.CoralStart = result.AllItems.Count; result.CoralCount = coralList.Count; result.AllItems.AddRange(coralList);
             result.MoteStart = result.AllItems.Count; result.MoteCount = moteList.Count; result.AllItems.AddRange(moteList);
+            result.Cells.Add(result.AllItems, result.GrassStart, result.GrassCount, Vertices[0], b => b.Position, Reach);
+            result.Cells.Add(result.AllItems, result.KelpStart, result.KelpCount, Vertices[1], b => b.Position, Reach);
+            result.Cells.Add(result.AllItems, result.CoralStart, result.CoralCount, Vertices[2], b => b.Position, Reach);
+            result.Cells.Add(result.AllItems, result.MoteStart, result.MoteCount, Vertices[3], b => b.Position, Reach);
             return result;
         }
 
@@ -632,6 +649,7 @@ namespace FFXU.Runtime.Looks.Flora
             _kelpStart = data.KelpStart; _kelpCount = data.KelpCount;
             _coralStart = data.CoralStart; _coralCount = data.CoralCount;
             _moteStart = data.MoteStart; _moteCount = data.MoteCount;
+            _cells = data.Cells;
             if (_material != null)
             {
                 EnsureAtlas();
@@ -904,9 +922,9 @@ namespace FFXU.Runtime.Looks.Flora
             {
                 if (count <= 0) return;
                 block.SetBuffer(ItemsId, _buffer);
-                block.SetInteger(BaseId, start);
-                block.SetFloat(MaxDistId, Mathf.Max(MaxDistance, 1f));
-                pass.Add(mesh, _material!, count, block);
+                float far = Mathf.Max(MaxDistance, 1f);
+                block.SetFloat(MaxDistId, far);
+                pass.Add(mesh, _material!, _cells, start, count, far, block);
             }
             Add(_seaGrassMesh, _grassBlock, _grassStart, _grassCount);
             Add(_kelpMesh, _kelpBlock, _kelpStart, _kelpCount);
@@ -918,6 +936,7 @@ namespace FFXU.Runtime.Looks.Flora
         {
             _buffer?.Release();
             _buffer = null;
+            _cells = null;
             _grassCount = _kelpCount = _coralCount = _moteCount = 0;
         }
 

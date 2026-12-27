@@ -5,6 +5,7 @@
 using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
+using FFXU.Runtime.Looks.Flora;
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.RenderGraphModule;
@@ -51,7 +52,8 @@ namespace FFXU.Runtime.Looks.Foliage
         internal sealed class BuiltData
         {
             public readonly List<Blade> AllBlades = new List<Blade>();
-            public readonly List<(int MaterialIndex, int Start, int Count, int Layer, uint RenderingLayers, Bounds Bounds)> Groups = new();
+            public readonly List<(int MaterialIndex, int Start, int Count, int Layer, uint RenderingLayers)> Groups = new();
+            public readonly PlantCells Cells = new PlantCells();
             public readonly List<Vector3> Samples = new List<Vector3>();
             public readonly List<string> Parts = new List<string>();
             public int Lifted;
@@ -76,11 +78,16 @@ namespace FFXU.Runtime.Looks.Foliage
         internal const float UpFacing = .6f;
         /// <summary>World units per metre (the map root is scaled x10).</summary>
         internal const float UnitsPerMetre = 10;
-        /// <summary>Clump height reach plus the wind's push, for the draw bounds (world units).</summary>
-        private const float BoundsPad = 8;
+        /// <summary>The clump mesh's vertices (<see cref="BladeMesh"/>).</summary>
+        internal const int BladeVertices = 27;
+
+        /// <summary>
+        /// How far a clump can be drawn from its place along any axis, in step with <c>GrassVert</c>: its tallest height
+        /// (its lean, half that, and its width stay inside it) and the sway, a share of the height.
+        /// </summary>
+        internal static float Reach(Blade b) => 4.5f * (1 + .62f * Mathf.Clamp01(b.Edge)) * (1 + .35f * PlantCells.Sway);
 
         private static readonly int BladesId = Shader.PropertyToID("_Blades");
-        private static readonly int InstanceBaseId = Shader.PropertyToID("_InstanceBase");
         private static readonly int MaxDistanceId = Shader.PropertyToID("_MaxDistance");
         private static readonly int TexId = Shader.PropertyToID("_Tex");
         private static readonly int MaterialColourId = Shader.PropertyToID("_MaterialColour");
@@ -95,7 +102,8 @@ namespace FFXU.Runtime.Looks.Foliage
             public Material Source;
             public int Start, Count, Layer;
             public uint RenderingLayers;
-            public Bounds Bounds;
+            /// <summary>What the camera sees of the group (<see cref="PlantView.Runs"/>).</summary>
+            public int FirstRun, Runs;
             public readonly MaterialPropertyBlock Block = new MaterialPropertyBlock();
         }
 
@@ -103,6 +111,8 @@ namespace FFXU.Runtime.Looks.Foliage
         private readonly Mesh _blade;
         private readonly List<Group> _groups = new List<Group>();
         private GraphicsBuffer _buffer;
+        private PlantCells? _cells;
+        private readonly PlantView _view = new PlantView();
 
         /// <summary>Clumps in the field (each clump is three blades).</summary>
         public int Blades { get; private set; }
@@ -230,13 +240,6 @@ namespace FFXU.Runtime.Looks.Foliage
                 var group = _groups[i];
                 var list = lists[i];
                 group.Start = all.Count; group.Count = list.Count;
-                if (list.Count > 0)
-                {
-                    var bounds = new Bounds(list[0].Position, Vector3.zero);
-                    foreach (var b in list) bounds.Encapsulate(b.Position);
-                    bounds.Expand(BoundsPad * 2);
-                    group.Bounds = bounds;
-                }
                 all.AddRange(list);
             }
             _groups.RemoveAll(g => g.Count == 0);
@@ -324,14 +327,12 @@ namespace FFXU.Runtime.Looks.Foliage
                 var list = lists[i];
                 if (list.Count == 0) continue;
                 int start = result.AllBlades.Count;
-                var bounds = new Bounds(list[0].Position, Vector3.zero);
-                for (int k = 0; k < list.Count; k++) bounds.Encapsulate(list[k].Position);
-                bounds.Expand(BoundsPad * 2);
                 result.AllBlades.AddRange(list);
-                result.Groups.Add((groupMeta[i].MaterialIndex, start, list.Count, groupMeta[i].Layer, groupMeta[i].RenderingLayers, bounds));
+                result.Groups.Add((groupMeta[i].MaterialIndex, start, list.Count, groupMeta[i].Layer, groupMeta[i].RenderingLayers));
             }
             int step = Mathf.Max(1, result.AllBlades.Count / 2048);
             for (int i = 0; i < result.AllBlades.Count; i += step) result.Samples.Add(result.AllBlades[i].Position);
+            foreach (var g in result.Groups) result.Cells.Add(result.AllBlades, g.Start, g.Count, BladeVertices, b => b.Position, Reach);
             result.BuildMilliseconds = (float)clock.Elapsed.TotalMilliseconds;
             return result;
         }
@@ -359,9 +360,9 @@ namespace FFXU.Runtime.Looks.Foliage
                     Count = g.Count,
                     Layer = g.Layer,
                     RenderingLayers = g.RenderingLayers,
-                    Bounds = g.Bounds,
                 });
             }
+            _cells = data.Cells;
             Blades = data.AllBlades.Count;
             if (Blades > 0 && _material != null)
             {
@@ -375,6 +376,7 @@ namespace FFXU.Runtime.Looks.Foliage
         {
             _buffer?.Release();
             _buffer = null;
+            _cells = null;
             _groups.Clear();
             Samples.Clear();
             Parts.Clear();
@@ -397,7 +399,6 @@ namespace FFXU.Runtime.Looks.Foliage
                 if (source == null) continue;
                 var block = group.Block;
                 block.SetBuffer(BladesId, _buffer);
-                block.SetInteger(InstanceBaseId, group.Start);
                 block.SetFloat(MaxDistanceId, Mathf.Max(MaxDistance, 1));
                 var tex = source.HasProperty(TexId) ? source.GetTexture(TexId) : null;
                 block.SetTexture(TexId, tex != null ? tex : Texture2D.whiteTexture);
@@ -429,6 +430,12 @@ namespace FFXU.Runtime.Looks.Foliage
         {
             if (camera == null || camera != _camera || _drawFrame != Time.frameCount || _buffer == null || Blades == 0) return;
             if (camera != _cameraDataOf) { _cameraDataOf = camera; _cameraData = camera.GetUniversalAdditionalCameraData(); }
+            _view.Set(camera);
+            foreach (var group in _groups)
+            {
+                group.FirstRun = _view.Runs.Count;
+                group.Runs = group.Source != null ? _view.Find(_cells, group.Start, group.Count, Mathf.Max(MaxDistance, 1)) : 0;
+            }
             _pass ??= new Pass(this);
             _cameraData?.scriptableRenderer?.EnqueuePass(_pass);
             // lane B143: SSAO reads the prepass's normals, so the grass draws into it too (and into its depth)
@@ -448,9 +455,7 @@ namespace FFXU.Runtime.Looks.Foliage
             int pass = _material.FindPass("DepthNormals");
             if (pass < 0) return;
             PrepassFrames++;
-            foreach (var group in _groups)
-                if (group.Source != null && group.Count > 0)
-                    cmd.DrawMeshInstancedProcedural(_blade, 0, _material, pass, group.Count, group.Block);
+            foreach (var group in _groups) _view.Draw(cmd, _blade, _material, pass, group.Block, group.FirstRun, group.Runs);
         }
 
         private sealed class Prepass : Looks.AmbientOcclusion.DepthNormalsPrepassPass
@@ -465,9 +470,7 @@ namespace FFXU.Runtime.Looks.Foliage
         {
             if (_buffer == null || _material == null) return;
             PassFrames++;
-            foreach (var group in _groups)
-                if (group.Source != null && group.Count > 0)
-                    cmd.DrawMeshInstancedProcedural(_blade, 0, _material, 0, group.Count, group.Block);
+            foreach (var group in _groups) _view.Draw(cmd, _blade, _material, 0, group.Block, group.FirstRun, group.Runs);
         }
 
         /// <summary>After the opaque surfaces, before the game's blended layers: the grass writes depth like the ground.</summary>

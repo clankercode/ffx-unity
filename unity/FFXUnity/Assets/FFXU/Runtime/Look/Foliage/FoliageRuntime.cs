@@ -408,6 +408,9 @@ namespace FFXU.Runtime.Looks.Foliage
         public static double CurrentClock(double fallback) =>
             Instance is { } f && f._clockFrame >= Time.frameCount - 1 ? f._clock : fallback % 1024.0;
 
+        /// <summary>Lane grass-cull: a check holds the wind at this clock (seconds), so two runs' pictures compare.</summary>
+        internal double? HeldClock;
+
         private long _lastUpdate = -1;
         private float _lastAlpha;
         private static readonly int WindId = Shader.PropertyToID("_FoliageWind"), WindCalmId = Shader.PropertyToID("_FoliageWindCalm"),
@@ -1739,6 +1742,7 @@ namespace FFXU.Runtime.Looks.Foliage
                 }
                 _lastUpdate = update; _lastAlpha = alpha;
             }
+            if (HeldClock is { } held) _clock = held;
             _clock %= 1024.0;
             _clockFrame = Time.frameCount;
             float rad = WindAngle * Mathf.Deg2Rad;

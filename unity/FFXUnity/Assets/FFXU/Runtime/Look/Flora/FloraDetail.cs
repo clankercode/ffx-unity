@@ -24,8 +24,14 @@ namespace FFXU.Runtime.Looks.Flora
         }
 
         internal const int Stride = 48;
+        /// <summary>The meshes' vertices, by kind (<see cref="WildflowerMesh"/>, <see cref="SeedHeadMesh"/>, <see cref="FallenLeafMesh"/>).</summary>
+        internal static readonly int[] Vertices = { 24, 18, 4 };
+
+        /// <summary>How far a piece can be drawn from its place along any axis: its mesh's size and its sway (a fallen leaf's
+        /// twitch), in step with <c>DetailVert</c>.</summary>
+        internal static float Reach(DetailItem b) => b.Kind < .5f ? b.Scale * (3.4f + 1.3f * PlantCells.Sway)
+            : b.Kind < 1.5f ? b.Scale * (4.1f + 1.7f * PlantCells.Sway) : b.Scale * .7f + .5f;
         private static readonly int ItemsId = Shader.PropertyToID("_FloraDetail");
-        private static readonly int BaseId = Shader.PropertyToID("_InstanceBase");
         private static readonly int MaxDistId = Shader.PropertyToID("_MaxDistance");
         private static readonly int TexId = Shader.PropertyToID("_Tex");
         private static readonly int MaterialColourId = Shader.PropertyToID("_MaterialColour");
@@ -45,6 +51,7 @@ namespace FFXU.Runtime.Looks.Flora
         private readonly List<GroundGroup> _groups = new List<GroundGroup>();
         private readonly MaterialPropertyBlock _leafBlock = new MaterialPropertyBlock();
         private GraphicsBuffer? _buffer;
+        private PlantCells? _cells;
         private int _leafStart, _leafCount;
 
         public int Flowers { get; private set; }
@@ -162,6 +169,7 @@ namespace FFXU.Runtime.Looks.Flora
             public readonly List<DetailItem> AllItems = new List<DetailItem>();
             public readonly List<(int MaterialIndex, int FlowerStart, int FlowerCount, int SeedStart, int SeedCount)> Groups = new();
             public int Flowers, SeedHeads, LeafStart, LeafCount;
+            public readonly PlantCells Cells = new PlantCells();
         }
 
         /// <summary>Lane B83/B179: thread-safe worker computation of wildflowers, seed heads, and fallen leaves.</summary>
@@ -221,6 +229,8 @@ namespace FFXU.Runtime.Looks.Flora
                     int sStart = result.AllItems.Count; result.AllItems.AddRange(sd);
                     result.Flowers += fl.Count; result.SeedHeads += sd.Count;
                     result.Groups.Add((matIdx, fStart, fl.Count, sStart, sd.Count));
+                    result.Cells.Add(result.AllItems, fStart, fl.Count, Vertices[0], b => b.Position, Reach);
+                    result.Cells.Add(result.AllItems, sStart, sd.Count, Vertices[1], b => b.Position, Reach);
                 }
             }
 
@@ -231,6 +241,7 @@ namespace FFXU.Runtime.Looks.Flora
                 ScatterFallenLeavesExtracted(leafParts, treeCanopies, onGround, waterLevel, skipPlantMatIndices, leaves, 2400);
                 result.LeafCount = leaves.Count;
                 result.AllItems.AddRange(leaves);
+                result.Cells.Add(result.AllItems, result.LeafStart, result.LeafCount, Vertices[2], b => b.Position, Reach);
             }
             return result;
         }
@@ -336,6 +347,7 @@ namespace FFXU.Runtime.Looks.Flora
             SeedHeads = data.SeedHeads;
             _leafStart = data.LeafStart;
             _leafCount = data.LeafCount;
+            _cells = data.Cells;
             if (_material != null)
             {
                 _buffer = new GraphicsBuffer(GraphicsBuffer.Target.Structured, data.AllItems.Count, Stride) { name = "FloraDetail" };
@@ -535,37 +547,36 @@ namespace FFXU.Runtime.Looks.Flora
         public void QueueDraws(FloraDrawPass pass)
         {
             if (_buffer == null || _material == null || Total == 0) return;
+            float far = Mathf.Max(MaxDistance, 1f);
             foreach (var g in _groups)
             {
                 if (g.Source == null) continue;
                 if (g.FlowerCount > 0)
                 {
-                    SetupGroundBlock(g.FlowerBlock, g.Source, g.FlowerStart);
-                    pass.Add(_flowerMesh, _material, g.FlowerCount, g.FlowerBlock);
+                    SetupGroundBlock(g.FlowerBlock, g.Source);
+                    pass.Add(_flowerMesh, _material, _cells, g.FlowerStart, g.FlowerCount, far, g.FlowerBlock);
                 }
                 if (g.SeedCount > 0)
                 {
-                    SetupGroundBlock(g.SeedBlock, g.Source, g.SeedStart);
-                    pass.Add(_seedMesh, _material, g.SeedCount, g.SeedBlock);
+                    SetupGroundBlock(g.SeedBlock, g.Source);
+                    pass.Add(_seedMesh, _material, _cells, g.SeedStart, g.SeedCount, far, g.SeedBlock);
                 }
             }
             if (_leafCount > 0)
             {
                 _leafBlock.SetBuffer(ItemsId, _buffer);
-                _leafBlock.SetInteger(BaseId, _leafStart);
-                _leafBlock.SetFloat(MaxDistId, Mathf.Max(MaxDistance, 1f));
+                _leafBlock.SetFloat(MaxDistId, far);
                 _leafBlock.SetTexture(TexId, Texture2D.whiteTexture);
                 _leafBlock.SetVector(MaterialColourId, Vector4.one);
                 _leafBlock.SetFloat(FogEffectId, 1f);
                 _leafBlock.SetFloat(UseMaskId, 0f);
-                pass.Add(_leafMesh, _material, _leafCount, _leafBlock);
+                pass.Add(_leafMesh, _material, _cells, _leafStart, _leafCount, far, _leafBlock);
             }
         }
 
-        private void SetupGroundBlock(MaterialPropertyBlock block, Material source, int start)
+        private void SetupGroundBlock(MaterialPropertyBlock block, Material source)
         {
             block.SetBuffer(ItemsId, _buffer);
-            block.SetInteger(BaseId, start);
             block.SetFloat(MaxDistId, Mathf.Max(MaxDistance, 1f));
             var tex = source.HasProperty(TexId) ? source.GetTexture(TexId) : null;
             block.SetTexture(TexId, tex != null ? tex : Texture2D.whiteTexture);
@@ -579,6 +590,7 @@ namespace FFXU.Runtime.Looks.Flora
         {
             _buffer?.Release();
             _buffer = null;
+            _cells = null;
             _groups.Clear();
             Flowers = SeedHeads = _leafCount = 0;
         }

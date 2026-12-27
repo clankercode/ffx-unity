@@ -24,8 +24,14 @@ namespace FFXU.Runtime.Looks.Flora
         }
 
         internal const int Stride = 48;
+        /// <summary>The meshes' vertices, by kind (<see cref="BushClusterMesh"/>, <see cref="FullFernMesh"/>, <see cref="TallGrassClumpMesh"/>).</summary>
+        internal static readonly int[] Vertices = { 72, 80, 84 };
+
+        /// <summary>How far a plant can be drawn from its place along any axis: its mesh's size (1.4 at scale 1, at most) and
+        /// its sway, in step with <c>BushVert</c>.</summary>
+        internal static float Reach(Anchor b) => 1.4f * Mathf.Max(b.Scale.x, b.Scale.y) + PlantCells.Sway
+            * (b.Kind >= 1.5f ? Mathf.Clamp(b.Scale.y * .16f, .35f, 1.65f) : Mathf.Clamp(b.Scale.y * .09f, .3f, 1.35f));
         private static readonly int AnchorsId = Shader.PropertyToID("_FloraBushes");
-        private static readonly int BaseId = Shader.PropertyToID("_InstanceBase");
         private static readonly int MaxDistId = Shader.PropertyToID("_MaxDistance");
         private static readonly int AtlasId = Shader.PropertyToID("_FloraAtlas");
         private static readonly int AlphaToMaskId = Shader.PropertyToID("_AlphaToMask");
@@ -34,6 +40,7 @@ namespace FFXU.Runtime.Looks.Flora
         private readonly Mesh _bushMesh, _fernMesh, _grassMesh;
         private bool _atlasBound;
         private GraphicsBuffer? _buffer;
+        private PlantCells? _cells;
         private readonly MaterialPropertyBlock _bushBlock = new MaterialPropertyBlock();
         private readonly MaterialPropertyBlock _fernBlock = new MaterialPropertyBlock();
         private readonly MaterialPropertyBlock _grassBlock = new MaterialPropertyBlock();
@@ -78,6 +85,7 @@ namespace FFXU.Runtime.Looks.Flora
         {
             public readonly List<Anchor> AllAnchors = new List<Anchor>();
             public int BushStart, BushCount, FernStart, FernCount, GrassStart, GrassCount;
+            public readonly PlantCells Cells = new PlantCells();
         }
 
         /// <summary>Lane B83/B100/B179: thread-safe worker computation of biome-appropriate grounded bush, fern, or tall-grass anchors.</summary>
@@ -146,6 +154,9 @@ namespace FFXU.Runtime.Looks.Flora
             result.AllAnchors.AddRange(ferns);
             result.GrassStart = result.AllAnchors.Count; result.GrassCount = grassClumps.Count;
             result.AllAnchors.AddRange(grassClumps);
+            result.Cells.Add(result.AllAnchors, result.BushStart, result.BushCount, Vertices[0], b => b.Position, Reach);
+            result.Cells.Add(result.AllAnchors, result.FernStart, result.FernCount, Vertices[1], b => b.Position, Reach);
+            result.Cells.Add(result.AllAnchors, result.GrassStart, result.GrassCount, Vertices[2], b => b.Position, Reach);
             return result;
         }
 
@@ -157,6 +168,7 @@ namespace FFXU.Runtime.Looks.Flora
             _bushStart = data.BushStart; _bushCount = data.BushCount;
             _fernStart = data.FernStart; _fernCount = data.FernCount;
             _grassStart = data.GrassStart; _grassCount = data.GrassCount;
+            _cells = data.Cells;
             if (_material != null)
             {
                 EnsureAtlas();
@@ -168,26 +180,24 @@ namespace FFXU.Runtime.Looks.Flora
         public void QueueDraws(FloraDrawPass pass)
         {
             if (_buffer == null || _material == null || Total == 0) return;
+            float far = Mathf.Max(MaxDistance, 1f);
             if (_bushCount > 0)
             {
                 _bushBlock.SetBuffer(AnchorsId, _buffer);
-                _bushBlock.SetInteger(BaseId, _bushStart);
-                _bushBlock.SetFloat(MaxDistId, Mathf.Max(MaxDistance, 1f));
-                pass.Add(_bushMesh, _material, _bushCount, _bushBlock);
+                _bushBlock.SetFloat(MaxDistId, far);
+                pass.Add(_bushMesh, _material, _cells, _bushStart, _bushCount, far, _bushBlock);
             }
             if (_fernCount > 0)
             {
                 _fernBlock.SetBuffer(AnchorsId, _buffer);
-                _fernBlock.SetInteger(BaseId, _fernStart);
-                _fernBlock.SetFloat(MaxDistId, Mathf.Max(MaxDistance, 1f));
-                pass.Add(_fernMesh, _material, _fernCount, _fernBlock);
+                _fernBlock.SetFloat(MaxDistId, far);
+                pass.Add(_fernMesh, _material, _cells, _fernStart, _fernCount, far, _fernBlock);
             }
             if (_grassCount > 0)
             {
                 _grassBlock.SetBuffer(AnchorsId, _buffer);
-                _grassBlock.SetInteger(BaseId, _grassStart);
-                _grassBlock.SetFloat(MaxDistId, Mathf.Max(MaxDistance, 1f));
-                pass.Add(_grassMesh, _material, _grassCount, _grassBlock);
+                _grassBlock.SetFloat(MaxDistId, far);
+                pass.Add(_grassMesh, _material, _cells, _grassStart, _grassCount, far, _grassBlock);
             }
         }
 
@@ -195,6 +205,7 @@ namespace FFXU.Runtime.Looks.Flora
         {
             _buffer?.Release();
             _buffer = null;
+            _cells = null;
             _bushCount = _fernCount = _grassCount = 0;
         }
 
