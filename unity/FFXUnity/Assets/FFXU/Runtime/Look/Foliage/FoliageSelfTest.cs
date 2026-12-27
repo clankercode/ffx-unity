@@ -381,6 +381,17 @@ namespace FFXU.Runtime.Looks.Foliage
             Debug.Log("ffx foliage check:" + line);
         }
 
+        /// <summary>Pixels that are not exactly the same; -1 when a picture is missing.</summary>
+        private static long Unequal(Texture2D? first, Texture2D? second)
+        {
+            if (first == null || second == null) return -1;
+            var a = first.GetPixels32(); var b = second.GetPixels32();
+            if (a.Length != b.Length) return -1;
+            long differ = 0;
+            for (int i = 0; i < a.Length; i++) if (a[i].r != b[i].r || a[i].g != b[i].g || a[i].b != b[i].b) differ++;
+            return differ;
+        }
+
         private static long DiffPixels(Texture2D? first, Texture2D? second)
         {
             if (first == null || second == null) return 0;
@@ -1309,7 +1320,8 @@ namespace FFXU.Runtime.Looks.Foliage
         /// the thickest of the planted ground to where most of it lies, and one from the same eye to where least of it
         /// does (<see cref="AlongAndAway"/>); each with ambient occlusion on and off (on, the plants draw a second time in
         /// the depth-normals prepass). First a held picture of each at one wind clock, then <paramref name="seconds"/> s of
-        /// each with the game running, uncapped, in two rounds.
+        /// each with the game running, uncapped, in two rounds, with only the plants in view drawn ("seen") and with every
+        /// plant ("all", as before lane grass-cull).
         /// </summary>
         private IEnumerator ViewCost(GameHost host, FoliageRuntime foliage, string name, int seconds)
         {
@@ -1335,7 +1347,32 @@ namespace FFXU.Runtime.Looks.Foliage
                 {
                     holder.Hold = view;
                     for (int i = 0; i < 6; i++) yield return null;
-                    yield return Shot(Path.Combine(_dir, $"{name}-view-{tag}-ao-{(ao ? "on" : "off")}.png"), t => Destroy(t));
+                    string shot = $"{name}-view-{tag}-ao-{(ao ? "on" : "off")}";
+                    // the same held frame by turns with the plants the camera sees and with every plant: a few pixels of some
+                    // rooms change by themselves from frame to frame, so each kind is taken three times
+                    var seen = new Texture2D?[3];
+                    var all = new Texture2D?[3];
+                    for (int turn = 0; turn < 3; turn++)
+                    {
+                        int slot = turn;
+                        PlantView.DrawAll = false;
+                        yield return null;
+                        yield return Shot(Path.Combine(_dir, shot + (turn == 0 ? ".png" : $"-{turn + 1}.png")), t => seen[slot] = t);
+                        PlantView.DrawAll = true;
+                        yield return null;
+                        yield return Shot(Path.Combine(_dir, $"{shot}-all{(turn == 0 ? "" : $"-{turn + 1}")}.png"), t => all[slot] = t);
+                    }
+                    PlantView.DrawAll = false;
+                    long between = long.MaxValue, among = long.MaxValue;
+                    for (int i = 0; i < 3; i++)
+                        for (int k = 0; k < 3; k++)
+                        {
+                            between = Math.Min(between, Unequal(seen[i], all[k]));
+                            if (i < k) among = Math.Min(among, Math.Min(Unequal(seen[i], seen[k]), Unequal(all[i], all[k])));
+                        }
+                    _report.AppendLine($"  {shot}: {between} pixel(s) differ between the plants in view and every plant drawn (closest of 3 x 3; {among} between two pictures of one kind)");
+                    foreach (var t in seen) if (t != null) Destroy(t);
+                    foreach (var t in all) if (t != null) Destroy(t);
                 }
             }
             foliage.HeldClock = null;
@@ -1354,14 +1391,19 @@ namespace FFXU.Runtime.Looks.Foliage
                         foreach (var (tag, view) in views)
                         {
                             holder.Hold = view;
-                            string key = $"{tag,-6} ao {(ao ? "on " : "off")}";
-                            if (!work.TryGetValue(key, out var w)) work[key] = w = new FrameWork();
-                            double until = Time.realtimeSinceStartupAsDouble + seconds;
-                            for (int n = -30; Time.realtimeSinceStartupAsDouble < until; n++)
+                            foreach (bool every in new[] { false, true })
                             {
-                                yield return null;
-                                if (n >= 0) recorders.Take(w);
+                                PlantView.DrawAll = every;
+                                string key = $"{tag,-6} ao {(ao ? "on " : "off")} {(every ? "all " : "seen")}";
+                                if (!work.TryGetValue(key, out var w)) work[key] = w = new FrameWork();
+                                double until = Time.realtimeSinceStartupAsDouble + seconds;
+                                for (int n = -30; Time.realtimeSinceStartupAsDouble < until; n++)
+                                {
+                                    yield return null;
+                                    if (n >= 0) recorders.Take(w);
+                                }
                             }
+                            PlantView.DrawAll = false;
                         }
                     }
             AmbientOcclusion.AmbientOcclusionRuntime.SetOverride(null);

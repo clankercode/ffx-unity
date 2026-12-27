@@ -225,6 +225,22 @@ namespace FFXU.Runtime.Looks.Flora
             public int FogMaterialIndex = -1;
             /// <summary>The worker's estimate before the cap, and the rate scale the cap asked for (the log).</summary>
             public float Expected, CapScale = 1f;
+            public readonly PlantCells Cells = new PlantCells();
+        }
+
+        /// <summary>The pieces' vertices, by kind (<see cref="Piece"/>).</summary>
+        internal static readonly int[] PieceVertices = { 72, 72, 54, 108, 24 };
+        /// <summary>The pieces' furthest vertex from their place along any axis at scale 1, whatever their turn, by kind.</summary>
+        private static readonly float[] PieceSize = { 3.5f, 10.1f, 2.9f, 4.9f, .7f };
+
+        /// <summary>How far a piece can be drawn from its place along any axis: its size and its sway (a mote's drift), in
+        /// step with <c>CrystalVert</c>.</summary>
+        internal static float Reach(Item b)
+        {
+            int kind = Mathf.Clamp((int)(b.Kind + .5f), 0, Kinds - 1);
+            float size = b.Scale * PieceSize[kind];
+            return kind == Mote ? size + 1.3f * b.Extra.x + b.Extra.y
+                : kind == Shard ? size : size + b.Scale * (kind == Cover ? .35f : .55f) * PlantCells.Sway;
         }
 
         /// <summary>A piece's mesh: colour r = bend weight (0 rooted .. 1 free tip), g = ambient occlusion, b = own glow;
@@ -591,6 +607,7 @@ namespace FFXU.Runtime.Looks.Flora
                     });
                 }
             }
+            foreach (var g in result.Groups) result.Cells.Add(result.AllItems, g.Start, g.Count, PieceVertices[g.Kind], b => b.Position, Reach);
             int best = 0;
             foreach (var kv in perMaterial)
                 if (kv.Value > best || (kv.Value == best && kv.Key < result.FogMaterialIndex)) { best = kv.Value; result.FogMaterialIndex = kv.Key; }
@@ -965,7 +982,6 @@ namespace FFXU.Runtime.Looks.Flora
         // ---- the GPU side ---------------------------------------------------------------------------------------------
 
         private static readonly int ItemsId = Shader.PropertyToID("_CrystalItems");
-        private static readonly int BaseId = Shader.PropertyToID("_InstanceBase");
         private static readonly int MaxDistId = Shader.PropertyToID("_MaxDistance");
         private static readonly int FogEffectId = Shader.PropertyToID("_FogEffect");
         private static readonly int TexId = Shader.PropertyToID("_Tex");
@@ -991,6 +1007,7 @@ namespace FFXU.Runtime.Looks.Flora
         private readonly Stack<Draw> _spare = new Stack<Draw>();
         private readonly int[] _count = new int[Kinds];
         private GraphicsBuffer? _buffer;
+        private PlantCells? _cells;
         private float _fog = 1f;
 
         public float MaxDistance { get; set; } = 720f;
@@ -1051,6 +1068,7 @@ namespace FFXU.Runtime.Looks.Flora
             }
             _buffer = new GraphicsBuffer(GraphicsBuffer.Target.Structured, data.AllItems.Count, Stride) { name = "FloraCrystal" };
             _buffer.SetData(data.AllItems);
+            _cells = data.Cells;
         }
 
         public void QueueDraws(FloraDrawPass pass)
@@ -1063,8 +1081,8 @@ namespace FFXU.Runtime.Looks.Flora
                 if (d.Count <= 0 || mesh == null) continue;
                 var block = d.Block;
                 block.SetBuffer(ItemsId, _buffer);
-                block.SetInteger(BaseId, d.Start);
-                block.SetFloat(MaxDistId, Mathf.Max(MaxDistance, 1f));
+                float far = Mathf.Max(MaxDistance, 1f);
+                block.SetFloat(MaxDistId, far);
                 block.SetFloat(FogEffectId, _fog);
                 block.SetVector(SkinMeanId, d.Mean);
                 block.SetVector(SkinGlowId, d.Glow);
@@ -1079,7 +1097,7 @@ namespace FFXU.Runtime.Looks.Flora
                 block.SetVector(UvOffsetId, src != null && src.IsKeywordEnabled("FFX_UV_SCROLL") && src.HasProperty(UvOffsetId)
                     ? src.GetVector(UvOffsetId) : Vector4.zero);
                 block.SetVector(EmissivenessId, src != null && src.HasProperty(EmissivenessId) ? src.GetVector(EmissivenessId) : Vector4.zero);
-                pass.Add(mesh, _material, d.Count, block);
+                pass.Add(mesh, _material, _cells, d.Start, d.Count, far, block);
             }
         }
 
@@ -1087,6 +1105,7 @@ namespace FFXU.Runtime.Looks.Flora
         {
             _buffer?.Release();
             _buffer = null;
+            _cells = null;
             Total = 0;
             TexturedCount = 0;
             foreach (var d in _draws) { d.Source = null; _spare.Push(d); }

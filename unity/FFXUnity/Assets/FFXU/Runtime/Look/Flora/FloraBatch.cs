@@ -219,9 +219,14 @@ namespace FFXU.Runtime.Looks.Flora
     {
         public Mesh Mesh;
         public Material Material;
-        public int Count;
+        /// <summary>The plants: a range of the layer's instance buffer, its cells, and where its shader fades them out.</summary>
+        public PlantCells? Cells;
+        public int Start, Count;
+        public float MaxDistance;
         public MaterialPropertyBlock Block;
         public bool NonInstanced;
+        /// <summary>What the camera sees of them (<see cref="PlantView.Runs"/>).</summary>
+        public int FirstRun, Runs;
     }
 
     /// <summary>
@@ -238,6 +243,7 @@ namespace FFXU.Runtime.Looks.Flora
         private int _drawFrame = -1;
         private Pass? _pass;
         private Prepass? _prepass;
+        private readonly PlantView _view = new PlantView();
         private readonly Action<ScriptableRenderContext, Camera> _enqueue;
 
         public int PassFrames { get; private set; }
@@ -251,10 +257,14 @@ namespace FFXU.Runtime.Looks.Flora
             _calls.Clear();
         }
 
-        public void Add(Mesh mesh, Material material, int count, MaterialPropertyBlock block)
+        /// <summary>Queues a range of a layer's instance buffer; the camera draws what it sees of it (lane grass-cull).</summary>
+        public void Add(Mesh mesh, Material material, PlantCells? cells, int start, int count, float maxDistance, MaterialPropertyBlock block)
         {
             if (mesh == null || material == null || count <= 0) return;
-            _calls.Add(new FloraDrawCall { Mesh = mesh, Material = material, Count = count, Block = block });
+            _calls.Add(new FloraDrawCall
+            {
+                Mesh = mesh, Material = material, Cells = cells, Start = start, Count = count, MaxDistance = maxDistance, Block = block,
+            });
         }
 
         public void AddMesh(Mesh mesh, Material material, MaterialPropertyBlock block)
@@ -274,6 +284,15 @@ namespace FFXU.Runtime.Looks.Flora
         {
             if (camera == null || camera != _camera || _drawFrame != Time.frameCount || _calls.Count == 0) return;
             if (camera != _cameraDataOf) { _cameraDataOf = camera; _cameraData = camera.GetUniversalAdditionalCameraData(); }
+            _view.Set(camera);
+            for (int i = 0; i < _calls.Count; i++)
+            {
+                var c = _calls[i];
+                if (c.NonInstanced) continue;
+                c.FirstRun = _view.Runs.Count;
+                c.Runs = _view.Find(c.Cells, c.Start, c.Count, c.MaxDistance);
+                _calls[i] = c;
+            }
             _pass ??= new Pass(this);
             _cameraData?.scriptableRenderer?.EnqueuePass(_pass);
             // lane B143: SSAO reads the prepass's normals, so the flora draws into it too (and into its depth)
@@ -299,7 +318,7 @@ namespace FFXU.Runtime.Looks.Flora
                 if (c.NonInstanced)
                     cmd.DrawMesh(c.Mesh, Matrix4x4.identity, c.Material, 0, pass, c.Block);
                 else
-                    cmd.DrawMeshInstancedProcedural(c.Mesh, 0, c.Material, pass, c.Count, c.Block);
+                    _view.Draw(cmd, c.Mesh, c.Material, pass, c.Block, c.FirstRun, c.Runs);
             }
         }
 
@@ -321,7 +340,7 @@ namespace FFXU.Runtime.Looks.Flora
                 if (c.NonInstanced)
                     cmd.DrawMesh(c.Mesh, Matrix4x4.identity, c.Material, 0, 0, c.Block);
                 else
-                    cmd.DrawMeshInstancedProcedural(c.Mesh, 0, c.Material, 0, c.Count, c.Block);
+                    _view.Draw(cmd, c.Mesh, c.Material, 0, c.Block, c.FirstRun, c.Runs);
             }
         }
 

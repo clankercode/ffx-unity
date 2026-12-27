@@ -206,10 +206,13 @@ namespace FFXU.Tests.EditMode
                 }
             }
             Assert.That(files, Is.GreaterThan(10), "the scan covered the flora and foliage sources");
+            // lane grass-cull: both draw through PlantView, what the camera sees of the buffer
+            string view = File.ReadAllText(Path.Combine(flora, "PlantCells.cs"));
+            StringAssert.Contains("DrawMeshInstancedProcedural", view, "plant draws are GPU-instanced, not collidable objects");
             string batch = File.ReadAllText(Path.Combine(flora, "FloraBatch.cs"));
-            StringAssert.Contains("DrawMeshInstancedProcedural", batch, "flora draws are GPU-instanced, not collidable objects");
+            StringAssert.Contains("_view.Draw(cmd,", batch, "the flora draws through it");
             string grass = File.ReadAllText(Path.Combine(foliage, "FoliageGrass.cs"));
-            StringAssert.Contains("DrawMeshInstancedProcedural", grass, "grass draws are GPU-instanced, not collidable objects");
+            StringAssert.Contains("_view.Draw(cmd,", grass, "and so does the grass");
         }
 
         [Test]
