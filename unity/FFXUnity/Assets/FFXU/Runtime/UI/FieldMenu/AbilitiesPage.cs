@@ -797,6 +797,7 @@ namespace FFXU.Runtime.UI.FieldMenu
             });
         }
 
+        // Held, not only pressed this frame (review of lane B152): the driver sends no tap while the player holds a key.
         private static bool PlayerActedThisFrame()
         {
             if (PcMenuRouting.MouseBack) return true;

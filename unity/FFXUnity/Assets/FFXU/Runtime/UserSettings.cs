@@ -27,8 +27,26 @@ namespace FFXU.Runtime
         {
             _current = null;
             _automated = null;
+            _holdsFile = null;
+            _held = null;
         }
 #endif
+
+        /// <summary>
+        /// Whether <see cref="Save"/> keeps the settings in memory, where <see cref="Load"/> finds them, and leaves
+        /// settings.json alone. So it is in a check (<see cref="SelfTestRates.IsCheckRun"/>) without a <c>--data-dir</c> of its own: it
+        /// steps rows, switches the look and opens pages, each of which saves, and on the player's profile that stayed
+        /// behind (the slider check's relay address). Nothing is put back at the end, so a crash or a kill leaves
+        /// nothing either. A self-test that must not change its own data folder sets it.
+        /// </summary>
+        internal static bool HoldsFile
+        {
+            get => _holdsFile ??= HoldsFileFor(Environment.GetCommandLineArgs());
+            set => _holdsFile = value;
+        }
+        private static bool? _holdsFile;
+        private static string _held;
+        internal static bool HoldsFileFor(string[] args) => SelfTestRates.IsCheckRun(args) && GameSettings.FindArg(args, "data-dir") == null;
 
         internal static UserSettings Effective() => Current.WithOverrides(GameSettings.Arg, GameSettings.Flag, Automated);
 
@@ -41,7 +59,6 @@ namespace FFXU.Runtime
         internal static bool IsAutomated(string[] args, int devsave) => Boot.IsSelfEnding(args) || devsave > 0;
         internal static readonly int[] FrameLimits = { 30, 60, 90, 120, 144, 160, 240, -1 };
         internal static readonly int[] UnfocusedFrameLimits = { 15, 30, 60, 90, -1 };
-        internal static readonly string[] VoiceLanguages = { "", "en", "jp" };
         private static readonly int[] LegacyCaps = { 30, 60, 90, 120, 144, 160, 240, -1 };
         private static readonly double[] LegacySpeeds = { 0.5, 1, 2, 4 };
 
@@ -112,7 +129,7 @@ namespace FFXU.Runtime
         // everything pauses. Command line: --esc-music=play|pause.
         public bool PauseMusicInEscMenu;
         public double Speed = 1;
-        public string TextLanguage = "", VoiceLanguage = "";
+        public string TextLanguage = "";
         public int[] Keys = Array.Empty<int>(), PadButtons = Array.Empty<int>();
         // lane B54 (controls-extra): FFXU's own keys rebound on Settings › Controls (FfxuKeys); only the changed ones
         public FfxuKeyBinding[] FfxuKeyBindings = Array.Empty<FfxuKeyBinding>();
@@ -433,7 +450,7 @@ namespace FFXU.Runtime
             string legacyPath = Path.Combine(directory, "ui-settings.json");
             try
             {
-                if (File.Exists(path))
+                if (_held != null || File.Exists(path))
                 {
                     settings.AntiAliasingVersion = 0;
                     settings.MovieFrameGenVersion = 0;
@@ -442,7 +459,7 @@ namespace FFXU.Runtime
                     settings.SubtitleNameStyleVersion = 0;
                     settings.UnderwaterVersion = 0;
                     settings.ModDefaultsVersion = 0;
-                    JsonUtility.FromJsonOverwrite(File.ReadAllText(path), settings);
+                    JsonUtility.FromJsonOverwrite(_held ?? File.ReadAllText(path), settings);
                     if (settings.AntiAliasingVersion < 1)
                     {
                         // lane B63: the row did nothing before, so a saved value was never a choice.
@@ -517,6 +534,12 @@ namespace FFXU.Runtime
             GuardTestSave(directory);
 #endif
             Clamp();
+            if (HoldsFile)
+            {
+                if (_held == null) Debug.Log("ffx: settings: this check's changes stay in memory, settings.json is not written");
+                _held = JsonUtility.ToJson(this, true);
+                return;
+            }
             Directory.CreateDirectory(directory);
             string path = Path.Combine(directory, "settings.json");
             string temporary = path + ".tmp";
@@ -557,7 +580,6 @@ namespace FFXU.Runtime
             run.AllowNetworkMods = AllowNetworkMods || flag("allow-network-mods"); // lane B595
             run.Speed = Number(arg("speed"), Speed);
             run.TextLanguage = LanguageOverride(arg("language"), TextLanguage, GameSettings.GameLanguages);
-            run.VoiceLanguage = LanguageOverride(arg("voice-language"), VoiceLanguage, VoiceLanguages);
             run.FrameLimit = Integer(arg("frame-limit"), FrameLimit);
             run.RenderScale = (float)Number(arg("render-scale"), RenderScale);
             run.Master = flag("mute") ? 0 : (float)Number(arg("master-volume"), Master);
@@ -676,7 +698,6 @@ namespace FFXU.Runtime
             AutosaveIndicator = (int)UI.AutosaveChocobo.ClampMode(AutosaveIndicator);
             AirshipMapScreen = (int)AirshipMap.AirshipMapChoice.Clamp(AirshipMapScreen);
             TextLanguage = LanguageOverride(TextLanguage, "", GameSettings.GameLanguages);
-            VoiceLanguage = LanguageOverride(VoiceLanguage, "", VoiceLanguages);
             YunaModel = Looks.ModelDetail.ModelDetailSettings.NormalizeYunaOutfit(YunaModel);
             RikkuModel = Looks.ModelDetail.ModelDetailSettings.NormalizeRikkuOutfit(RikkuModel);
             Keys ??= Array.Empty<int>();

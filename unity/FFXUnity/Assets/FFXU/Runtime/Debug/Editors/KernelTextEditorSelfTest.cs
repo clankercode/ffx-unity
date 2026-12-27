@@ -59,7 +59,8 @@ namespace FFXU.Runtime.DebugTools
             _mode = GameSettings.Arg("selftest-kernel-text-editor") ?? "";
             _expectHeal = GameSettings.Int("kte-expect-heal", -1);
             Say($"start mode={_mode} mods-dir={FileModDiscovery.ResolveModsFolder(GameSettings.Arg)}");
-            if (_mode == "edit") StartCoroutine(RunEdit());
+            if (_mode is "edit" or "revert" && SelfTestEditorMod.NotOurs(SelfTestEditorMod.Folder) is { } theirs) Finish(false, theirs);
+            else if (_mode == "edit") StartCoroutine(RunEdit());
             else if (_mode == "revert") StartCoroutine(RunRevert());
             else if (_mode != "heal") Finish(false, $"unknown mode {_mode}");
         }
@@ -225,6 +226,7 @@ namespace FFXU.Runtime.DebugTools
             Say($"item 0 {potion.Label}: power {power}");
             yield return Shot("01-kernel-potion.png");
             potion.SetDraft("power", newPower);
+            SelfTestEditorMod.Claim(SelfTestEditorMod.Folder);
             if (!kernel.SaveCurrent()) { Finish(false, "kernel save: " + kernel.StatusText); yield break; }
             if (kernel.State.Current is not { } saved || saved.GetLong("power") != newPower || saved.GetOriginalLong("power") != power)
             { Finish(false, "the saved Potion doesn't read its new power beside the original"); yield break; }

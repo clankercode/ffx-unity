@@ -56,7 +56,7 @@ namespace FFXU.Modding
         {
             string mods = Path.Combine(Paths.Data, "selftest-blitz-scorers-editor-mods");
             string stores = Path.Combine(Paths.Data, "selftest-blitz-scorers-editor-stores");
-            foreach (var dir in new[] { _bundled, mods, stores, _shots })
+            foreach (var dir in new[] { _bundled, mods, stores })
                 if (Directory.Exists(dir)) Directory.Delete(dir, true);
             Directory.CreateDirectory(mods);
             Directory.CreateDirectory(_shots);
@@ -255,6 +255,7 @@ namespace FFXU.Modding
             yield return WaitFrames(3);
             yield return new WaitForEndOfFrame();
             string file = Path.Combine(_shots, name + ".png");
+            if (File.Exists(file)) File.Delete(file); // an old picture is not this run's
             ScreenCapture.CaptureScreenshot(file);
             yield return WaitFrames(4);
             Log($"picture {name}: {file}");

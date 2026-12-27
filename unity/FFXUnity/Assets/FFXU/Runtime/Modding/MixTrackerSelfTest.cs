@@ -89,7 +89,9 @@ namespace FFXU.Modding
         {
             foreach (var dir in new[] { _folder, _bundled })
                 if (Directory.Exists(dir)) Directory.Delete(dir, true);
-            if (!keepExistingStore && Directory.Exists(_storeDir)) Directory.Delete(_storeDir, true);
+            // by its own name, not _storeDir: --mix-tracker-store can make that any folder
+            string store = Path.Combine(Paths.Data, "selftest-mix-tracker-stores");
+            if (!keepExistingStore && Directory.Exists(store)) Directory.Delete(store, true);
             Directory.CreateDirectory(_folder);
             Directory.CreateDirectory(_storeDir);
             Directory.CreateDirectory(_shotsDir);
@@ -415,6 +417,7 @@ namespace FFXU.Modding
         {
             yield return new WaitForEndOfFrame();
             string path = Path.Combine(_shotsDir, filename);
+            if (File.Exists(path)) File.Delete(path); // an old picture is not this run's
             ScreenCapture.CaptureScreenshot(path);
             yield return WaitFrames(4);
             Debug.Log("ffx mix-tracker selftest: shot " + path);

@@ -43,6 +43,16 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void TheReportNamesTheUpscalerAndAntiAliasingInUse()
+        {
+            FFXU.Runtime.Looks.Upscale.UpscalerRuntime.Apply(new() { Kind = FFXU.Runtime.Looks.Upscale.UpscalerKind.Nis });
+            FFXU.Runtime.Looks.AntiAliasing.AntiAliasingRuntime.Apply(new() { AntiAliasing = 1 }, null);
+            Assert.That(BugReports.DescribePicture(), Is.EqualTo("upscaler NVIDIA NIS, anti-aliasing FXAA"));
+            FFXU.Runtime.Looks.LiveLook.ResetForTest(classic: true, pinned: false);
+            Assert.That(BugReports.DescribePicture(), Is.EqualTo("upscaler NVIDIA NIS, anti-aliasing Off"), "Classic has none");
+        }
+
+        [Test]
         public void ConfigureMultilineEnablesWordWrapVerticalScrollAndPreservesTextFocus()
         {
             var tf = UiTextFields.ConfigureMultiline(new TextField { name = "pc-report-input", isDelayed = false });

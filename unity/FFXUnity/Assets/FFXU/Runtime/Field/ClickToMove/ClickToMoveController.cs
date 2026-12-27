@@ -526,7 +526,7 @@ namespace FFXU.Runtime.Field.ClickToMove
                     _turnStartTime = Time.realtimeSinceStartupAsDouble;
                     GameInput.SyntheticStick = Vector2.zero;
                     EnsureVisuals();
-                    _walkMarker?.Show(_destination, FloorMarkerRadius, true, GameSettings.ForceClassic, 0f);
+                    _walkMarker?.Show(_destination, FloorMarkerRadius, true, Looks.LiveLook.Classic, 0f);
                     WalksStarted++;
                     ClearHover();
                     return;
@@ -601,7 +601,7 @@ namespace FFXU.Runtime.Field.ClickToMove
             WalksStarted++;
 
             EnsureVisuals();
-            _walkMarker?.Show(_destination, FloorMarkerRadius, isTalk, GameSettings.ForceClassic, 0f);
+            _walkMarker?.Show(_destination, FloorMarkerRadius, isTalk, Looks.LiveLook.Classic, 0f);
             return true;
         }
 
@@ -618,7 +618,7 @@ namespace FFXU.Runtime.Field.ClickToMove
                 _hoverSnapshotUpdate = s.Update;
                 var target = _talkBuf[idx];
                 EnsureVisuals();
-                bool classic = GameSettings.ForceClassic;
+                bool classic = Looks.LiveLook.Classic;
                 _hoverClassic = classic;
                 _hoverOutline?.SetHover(target.ActorSlot, true, classic, (OldPropClick || ActorGroup.Disabled) ? null : CurrentActors());
                 if (target.ActorSlot < 0)
@@ -645,7 +645,7 @@ namespace FFXU.Runtime.Field.ClickToMove
                 ClearHover();
                 return;
             }
-            bool classic = GameSettings.ForceClassic;
+            bool classic = Looks.LiveLook.Classic;
             if (s.Update != _hoverSnapshotUpdate)
             {
                 UpdateHover(game, s, cam!, mousePos);
@@ -791,7 +791,7 @@ namespace FFXU.Runtime.Field.ClickToMove
                 }
 
                 GameInput.SyntheticStick = stick;
-                _walkMarker?.Show(_destination, FloorMarkerRadius, _hasTalkGoal, GameSettings.ForceClassic, Time.unscaledDeltaTime);
+                _walkMarker?.Show(_destination, FloorMarkerRadius, _hasTalkGoal, Looks.LiveLook.Classic, Time.unscaledDeltaTime);
             }
             else if (_phase == Phase.TurningToTalk)
             {

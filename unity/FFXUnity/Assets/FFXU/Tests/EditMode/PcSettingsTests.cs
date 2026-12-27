@@ -295,6 +295,45 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void ASelfTestOnThePlayersProfileKeepsItsSettingsInMemory()
+        {
+            Assert.That(UserSettings.HoldsFileFor(new[] { "player", "--selftest-slider-control", "--devsave=7" }), Is.True);
+            Assert.That(UserSettings.HoldsFileFor(new[] { "player", "--farplane-probe=out" }), Is.True, "a check with a flag of its own name");
+            Assert.That(UserSettings.HoldsFileFor(new[] { "player", "--selftest-display", "--data-dir=/run/data" }), Is.False,
+                "a folder of its own is written: a second run reads it");
+            Assert.That(UserSettings.HoldsFileFor(new[] { "player", "--devsave=7", "--fps" }), Is.False, "someone plays");
+            Assert.That(UserSettings.HoldsFile, Is.False);
+
+            string path = Path.Combine(_dir, "settings.json");
+            File.WriteAllText(path, "{\"Music\":0.7,\"NetworkRelay\":\"\"}");
+            string before = File.ReadAllText(path);
+            var settings = UserSettings.Load(_dir);
+            UserSettings.HoldsFile = true;
+            settings.Music = 0.85f;
+            settings.NetworkRelay = "ws://127.0.0.1:4000/ffxmp";
+            settings.Save(_dir);
+            Assert.That(File.ReadAllText(path), Is.EqualTo(before), "the player's file is not touched");
+            Assert.That(Directory.GetFiles(_dir), Has.Length.EqualTo(1), "nor anything beside it");
+            Assert.That(UserSettings.Load(_dir).NetworkRelay, Is.EqualTo(settings.NetworkRelay), "the check reads back what it saved");
+
+            UserSettings.ResetForTest(); // the next start
+            Assert.That(UserSettings.Load(_dir).Music, Is.EqualTo(0.7f).Within(1e-6));
+            Assert.That(UserSettings.Load(_dir).NetworkRelay, Is.Empty);
+        }
+
+        [Test]
+        public void AFileWithTheOldVoiceLanguageStillLoads()
+        {
+            string path = Path.Combine(_dir, "settings.json");
+            File.WriteAllText(path, "{\"TextLanguage\":\"fr\",\"VoiceLanguage\":\"jp\",\"Music\":0.7}");
+            var settings = UserSettings.Load(_dir);
+            Assert.That(settings.TextLanguage, Is.EqualTo("fr"));
+            Assert.That(settings.Music, Is.EqualTo(0.7f).Within(1e-6));
+            settings.Save(_dir);
+            Assert.That(File.ReadAllText(path), Does.Not.Contain("VoiceLanguage"));
+        }
+
+        [Test]
         public void RunOverridesNeverReplaceSavedPreferences()
         {
             var settings = UserSettings.Load(_dir);

@@ -1819,6 +1819,7 @@ namespace FFXU.Runtime.UI
         internal static void ResetDisplayForTest()
         {
             RunDisplay = default;
+            _startChoice = null;
             Fullscreen = default;
             _apply = default;
             _lastWindowedDisplay = default;
@@ -1894,6 +1895,7 @@ namespace FFXU.Runtime.UI
             if (RunDisplay.ForcesMonitor && RunDisplay.Monitor != CurrentMonitor()) MoveWindow(RunDisplay.Monitor);
             // SetResolution writes Unity's screen prefs. Put the saved choice back so a command-line run does not
             // become the next launch's opening size, and so a saved size is what the window opens at (no flash).
+            _startChoice = DisplayChoice.FromSaved(saved.Width, saved.Height, saved.WindowMode, saved.Monitor);
             WriteSavedScreenPrefs(saved);
             Application.quitting -= WriteSavedOnQuit;
             Application.quitting += WriteSavedOnQuit;
@@ -2112,8 +2114,15 @@ namespace FFXU.Runtime.UI
         private const string PrefFull = "Screenmanager Fullscreen mode";
         private const string PrefMonitor = "UnitySelectMonitor";
 
-        private static void WriteSavedScreenPrefs(UserSettings saved)
+        /// <summary>What settings.json held at the start. A run that never writes the file (<see cref="UserSettings.HoldsFile"/>)
+        /// keeps Unity's prefs on it: they lie outside the data folder, and the player's next start would open on a check's size.</summary>
+        private static DisplayChoice? _startChoice;
+        internal static DisplayChoice ScreenPrefsFor(UserSettings saved, DisplayChoice? start) => UserSettings.HoldsFile && start is { } kept
+            ? kept : DisplayChoice.FromSaved(saved.Width, saved.Height, saved.WindowMode, saved.Monitor);
+
+        private static void WriteSavedScreenPrefs(UserSettings settings)
         {
+            var saved = ScreenPrefsFor(settings, _startChoice);
             if (saved.Width >= 320 && saved.Height >= 240)
             {
                 PlayerPrefs.SetInt(PrefWidth, saved.Width);

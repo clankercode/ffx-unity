@@ -37,8 +37,9 @@ namespace FFXU.Runtime.SelfTests
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
         {
-            if (GameSettings.Flag("selftest-slider-control"))
-                new GameObject("Slider control check").AddComponent<SliderControlSelfTest>();
+            if (!GameSettings.Flag("selftest-slider-control")) return;
+            UserSettings.HoldsFile = true; // it moves Music and types a relay address
+            new GameObject("Slider control check").AddComponent<SliderControlSelfTest>();
         }
 
         private IEnumerator Start()
@@ -169,7 +170,7 @@ namespace FFXU.Runtime.SelfTests
                 $"{_failures.Count} miss(es)" + (_failures.Count > 0 ? ": " + string.Join("; ", _failures) : ""));
         }
 
-        /// <summary>The row whose value is typed. Nothing connects: mods are off in this run, and its settings are its own.</summary>
+        /// <summary>The row whose value is typed. Nothing connects: mods are off in this run, and no settings are written.</summary>
         private IEnumerator RelayRow(PauseView pause, OptionsPanel options)
         {
             const string Row = "Multiplayer relay", Bad = "http://127.0.0.1/ffxmp", Good = "ws://127.0.0.1:4000/ffxmp";

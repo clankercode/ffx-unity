@@ -14,6 +14,27 @@ using UnityEngine.InputSystem;
 namespace FFXU.Runtime.DebugTools
 {
     /// <summary>
+    /// The <c>ffxu-editor</c> mod a check may write and delete. Revert Whole Mod removes that folder with everything in
+    /// it, and in the player's mods folder, or the one <c>--mods-dir</c> names, it can hold someone's edits. So a check
+    /// starts only where there is none, or one it marked as its own.
+    /// </summary>
+    internal static class SelfTestEditorMod
+    {
+        private const string Mark = "made-by-selftest.txt";
+        internal static string Folder => Path.Combine(FileModDiscovery.ResolveModsFolder(GameSettings.Arg), "ffxu-editor");
+
+        /// <summary>Why a check must leave <paramref name="folder"/> alone, or null.</summary>
+        internal static string? NotOurs(string folder) => Directory.Exists(folder) && !File.Exists(Path.Combine(folder, Mark))
+            ? $"{folder} is there already and this check would delete it: pass a --data-dir or --mods-dir without one" : null;
+
+        internal static void Claim(string folder)
+        {
+            Directory.CreateDirectory(folder);
+            File.WriteAllText(Path.Combine(folder, Mark), "A self-test made this mod and may delete it.\n");
+        }
+    }
+
+    /// <summary>
     /// Two player self-tests for lane B134:
     /// <list type="bullet">
     /// <item><c>--selftest-file-mod-hp --devsave=7 --battle=3,0,0 [--expect-enemy-hp=N] [--mods --mods-dir=PATH | --no-mods]</c>:
@@ -152,6 +173,7 @@ namespace FFXU.Runtime.DebugTools
         {
             string? shotsDir = GameSettings.Arg("enemy-editor-shots") is { Length: > 0 } rel
                 ? Path.Combine(Paths.Data, rel) : null;
+            if (SelfTestEditorMod.NotOurs(SelfTestEditorMod.Folder) is { } theirs) { Finish(false, theirs); yield break; }
 
             double deadline = Time.realtimeSinceStartupAsDouble + 45.0;
             while (!FieldReady() && Time.realtimeSinceStartupAsDouble < deadline) yield return null;
@@ -232,6 +254,7 @@ namespace FFXU.Runtime.DebugTools
             long origHp = rec.GetOriginalLong("stats.hp");
             long newHp = origHp + 555;
             rec.SetDraft("stats.hp", newHp);
+            SelfTestEditorMod.Claim(SelfTestEditorMod.Folder);
             // Save writes <data>/mods/ffxu-editor/files/... and activates live overlay
             if (!ed.SaveCurrentMonster()) { Finish(false, "SaveCurrentMonster failed: " + ed.StatusText); yield break; }
             for (int i = 0; i < 6; i++) yield return null;

@@ -79,7 +79,7 @@ namespace FFXU.Modding
         /// <summary>The run's own folders, fresh: 30 throwaway mods and a switched-on copy of the bundled grant-ap.</summary>
         private void Prepare()
         {
-            foreach (var dir in new[] { _folder, _bundled, _shots, Path.Combine(Paths.Data, "selftest-mod-actions-stores") })
+            foreach (var dir in new[] { _folder, _bundled, Path.Combine(Paths.Data, "selftest-mod-actions-stores") })
                 if (Directory.Exists(dir)) Directory.Delete(dir, true);
             Directory.CreateDirectory(_shots);
             for (int i = 0; i < Mods; i++)
@@ -666,6 +666,7 @@ namespace FFXU.Modding
             yield return WaitFrames(3);
             yield return new WaitForEndOfFrame();
             string file = Path.Combine(_shots, name + ".png");
+            if (File.Exists(file)) File.Delete(file); // an old picture is not this run's
             ScreenCapture.CaptureScreenshot(file);
             yield return WaitFrames(4);
             Log($"picture {name}: {file}");
