@@ -34,7 +34,7 @@ namespace FFXU.Runtime
 
         /// <summary>
         /// Whether <see cref="Save"/> keeps the settings in memory, where <see cref="Load"/> finds them, and leaves
-        /// settings.json alone. So it is in a run that ends itself without a <c>--data-dir</c> of its own: a self-test
+        /// settings.json alone. So it is in a check (<see cref="SelfTestRates.IsCheckRun"/>) without a <c>--data-dir</c> of its own: it
         /// steps rows, switches the look and opens pages, each of which saves, and on the player's profile that stayed
         /// behind (the slider check's relay address). Nothing is put back at the end, so a crash or a kill leaves
         /// nothing either. A self-test that must not change its own data folder sets it.
@@ -46,7 +46,7 @@ namespace FFXU.Runtime
         }
         private static bool? _holdsFile;
         private static string _held;
-        internal static bool HoldsFileFor(string[] args) => Boot.IsSelfEnding(args) && GameSettings.FindArg(args, "data-dir") == null;
+        internal static bool HoldsFileFor(string[] args) => SelfTestRates.IsCheckRun(args) && GameSettings.FindArg(args, "data-dir") == null;
 
         internal static UserSettings Effective() => Current.WithOverrides(GameSettings.Arg, GameSettings.Flag, Automated);
 

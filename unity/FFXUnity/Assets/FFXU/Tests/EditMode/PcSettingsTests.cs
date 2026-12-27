@@ -298,6 +298,7 @@ namespace FFXU.Tests
         public void ASelfTestOnThePlayersProfileKeepsItsSettingsInMemory()
         {
             Assert.That(UserSettings.HoldsFileFor(new[] { "player", "--selftest-slider-control", "--devsave=7" }), Is.True);
+            Assert.That(UserSettings.HoldsFileFor(new[] { "player", "--farplane-probe=out" }), Is.True, "a check with a flag of its own name");
             Assert.That(UserSettings.HoldsFileFor(new[] { "player", "--selftest-display", "--data-dir=/run/data" }), Is.False,
                 "a folder of its own is written: a second run reads it");
             Assert.That(UserSettings.HoldsFileFor(new[] { "player", "--devsave=7", "--fps" }), Is.False, "someone plays");
