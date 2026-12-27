@@ -37,7 +37,7 @@ root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 FFXU_LOCK_COMMAND="$0 $*"
 # shellcheck source=tools/shared.sh
 . "$root/tools/shared.sh"
-usage() { sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '2,/^set -/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//' >&2; exit 2; }
 
 mode=build dry=0 full=0
 args=()
@@ -469,7 +469,7 @@ cat -- "$keep"/sync-*.out >> "$log"
 # One check: its output and player log in $keep, its result lines in the release log, its time in $keep/NAME.secs.
 # Each check writes the release log once, when it ends, so the lines of checks running at once don't interleave.
 xboss_busy() {
-    local mpq=/data/ff33-wt/notes/mp-common/queue-when-24-25-free.md
+    local mpq=${FFXU_MP_QUEUE_FILE:-/data/ff33-wt/notes/mp-common/queue-when-24-25-free.md} # as xboss-hold.sh
     if [[ -r $mpq ]] && grep -E '^- [0-9]{1,2}:[0-9]{2} [A-Za-z0-9_-]+ (HOLDS|RELEASED) ' "$mpq" | tail -1 | grep -q ' HOLDS '; then
         echo "ffx-multiplayer holds x-boss"
         return 0

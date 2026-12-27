@@ -242,7 +242,10 @@ Read `docs/superpowers/specs/2026-12-03-ffx-unity-design.md` for the design and
     a local git repo beside the project (`../ffxu-ticket-log`, `tools/ticket-log.sh`, `INDEX.md` lists every lane).
     The log keeps every ticket's record for later reuse, e.g. for bugs shared with an FFX-2 port. It is never
     pushed, because reports can quote game text. So write prompts and reports as files in `.scratch/<lane>/`,
-    not only in chat.
+    not only in chat, and **never commit them** (the owner, 2026-12-27): `.scratch/` is ignored, no `git add -f`,
+    and `wt.sh land` refuses a lane that adds or changes a file there.
+  - Turn a frame dump into the clip or the few pictures your report cites, then delete the frames. 60 or more
+    numbered pictures in one folder are a dump.
 - **Lua first where it fits, and grow the Lua API (the owner, 2026-12-06).** The Lua mods (`docs/modding.md`,
   `Runtime/Modding/`, lane B62) reload live, without a rebuild or a restart. When a lane builds UI, a HUD element,
   a toast, a rule or a tunable behaviour that doesn't need C#'s speed or engine access, consider writing it as a

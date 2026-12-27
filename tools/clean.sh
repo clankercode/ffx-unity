@@ -28,7 +28,7 @@ apply=0
 case ${1:-} in
     --yes) apply=1 ;;
     "") ;;
-    *) sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2 ;;
+    *) sed -n '2,/^set -/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//' >&2; exit 2 ;;
 esac
 cd "$main"
 

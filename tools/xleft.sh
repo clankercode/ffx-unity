@@ -76,7 +76,7 @@ game=${FFXU_XLEFT_GAME:-$base/ffx-game}
 lane=$(basename -- "$root")
 remote=${FFXU_XLEFT_DIR:-$base/ffxu-runs/$lane}
 local_out=$root/.scratch/xleft
-usage() { sed -n '2,46p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '2,/^set -/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//' >&2; exit 2; }
 # A run uses whatever player the box has: say which build that is, and warn when this checkout has built a newer one
 # since its last sync (a lane once spent its GPU turn on the old player, 2026-12-04). Never stops the run.
 player_check() {
