@@ -4,7 +4,7 @@
 //! Game lifecycle and frame-boundary requests. Only the owner thread accesses Game.
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, OnceLock, Weak};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -400,14 +400,28 @@ fn run_park_jobs(shared: &Shared, jobs: Vec<ParkJob>) {
     }
 }
 
+/// A job's outcome as the frontend reads it: it knows a refusal by its "err " (`RequestAnswers.IsRefusal`), which is
+/// added here and nowhere else.
+fn answer(outcome: Result<String, String>) -> String {
+    outcome.unwrap_or_else(|e| format!("err {e}"))
+}
+
 /// A job's outcome for the shared results queue; a panicking job is contained on the game thread.
 fn report_job(outcome: Result<String, String>, results: &Results) {
-    let line = match outcome {
-        // lane B530: a job that answers Ok("") reported its own outcome elsewhere
-        Ok(line) if line.is_empty() => return,
-        Ok(line) => line,
-        Err(e) => format!("err {e}"),
-    };
+    let line = answer(outcome);
+    // lane B530: a job that answers Ok("") reported its own outcome elsewhere
+    if line.is_empty() {
+        return;
+    }
+    if let Ok(mut results) = results.lock() {
+        results.push(line);
+    }
+}
+
+/// [`report_job`], and in the log too.
+fn report_and_log(outcome: Result<String, String>, results: &Results) {
+    let line = answer(outcome);
+    eprintln!("ffx: {line}");
     if let Ok(mut results) = results.lock() {
         results.push(line);
     }
@@ -1380,8 +1394,13 @@ const DEVSAVE_IN_GAME_OVER: &str = "developer save refused: the battle is in gam
 // request queue. Dispatch both party and battle here so a request cannot slip
 // past its preceding party update between the observer and request processing.
 fn install_dispatcher(shared: &Arc<Shared>, inbox: Inbox, results: Results, dev_battle_win: bool) {
-    let weak = Arc::downgrade(shared);
-    shared.observers.add(Arc::new(move |_| {
+    let serve = dispatcher(Arc::downgrade(shared), inbox, results, dev_battle_win);
+    shared.observers.add(Arc::new(move |_| serve()));
+}
+
+/// Serves what the inbox holds; the outcomes go to `results`.
+fn dispatcher(weak: Weak<Shared>, inbox: Inbox, results: Results, dev_battle_win: bool) -> impl Fn() + Send + Sync {
+    move || {
         let jobs = std::mem::take(
             &mut *inbox
                 .lock()
@@ -1402,9 +1421,7 @@ fn install_dispatcher(shared: &Arc<Shared>, inbox: Inbox, results: Results, dev_
         while let Some(job) = jobs.next() {
             // Lane B601: asked for before the borrow.
             if job.refused() {
-                if let Ok(mut v) = results.lock() {
-                    v.push(format!("err {}", crate::save_borrow::NOT_WHILE_BORROWED));
-                }
+                report_job(Err(crate::save_borrow::NOT_WHILE_BORROWED.into()), &results);
                 continue;
             }
             // lane B606: a developer save asked for in a battle waits until it is left (the tap armed), and what was
@@ -1419,10 +1436,7 @@ fn install_dispatcher(shared: &Arc<Shared>, inbox: Inbox, results: Results, dev_
                         break;
                     }
                     LeaveFirst::GameOver => {
-                        eprintln!("ffx: {DEVSAVE_IN_GAME_OVER}");
-                        if let Ok(mut v) = results.lock() {
-                            v.push(format!("err {DEVSAVE_IN_GAME_OVER}"));
-                        }
+                        report_and_log(Err(DEVSAVE_IN_GAME_OVER.into()), &results);
                         continue;
                     }
                 }
@@ -1445,11 +1459,7 @@ fn install_dispatcher(shared: &Arc<Shared>, inbox: Inbox, results: Results, dev_
                             .push(Job::FullGauge(actor, tries + 1));
                         continue;
                     }
-                    let line = done.unwrap_or_else(|e| e);
-                    eprintln!("ffx: {line}");
-                    if let Ok(mut v) = results.lock() {
-                        v.push(line);
-                    }
+                    report_and_log(done, &results);
                 }
                 Job::Firestrike(chrs) => {
                     let mut mem = ffx_host::arena::ArenaMem {
@@ -1457,12 +1467,8 @@ fn install_dispatcher(shared: &Arc<Shared>, inbox: Inbox, results: Results, dev_
                     };
                     let running = crate::battle::weapon_fire_check_running(std::env::args_os());
                     for chr in chrs {
-                        let line = crate::battle::give_firestrike_for_self_check(&mut mem, running, chr)
-                            .unwrap_or_else(|e| e);
-                        eprintln!("ffx: {line}");
-                        if let Ok(mut v) = results.lock() {
-                            v.push(line);
-                        }
+                        let done = crate::battle::give_firestrike_for_self_check(&mut mem, running, chr);
+                        report_and_log(done, &results);
                     }
                 }
                 Job::Capture(chrs) => {
@@ -1471,88 +1477,56 @@ fn install_dispatcher(shared: &Arc<Shared>, inbox: Inbox, results: Results, dev_
                     };
                     let running = crate::battle::capture_check_running(std::env::args_os());
                     for chr in chrs {
-                        let line =
-                            crate::battle::give_capture_for_self_check(&mut mem, running, chr).unwrap_or_else(|e| e);
-                        eprintln!("ffx: {line}");
-                        if let Ok(mut v) = results.lock() {
-                            v.push(line);
-                        }
+                        let done = crate::battle::give_capture_for_self_check(&mut mem, running, chr);
+                        report_and_log(done, &results);
                     }
                 }
                 Job::UnlockWakkaReels => {
                     let mut mem = ffx_host::arena::ArenaMem {
                         arena: Arc::clone(shared.arena()),
                     };
-                    let line = crate::overdrive::unlock_wakka_reels_for_self_check(
+                    let done = crate::overdrive::unlock_wakka_reels_for_self_check(
                         &mut mem,
                         crate::overdrive::self_check_running(std::env::args_os()),
-                    )
-                    .unwrap_or_else(|e| e);
-                    eprintln!("ffx: {line}");
-                    if let Ok(mut v) = results.lock() {
-                        v.push(line);
-                    }
+                    );
+                    report_and_log(done, &results);
                 }
                 Job::FullSummons => {
                     let mut mem = ffx_host::arena::ArenaMem {
                         arena: Arc::clone(shared.arena()),
                     };
-                    let line = crate::battle::enable_full_summons_for_self_check(
+                    let done = crate::battle::enable_full_summons_for_self_check(
                         &mut mem,
                         crate::battle::full_summons_check_running(std::env::args_os()),
-                    )
-                    .unwrap_or_else(|e| e);
-                    eprintln!("ffx: {line}");
-                    if let Ok(mut v) = results.lock() {
-                        v.push(line);
-                    }
+                    );
+                    report_and_log(done, &results);
                 }
                 Job::SeedArena(unlocked) => {
                     let mut mem = ffx_host::arena::ArenaMem {
                         arena: Arc::clone(shared.arena()),
                     };
-                    let line = crate::arena_captures::seed_for_self_check(
+                    let done = crate::arena_captures::seed_for_self_check(
                         &mut mem,
                         unlocked,
                         crate::arena_captures::self_check_running(std::env::args_os()),
-                    )
-                    .unwrap_or_else(|e| e);
-                    eprintln!("ffx: {line}");
-                    if let Ok(mut v) = results.lock() {
-                        v.push(line);
-                    }
+                    );
+                    report_and_log(done, &results);
                 }
                 Job::Party(party) => {
                     shared.arena().write_bytes(0x0113_07e8, &party);
-                    if let Ok(mut v) = results.lock() {
-                        v.push("battle party updated".into());
-                    }
+                    report_job(Ok("battle party updated".into()), &results);
                 }
                 Job::WinBattle => {
                     let mut mem = ffx_host::arena::ArenaMem {
                         arena: Arc::clone(shared.arena()),
                     };
-                    let line = match crate::battle::win_battle(&mut mem, dev_battle_win) {
-                        Ok(ok) => ok,
-                        Err(e) => format!("err {e}"),
-                    };
-                    eprintln!("ffx: {line}");
-                    if let Ok(mut v) = results.lock() {
-                        v.push(line);
-                    }
+                    report_and_log(crate::battle::win_battle(&mut mem, dev_battle_win), &results);
                 }
                 Job::LoseBattle => {
                     let mut mem = ffx_host::arena::ArenaMem {
                         arena: Arc::clone(shared.arena()),
                     };
-                    let line = match crate::battle::lose_battle(&mut mem, dev_battle_win) {
-                        Ok(ok) => ok,
-                        Err(e) => format!("err {e}"),
-                    };
-                    eprintln!("ffx: {line}");
-                    if let Ok(mut v) = results.lock() {
-                        v.push(line);
-                    }
+                    report_and_log(crate::battle::lose_battle(&mut mem, dev_battle_win), &results);
                 }
                 Job::LeaveBattle => {
                     crate::overdrive_sync::leave(); // lane mp-overdrive: an Overdrive held for another player holds the battle
@@ -1560,14 +1534,7 @@ fn install_dispatcher(shared: &Arc<Shared>, inbox: Inbox, results: Results, dev_
                         arena: Arc::clone(shared.arena()),
                     };
                     let now = shared.clock.frame();
-                    let line = match crate::battle_sync::leaving(&mut mem, now, crate::battle::leave_battle) {
-                        Ok(ok) => ok,
-                        Err(e) => format!("err {e}"),
-                    };
-                    eprintln!("ffx: {line}");
-                    if let Ok(mut v) = results.lock() {
-                        v.push(line);
-                    }
+                    report_and_log(crate::battle_sync::leaving(&mut mem, now, crate::battle::leave_battle), &results);
                 }
                 Job::Request(request) => {
                     if matches!(request, Request::DevSave(_)) {
@@ -1587,15 +1554,13 @@ fn install_dispatcher(shared: &Arc<Shared>, inbox: Inbox, results: Results, dev_
                                 crate::devboot::loaded(n);
                                 crate::save_borrow::replaced(); // lane B601
                             }
-                            if let Ok(mut v) = results.lock() {
-                                v.push(r.unwrap_or_else(|e| format!("err {e}")));
-                            }
+                            report_job(r, &results);
                         }),
                     );
                 }
             }
         }
-    }));
+    }
 }
 
 /// Lane B222: `FFXU_VIRTUAL_CLOCK=1` runs the game on ffx-host's virtual clock (a test seam; the player never sets it).
@@ -1853,6 +1818,50 @@ pub(crate) mod tests {
             assert!(!g.enqueue(job));
             assert_eq!(g.error == crate::save_borrow::NOT_WHILE_BORROWED, writes, "job {i}: {}", g.error);
         }
+    }
+
+    /// The frontend knows a refusal by its "err " (`RequestAnswers.IsRefusal`), so every job that is refused says it,
+    /// whoever refuses it. In a process of its own: the save guard and the battle tap are the whole library's.
+    #[test]
+    fn every_refused_job_answers_err() {
+        use ffx_battle::{actor::bridge::CHR_TOP, battle_end::bridge::END_GAME_OVER, state::bridge::STATUS};
+        if !crate::test_support::alone("game::tests::every_refused_job_answers_err") {
+            return;
+        }
+        let e = crate::test_support::test_exec(ffx_host::table::Table::new());
+        // a turn menu of a battle in game over, and no self-check: no job has to wait, and none is granted
+        STATUS.set(&mut e.mem(), 1);
+        CHR_TOP.set(&mut e.mem(), 0x0200_0000);
+        END_GAME_OVER.set(&mut e.mem(), 1);
+        let (inbox, results) = (Inbox::default(), Results::default());
+        let serve = dispatcher(Arc::downgrade(e.shared()), Arc::clone(&inbox), Arc::clone(&results), false);
+        let ask = |jobs: Vec<Job>| {
+            let asked = jobs.len();
+            *inbox.lock().unwrap() = jobs;
+            serve();
+            // what went on to the host is refused there: its run is over
+            e.shared().requests.close();
+            let said = std::mem::take(&mut *results.lock().unwrap());
+            assert_eq!(said.len(), asked, "{said:#?}");
+            let bare: Vec<_> = said.iter().filter(|line| !line.starts_with("err ")).collect();
+            assert!(bare.is_empty(), "refusals without their err: {bare:#?}");
+        };
+        ask(vec![
+            Job::FullGauge(0, 0),
+            Job::Firestrike(vec![0]),
+            Job::Capture(vec![0]),
+            Job::UnlockWakkaReels,
+            Job::FullSummons,
+            Job::SeedArena(true),
+            Job::WinBattle,
+            Job::LoseBattle,
+            Job::LeaveBattle,
+            Job::Request(Request::Battle { field: 3, group: 0, formation: 0 }),
+        ]);
+        assert!(crate::battle_sync::arm(0));
+        ask(vec![Job::Request(Request::DevSave(7))]);
+        crate::save_borrow::hold_for_self_check();
+        ask(vec![Job::Party([0xff; 8]), Job::UnlockWakkaReels]);
     }
 
     /// A game without a host (nothing started): `set_speed` then only stores the request and publishes it to a movie's
