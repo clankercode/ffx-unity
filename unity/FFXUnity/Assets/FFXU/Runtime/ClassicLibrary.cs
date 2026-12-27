@@ -25,6 +25,10 @@ namespace FFXU.Runtime
 {
     public sealed partial class ClassicLibrary : IDisposable
     {
+        /// <summary>Lane grass-cull: some model that is no map has made a water material (none of the game's is known to):
+        /// from then on the camera's colour copy is made in every room.</summary>
+        internal static bool WaterOffMap;
+
         public const float MapScale = 10;
         private readonly FfxGame _game;
         private readonly Dictionary<(string, string), string> _paths = new();
@@ -488,6 +492,9 @@ namespace FFXU.Runtime
             /// </summary>
             private readonly Dictionary<int, UnityEngine.Material> _hairCopies = new();
 
+            /// <summary>Lane grass-cull: the asset has made a material that reads the camera's colour copy.</summary>
+            internal bool HasWater { get; private set; }
+
             internal UnityEngine.Material MaterialFor(int index, long order)
             {
                 if (_kind != "map") order = 0;
@@ -500,6 +507,7 @@ namespace FFXU.Runtime
                 int rank = -1, cards = 0;
                 if (_kind == "chr") rank = CardRank(index, out cards);
                 m = ClassicMaterials.Apply(x, tex, order, _kind == "chr", _kind == "map2d", rank, cards);
+                if (ClassicMaterials.ReadsColourCopy(m)) { if (_kind == "map") HasWater = true; else WaterOffMap = true; }
                 // lane R7: casts and receives (Remastered only); a character's cards (B225 review) cast with their body
                 // and take the shadow with it. Hair keeps that state: the caster pass alone goes, one line below, so a
                 // hair material made after the hair was analysed ends as one MarkHairMaterials finds (review).

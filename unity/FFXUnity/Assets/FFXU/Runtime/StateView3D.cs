@@ -322,8 +322,27 @@ namespace FFXU.Runtime
             _camera.cullingMask &= ~(1 << Rooms3D.RebuiltRoom.FlatLayer);
             var additional = _camera.GetUniversalAdditionalCameraData();
             additional.renderPostProcessing = false;
-            additional.requiresColorOption = CameraOverrideOption.On;
+            additional.requiresColorOption = CameraOverrideOption.On; // LateUpdate switches it with the room's water
+            _cameraData = additional;
         }
+
+        private UniversalAdditionalCameraData? _cameraData;
+        /// <summary>Whether the world camera makes its opaque colour copy (the checks).</summary>
+        internal static CameraOverrideOption? ColourCopy => Instance?._cameraData?.requiresColorOption;
+
+        /// <summary>
+        /// Lane grass-cull: URP copies the opaque picture (<c>_CameraOpaqueTexture</c>) only while something drawn can read
+        /// it. Every water material, in both looks, comes from <see cref="ClassicLibrary.Asset.MaterialFor"/> (a copy of
+        /// one has its asset behind it), so the shown map's asset and <see cref="ClassicLibrary.WaterOffMap"/> cover them.
+        /// </summary>
+        private void SyncColourCopy()
+        {
+            if (_cameraData == null) return;
+            bool read = ClassicLibrary.WaterOffMap || _map != null && _map.OwnerAsset?.HasWater != false;
+            var option = read ? CameraOverrideOption.On : CameraOverrideOption.Off;
+            if (_cameraData.requiresColorOption != option) _cameraData.requiresColorOption = option;
+        }
+
         /// <summary>
         /// Clamps the game camera's far plane (<c>c.Far</c>: 65,536 on normal fields, 131,072 on wide scenes;
         /// Zanarkand sky domes extend past 33,000–53,000 units from the origin) while guarding against bad values.
@@ -357,6 +376,7 @@ namespace FFXU.Runtime
             }
             finally
             {
+                SyncColourCopy();
                 if (telemetryStart != 0L)
                 {
                     long total = System.Diagnostics.Stopwatch.GetTimestamp() - telemetryStart;
