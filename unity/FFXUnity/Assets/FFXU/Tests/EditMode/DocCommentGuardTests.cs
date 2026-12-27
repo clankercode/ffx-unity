@@ -37,7 +37,7 @@ namespace FFXU.Tests.EditMode
         private static readonly HashSet<string> Modifiers = new HashSet<string>(StringComparer.Ordinal)
         {
             "static", "public", "private", "internal", "protected", "async", "partial", "extern", "unsafe", "virtual",
-            "override", "sealed", "abstract", "new", "readonly",
+            "override", "sealed", "abstract", "new", "readonly", "ref",
         };
 
         [Test]
@@ -99,6 +99,10 @@ namespace FFXU.Tests.EditMode
                 "    [Obsolete(\"x = 1; //\")]",
                 "    internal static string Blanked(string src) => src;",
                 "",
+                "    /// <summary>Past two attributes, <paramref name=\"gone\"/> is still seen.</summary>",
+                "    [Obsolete(\"]\")]",
+                "    [Values(new[] { 1 })] internal static int Attributed(int kept) => kept;",
+                "",
                 "    /// <summary>Commas inside generic types: <paramref name=\"pred\"/>, <paramref name=\"pairs\"/>, <paramref name=\"d\"/> are known.</summary>",
                 "    public void Generic<T>(Expression<Func<T, bool>> pred, Dictionary<(int, int), string> pairs, T d = default!) { }",
                 "",
@@ -111,7 +115,8 @@ namespace FFXU.Tests.EditMode
                 "line 5: 2 <summary> elements in one doc block",
                 "line 9: \"b\" is named, but the member takes (a, c): public void Renamed(int a, int c)",
                 "line 12: \"old\" is named, but the member takes (a): public void Tagged(int a)",
-                "line 33: \"b\" is named, but the member takes (a, wrong): public static Outer operator +(Outer a, Outer wrong)",
+                "line 30: \"gone\" is named, but the member takes (kept): internal static int Attributed(int kept)",
+                "line 37: \"b\" is named, but the member takes (a, wrong): public static Outer operator +(Outer a, Outer wrong)",
             }));
         }
 
@@ -135,17 +140,20 @@ namespace FFXU.Tests.EditMode
                 int summaries = Summary.Matches(body).Count;
                 if (summaries > 1) found.Add($"line {i + 1}: {summaries} <summary> elements in one doc block");
 
+                if (!Named.IsMatch(body)) { i = j; continue; }
                 // the member after the block (pos is its line): whitespace and attributes in between are stepped over
                 int at = pos;
                 while (at < code.Length)
                 {
                     while (at < code.Length && char.IsWhiteSpace(code[at])) at++;
                     if (at >= code.Length || code[at] != '[') break;
-                    for (int depth = 0; at < code.Length && depth >= 0; at++)
+                    int depth = 0;
+                    do
                     {
                         if (code[at] == '[') depth++;
                         else if (code[at] == ']') depth--;
-                    }
+                        at++;
+                    } while (at < code.Length && depth > 0);
                 }
                 if (at < code.Length && Parameters(code.Substring(at), out List<string> names, out string member))
                     foreach (Match m in Named.Matches(body))
