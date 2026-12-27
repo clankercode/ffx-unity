@@ -417,6 +417,7 @@ namespace FFXU.Modding
         {
             yield return new WaitForEndOfFrame();
             string path = Path.Combine(_shotsDir, filename);
+            if (File.Exists(path)) File.Delete(path); // an old picture is not this run's
             ScreenCapture.CaptureScreenshot(path);
             yield return WaitFrames(4);
             Debug.Log("ffx mix-tracker selftest: shot " + path);

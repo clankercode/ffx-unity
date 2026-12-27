@@ -666,6 +666,7 @@ namespace FFXU.Modding
             yield return WaitFrames(3);
             yield return new WaitForEndOfFrame();
             string file = Path.Combine(_shots, name + ".png");
+            if (File.Exists(file)) File.Delete(file); // an old picture is not this run's
             ScreenCapture.CaptureScreenshot(file);
             yield return WaitFrames(4);
             Log($"picture {name}: {file}");

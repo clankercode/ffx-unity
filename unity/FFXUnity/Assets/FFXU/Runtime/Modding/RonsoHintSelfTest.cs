@@ -124,6 +124,7 @@ namespace FFXU.Modding
         {
             yield return new WaitForEndOfFrame();
             string file = Path.Combine(_shots, name + ".png");
+            if (File.Exists(file)) File.Delete(file); // an old picture is not this run's
             ScreenCapture.CaptureScreenshot(file);
             for (int i = 0; i < 6; i++) yield return null;
             Debug.Log($"ffx selftest ronso-hint: picture {name}: {file}");
