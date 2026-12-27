@@ -701,13 +701,17 @@ namespace FFXU.Runtime
             d.Speed = game.Speed.ToString("G", CultureInfo.InvariantCulture) + "×";
             d.Settings.Add($"look {(classic ? "Classic" : "Remastered")}; text language {(prefs.TextLanguage.Length == 0 ? "the game's default" : prefs.TextLanguage)}");
             d.Settings.Add($"UI scale {InterfaceScale.Percent(prefs.UiScale)} (panel {InterfaceScale.Panel(prefs.UiScale).ToString("0.00", CultureInfo.InvariantCulture)}), subtitle size {SubtitleScale.Percent(SubtitleScale.EffectiveSetting)}, render scale {prefs.RenderScale.ToString("0.00", CultureInfo.InvariantCulture)}, " +
-                $"upscaler {prefs.Upscaler}, anti-aliasing {prefs.AntiAliasingVersion}; window {Screen.width}×{Screen.height}, {Screen.fullScreenMode}");
+                $"{DescribePicture()}; window {Screen.width}×{Screen.height}, {Screen.fullScreenMode}");
             d.Settings.Add($"camera mode {Cameras.CameraModes.Asked}; click to move {(prefs.ClickToMove ? "on" : "off")}");
             d.Settings.Add($"anywhere saves {(prefs.AnywhereSaves ? "on" : "off")} ({prefs.QuickSlots} quick slots); Lua mods {(prefs.Mods ? "on" : "off")}" +
                 (prefs.EnabledMods.Length != 0 ? ": " + string.Join(", ", prefs.EnabledMods) : ""));
             d.Settings.Add($"{SystemInfo.graphicsDeviceName}; Unity {Application.unityVersion}; {Application.platform}");
             return d;
         }
+
+        /// <summary>The upscaler and anti-aliasing this run draws with (the look, the command line and the device counted), by name.</summary>
+        internal static string DescribePicture() => $"upscaler {Looks.Upscale.UpscalerRuntime.Effective.ShortName}, "
+            + $"anti-aliasing {Looks.AntiAliasing.AntiAliasingSettings.NameOf(Looks.AntiAliasing.AntiAliasingRuntime.ActiveMode)}";
 
         /// <summary>
         /// Where the player was in the key's frame, in the report's two forms: its one line, and where that comes from.
