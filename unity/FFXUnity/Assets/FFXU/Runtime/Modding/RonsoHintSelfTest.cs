@@ -84,7 +84,7 @@ namespace FFXU.Modding
 
         private void PrepareFolders()
         {
-            foreach (var dir in new[] { _folder, _bundled, _shots, Path.Combine(Paths.Data, "selftest-ronso-stores") })
+            foreach (var dir in new[] { _folder, _bundled, Path.Combine(Paths.Data, "selftest-ronso-stores") })
                 if (Directory.Exists(dir)) Directory.Delete(dir, true);
             Directory.CreateDirectory(_folder);
             Directory.CreateDirectory(_shots);

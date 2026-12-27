@@ -70,7 +70,7 @@ namespace FFXU.Modding
         /// <summary>The samples, fresh, into the run's folder (the check edits them).</summary>
         private void Copy()
         {
-            foreach (var dir in new[] { _folder, _bundled, _shots, Path.Combine(Paths.Data, "selftest-mod-stores") })
+            foreach (var dir in new[] { _folder, _bundled, Path.Combine(Paths.Data, "selftest-mod-stores") })
                 if (Directory.Exists(dir)) Directory.Delete(dir, true);
             foreach (var id in new[] { Hello, BattleLog, Widgets }) CopyMod(Path.Combine(_samples, id), Path.Combine(_folder, id));
             // FFXU's own counter, from the player's StreamingAssets, switched on in the copy (it ships off)

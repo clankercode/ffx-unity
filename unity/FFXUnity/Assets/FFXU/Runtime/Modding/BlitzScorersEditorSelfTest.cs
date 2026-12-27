@@ -56,7 +56,7 @@ namespace FFXU.Modding
         {
             string mods = Path.Combine(Paths.Data, "selftest-blitz-scorers-editor-mods");
             string stores = Path.Combine(Paths.Data, "selftest-blitz-scorers-editor-stores");
-            foreach (var dir in new[] { _bundled, mods, stores, _shots })
+            foreach (var dir in new[] { _bundled, mods, stores })
                 if (Directory.Exists(dir)) Directory.Delete(dir, true);
             Directory.CreateDirectory(mods);
             Directory.CreateDirectory(_shots);
