@@ -50,6 +50,11 @@ namespace FFXU.Modding
                 return;
             var test = new GameObject("Primer helper check").AddComponent<PrimerHelperSelfTest>();
             DontDestroyOnLoad(test.gameObject);
+            if (GameSettings.Arg("data-dir") == null)
+            {
+                test.Finish(false, "an explicit --data-dir is required: this check writes saves, the Classic autosave among them");
+                return;
+            }
             test._folder = Path.Combine(Paths.Data, "selftest-primer-helper-mods");
             test._bundled = Path.Combine(Paths.Data, "selftest-primer-helper-bundled");
             string shots = GameSettings.Arg("primer-shots");
