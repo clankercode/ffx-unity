@@ -321,6 +321,18 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void AFileWithTheOldVoiceLanguageStillLoads()
+        {
+            string path = Path.Combine(_dir, "settings.json");
+            File.WriteAllText(path, "{\"TextLanguage\":\"fr\",\"VoiceLanguage\":\"jp\",\"Music\":0.7}");
+            var settings = UserSettings.Load(_dir);
+            Assert.That(settings.TextLanguage, Is.EqualTo("fr"));
+            Assert.That(settings.Music, Is.EqualTo(0.7f).Within(1e-6));
+            settings.Save(_dir);
+            Assert.That(File.ReadAllText(path), Does.Not.Contain("VoiceLanguage"));
+        }
+
+        [Test]
         public void RunOverridesNeverReplaceSavedPreferences()
         {
             var settings = UserSettings.Load(_dir);

@@ -59,7 +59,6 @@ namespace FFXU.Runtime
         internal static bool IsAutomated(string[] args, int devsave) => Boot.IsSelfEnding(args) || devsave > 0;
         internal static readonly int[] FrameLimits = { 30, 60, 90, 120, 144, 160, 240, -1 };
         internal static readonly int[] UnfocusedFrameLimits = { 15, 30, 60, 90, -1 };
-        internal static readonly string[] VoiceLanguages = { "", "en", "jp" };
         private static readonly int[] LegacyCaps = { 30, 60, 90, 120, 144, 160, 240, -1 };
         private static readonly double[] LegacySpeeds = { 0.5, 1, 2, 4 };
 
@@ -130,7 +129,7 @@ namespace FFXU.Runtime
         // everything pauses. Command line: --esc-music=play|pause.
         public bool PauseMusicInEscMenu;
         public double Speed = 1;
-        public string TextLanguage = "", VoiceLanguage = "";
+        public string TextLanguage = "";
         public int[] Keys = Array.Empty<int>(), PadButtons = Array.Empty<int>();
         // lane B54 (controls-extra): FFXU's own keys rebound on Settings › Controls (FfxuKeys); only the changed ones
         public FfxuKeyBinding[] FfxuKeyBindings = Array.Empty<FfxuKeyBinding>();
@@ -581,7 +580,6 @@ namespace FFXU.Runtime
             run.AllowNetworkMods = AllowNetworkMods || flag("allow-network-mods"); // lane B595
             run.Speed = Number(arg("speed"), Speed);
             run.TextLanguage = LanguageOverride(arg("language"), TextLanguage, GameSettings.GameLanguages);
-            run.VoiceLanguage = LanguageOverride(arg("voice-language"), VoiceLanguage, VoiceLanguages);
             run.FrameLimit = Integer(arg("frame-limit"), FrameLimit);
             run.RenderScale = (float)Number(arg("render-scale"), RenderScale);
             run.Master = flag("mute") ? 0 : (float)Number(arg("master-volume"), Master);
@@ -700,7 +698,6 @@ namespace FFXU.Runtime
             AutosaveIndicator = (int)UI.AutosaveChocobo.ClampMode(AutosaveIndicator);
             AirshipMapScreen = (int)AirshipMap.AirshipMapChoice.Clamp(AirshipMapScreen);
             TextLanguage = LanguageOverride(TextLanguage, "", GameSettings.GameLanguages);
-            VoiceLanguage = LanguageOverride(VoiceLanguage, "", VoiceLanguages);
             YunaModel = Looks.ModelDetail.ModelDetailSettings.NormalizeYunaOutfit(YunaModel);
             RikkuModel = Looks.ModelDetail.ModelDetailSettings.NormalizeRikkuOutfit(RikkuModel);
             Keys ??= Array.Empty<int>();

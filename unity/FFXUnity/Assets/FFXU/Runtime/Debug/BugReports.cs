@@ -699,8 +699,7 @@ namespace FFXU.Runtime
             bool classic = Looks.LiveLook.Classic;
             var d = new BugReportData { Time = DateTime.Now, Build = BuildInfo.Describe(), Look = classic ? "Classic" : "Remastered" };
             d.Speed = game.Speed.ToString("G", CultureInfo.InvariantCulture) + "×";
-            d.Settings.Add($"look {(classic ? "Classic" : "Remastered")}; text language {(prefs.TextLanguage.Length == 0 ? "the game's default" : prefs.TextLanguage)}, " +
-                $"voice language {(prefs.VoiceLanguage.Length == 0 ? "the game's default" : prefs.VoiceLanguage)}");
+            d.Settings.Add($"look {(classic ? "Classic" : "Remastered")}; text language {(prefs.TextLanguage.Length == 0 ? "the game's default" : prefs.TextLanguage)}");
             d.Settings.Add($"UI scale {InterfaceScale.Percent(prefs.UiScale)} (panel {InterfaceScale.Panel(prefs.UiScale).ToString("0.00", CultureInfo.InvariantCulture)}), subtitle size {SubtitleScale.Percent(SubtitleScale.EffectiveSetting)}, render scale {prefs.RenderScale.ToString("0.00", CultureInfo.InvariantCulture)}, " +
                 $"upscaler {prefs.Upscaler}, anti-aliasing {prefs.AntiAliasingVersion}; window {Screen.width}×{Screen.height}, {Screen.fullScreenMode}");
             d.Settings.Add($"camera mode {Cameras.CameraModes.Asked}; click to move {(prefs.ClickToMove ? "on" : "off")}");
