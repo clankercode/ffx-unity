@@ -2312,8 +2312,8 @@ namespace FFXU.Runtime.UI
         }
 
         /// <summary>
-        /// For the checks: a line drawn in a window of FFXU's own (id 15, which the game never uses) as the game's would
-        /// be, through the same layout and markup, at a place on the PS2 screen; null hides it.
+        /// For the checks: a line drawn in a window of FFXU's own (id 15, which the game never uses) as the game's
+        /// would be, through the same layout and markup, at a place on the PS2 screen; null hides it.
         /// </summary>
         /// <param name="bare">Lane B154: drawn as the game's plateless subtitle style (with the band when Settings ›
         /// Interface › "Subtitle background" is on), for the contrast check on scenes where no line is spoken
