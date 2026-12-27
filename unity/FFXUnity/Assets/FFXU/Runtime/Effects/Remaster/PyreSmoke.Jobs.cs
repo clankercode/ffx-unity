@@ -262,7 +262,7 @@ namespace FFXU.Runtime.Effects.Remaster
 
         /// <summary>
         /// Lane B202: the frame held (the game paused), a picture of the managed build and one of the Burst build, then
-        /// the two meshes compared; logged as <c>ffxu pyre-smoke jobs A/B</c>. False (with <paramref name="why"/>) when the
+        /// the two meshes compared; logged as <c>ffxu pyre-smoke jobs A/B</c>. False, with its reason given to <paramref name="done"/>, when the
         /// meshes differ beyond half a pixel or 2 %. Used by every PyreSmoke self-test (field, death bursts, opening).
         /// </summary>
         internal static System.Collections.IEnumerator JobsAb(string stem, Action<bool, string> done)
@@ -828,6 +828,9 @@ namespace FFXU.Runtime.Effects.Remaster
             extent = Mathf.Clamp(Mathf.Clamp(quadPx, FarGlowFloorPx, 34f) / Mathf.Max(0.6f, size), 20f, 32f);
         }
 
+        internal const float FarWarmthFloorPx = FarGlowFloorPx;
+        internal const float MaxFarWarmth = 0.85f;
+
         /// <summary>
         /// Lane B262 / B269: how strongly a distant placed field pyrefly warms toward the game's golden-green hue
         /// (0 for near and mid flies where <paramref name="sizeShare"/> &gt;= 1, death bursts, and when
@@ -836,9 +839,6 @@ namespace FFXU.Runtime.Effects.Remaster
         /// the far-fly fade does), computed once per placed fly and shared by its light quad and trail ribbon so
         /// unfaded flies keep the exact palette.
         /// </summary>
-        internal const float FarWarmthFloorPx = FarGlowFloorPx;
-        internal const float MaxFarWarmth = 0.85f;
-
         internal static float FarWarmth(float sizeShare, bool farFlyFade)
         {
             if (!farFlyFade || !(sizeShare < 1f)) return 0f;

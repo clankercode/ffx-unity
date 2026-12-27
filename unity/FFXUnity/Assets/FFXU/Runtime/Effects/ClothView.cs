@@ -1669,16 +1669,17 @@ namespace FFXU.Runtime.Effects
             return StepPending;
         }
 
-        /// <summary>Lane B194: off-screen fallback surfaces are skipped (false only for A/B runs: --no-cloth-cull).</summary>
         /// <summary>Self-test diagnostics: log this many C# cloth steps that end stretched or fast (see StepFallbacks).</summary>
         internal static int TraceStretch;
+        /// <summary>Lane B194: off-screen fallback surfaces are skipped (false only for A/B runs: --no-cloth-cull).</summary>
         internal static bool CullOffScreen = !GameSettings.Flag("no-cloth-cull");
         private readonly Plane[] _frustum = new Plane[6];
+        /// <summary>Lane B218: whether the C# cloth was on when the list was last built; a switch rebuilds it.</summary>
+        private bool _builtWithFallback = ClothFallback.Enabled;
         /// <summary>
         /// Lane B218: this frame's one off-screen decision per character slot (true: culled), and the frame it was made in.
         /// The cull, its counters and every check read it, so they cannot disagree.
         /// </summary>
-        private bool _builtWithFallback = ClothFallback.Enabled;
         private readonly Dictionary<ushort, bool> _offScreen = new();
         private int _offScreenFrame = int.MinValue;
         /// <summary>
@@ -1966,7 +1967,7 @@ namespace FFXU.Runtime.Effects
         }
 
         /// <summary>
-        /// Lane B201: chooses which cache slot (0 or 1) to write for <paramref name="update"/>, never evicting a valid
+        /// Lane B201: chooses which cache slot (0 or 1) to write the new update into, never evicting a valid
         /// slot matching <paramref name="keepUpdate"/> (so fetching <c>prev</c> can never overwrite <c>cur</c> in place
         /// even when update numbers reset or wrap).
         /// </summary>

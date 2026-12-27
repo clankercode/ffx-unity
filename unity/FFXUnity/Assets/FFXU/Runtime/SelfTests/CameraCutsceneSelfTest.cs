@@ -586,7 +586,7 @@ namespace FFXU.Runtime
         /// (<see cref="TalkPathsAt"/>): a walk that ends where it began, to well under this.</summary>
         internal const float SamePlace = 0.5f;
 
-        /// <summary>talk-all (lane B244): whether the leader at <paramref name="me"/> stands where <paramref name="paths"/>
+        /// <summary>talk-all (lane B244): whether the leader at <paramref name="me"/> stands where the paths
         /// were searched (<paramref name="there"/>): within <see cref="SamePlace"/>.</summary>
         internal static bool TalkPathsAt(Vector3 there, Vector3 me) => (me - there).sqrMagnitude <= SamePlace * SamePlace;
 
@@ -694,9 +694,9 @@ namespace FFXU.Runtime
         /// talk-all (lane B240): the character walked to next, or -1 when nobody un-talked is offered. A character whose
         /// walk failed before (<paramref name="failedFrom"/>: where it ended) is not walked to again while the leader is
         /// within <see cref="RetryFromElsewhere"/> of that place, nor over a path that is not clear while another can be
-        /// had. Of the offered: first a character whose walk failed before, now that <paramref name="pathClear"/> holds for
+        /// had. Of the offered: first a character whose walk failed before, now that <c>pathClear</c> holds for
         /// it; else the farthest one whose path is clear. When no path is clear, a character talked to before comes next
-        /// that has a clear path from here and one from beside it to an un-talked character (<paramref name="stoneLeads"/>;
+        /// that has a clear path from here and one from beside it to an un-talked character (<c>stoneLeads</c>;
         /// each once, <paramref name="stonesTried"/>, and never beside the place a walk failed): the leader is brought
         /// round to a place the path is clear from. When there is none, the farthest un-talked is tried once all the same,
         /// those that never failed first. Last, with every un-talked character one whose walk ended where the leader
@@ -705,8 +705,8 @@ namespace FFXU.Runtime
         /// room may have changed, and talk-all never stands still while somebody is un-talked until a run of failed walks
     /// gives the room up (<see cref="TalkGivesUp"/>). Nearest first (before)
         /// took c005 across the Great Hall from beside c006, and that walk never arrived; farthest first crosses the room
-        /// once and works back. Every path search (<paramref name="pathClear"/>, <paramref name="stoneLeads"/>,
-        /// <paramref name="standingAt"/>) is made once a pick, through <paramref name="paths"/> (lane B244,
+        /// once and works back. Every path search (<c>pathClear</c>, <c>stoneLeads</c>,
+        /// <c>standingAt</c>: the inner overload's parameters) is made once a pick, through <paramref name="paths"/> (lane B244,
         /// <see cref="TalkPaths"/>): a new one when none is given; one kept from the last pick at the same place asks none.
         /// </summary>
         internal static int NextTalkTarget(int count, Func<int, Interop.TalkTargetInfo> target, Func<int, int> kindOf,

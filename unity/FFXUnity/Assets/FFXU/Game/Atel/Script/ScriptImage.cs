@@ -87,7 +87,7 @@ public sealed class WorkerImage {
 /// </summary>
 /// <remarks>
 ///     The layout, from all 758 shipped scripts (header names after Fahrenheit's
-///     <c>AtelScriptChunk</c>; see docs/formats/script-block.md):
+///     <c>AtelScriptChunk</c>; see Atel#'s docs/formats/script-block.md):
 ///     <code>
 ///     header (0x38 + 4 per worker), worker headers (0x34 each),
 ///     map entrances (0x20 each), author string, name string (align 4),

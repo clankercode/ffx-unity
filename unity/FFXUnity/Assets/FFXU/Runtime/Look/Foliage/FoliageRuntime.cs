@@ -1097,17 +1097,6 @@ namespace FFXU.Runtime.Looks.Foliage
                 Debug.Log($"ffx foliage: {_revealHold.Room}: reveal hold released after {_revealHold.LastHoldMs:F0} ms");
         }
 
-        /// <summary>
-        /// Whether a place is the room's ground: within reach of the walk mesh's floor, no higher above the nearest floor
-        /// than a slope rising from it would be (a hillside keeps its grass; a canopy or a roof over the floor doesn't).
-        /// </summary>
-        /// <summary>
-        /// Lane B404: classifies the room's map materials with the general scene classifier (the census's facts, measured
-        /// here from the room's own meshes and walk floor in metres; islands are not welded at run time, so the rules read
-        /// each material as one piece), then grows the region's set (Macalania: crystal undergrowth, sprays, flowers, edge
-        /// shards, motes) on the natural ground it finds, in the colours of the room's own crystal and ice textures.
-        /// Nothing outside a region set, indoors or without a walk floor.
-        /// </summary>
         /// <summary>Lane B404 round 4: how many of the palette's colours wear their texture (the log).</summary>
         private static string TexturedSkins(FloraMacalania.Palette p)
         {
@@ -1207,6 +1196,13 @@ namespace FFXU.Runtime.Looks.Foliage
             return data;
         }
 
+        /// <summary>
+        /// Lane B404: classifies the room's map materials with the general scene classifier (the census's facts, measured
+        /// here from the room's own meshes and walk floor in metres; islands are not welded at run time, so the rules read
+        /// each material as one piece), then grows the region's set (Macalania: crystal undergrowth, sprays, flowers, edge
+        /// shards, motes) on the natural ground it finds, in the colours of the room's own crystal and ice textures.
+        /// Nothing outside a region set, indoors or without a walk floor.
+        /// </summary>
         private static void ComputeRegionSet(RoomSetup setup, WorkerOutput output, RoomMap.WalkGeometry? floor, bool indoorRoom,
             Func<Vector3, bool> accept, Color32[]?[] tiles, CancellationToken ct)
         {
@@ -1680,6 +1676,10 @@ namespace FFXU.Runtime.Looks.Foliage
         /// <summary>Lane B404 (dev): one log line per map material with its scene kind and facts (<c>--flora-set-log</c>).</summary>
         private static readonly bool RegionSetLog = BuildFlavor.IsDev && GameSettings.Flag("flora-set-log");
 
+        /// <summary>
+        /// Whether a place is the room's ground: within reach of the walk mesh's floor, no higher above the nearest floor
+        /// than a slope rising from it would be (a hillside keeps its grass; a canopy or a roof over the floor doesn't).
+        /// </summary>
         internal static bool OnGround(RoomMap.WalkGeometry floor, Vector3 at)
         {
             var f = floor.SampleField(at.x, at.z);

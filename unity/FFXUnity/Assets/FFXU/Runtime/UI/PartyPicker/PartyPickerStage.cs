@@ -1668,6 +1668,14 @@ namespace FFXU.Runtime.UI.PartyPicker
             };
         }
 
+        internal void FitBoxOf(int cell, float focus, out float v0, out float v1, out float u0, out float u1)
+        {
+            var m = _cells[cell]!;
+            var camera = CameraOf(cell, m, focus, _cellCount, out _);
+            FitBoxExtent(camera.View, camera.Projection, m.Centre, FrameAcross(m.GameModel), m.FitLo, m.FitHi, m.FitLeft, m.FitRight,
+                out v0, out v1, out u0, out u1);
+        }
+
         /// <summary>
         /// Review B511, for the checks (<c>--picker-models</c>): the stage's one sizing rule over every staged figure. A figure's
         /// height is its fit (feet to head, <see cref="Frame"/>), whatever it wears. <paramref name="figures"/> figures are framed;
@@ -1677,14 +1685,6 @@ namespace FFXU.Runtime.UI.PartyPicker
         /// are on the party's one camera distance (<see cref="PlaceParty"/>). Returns each figure's numbers;
         /// <paramref name="differ"/> says what is wrong, or is empty. Allocates.
         /// </summary>
-        internal void FitBoxOf(int cell, float focus, out float v0, out float v1, out float u0, out float u1)
-        {
-            var m = _cells[cell]!;
-            var camera = CameraOf(cell, m, focus, _cellCount, out _);
-            FitBoxExtent(camera.View, camera.Projection, m.Centre, FrameAcross(m.GameModel), m.FitLo, m.FitHi, m.FitLeft, m.FitRight,
-                out v0, out v1, out u0, out u1);
-        }
-
         internal string FrameCensus(out int figures, out int sized, out int whole, out int shared, out string differ)
         {
             figures = sized = whole = shared = 0;

@@ -268,8 +268,6 @@ namespace FFXU.Modding
             internal readonly List<ModMotion> PushedBattlerMotion = new List<ModMotion>();
         }
 
-        /// <summary>Whether <paramref name="path"/> or a folder between it and the mod's folder is a link (refused even
-        /// when it points back inside).</summary>
         /// <summary>
         /// A regular file and its size. <c>File.Exists</c> says yes to a named pipe and its length reads 0, so one in a mod's
         /// folder passed every check, and reading it held the game's thread at the open. The file is opened without blocking
@@ -307,6 +305,8 @@ namespace FFXU.Modding
         [System.Runtime.InteropServices.DllImport("libc", SetLastError = true)]
         private static extern long lseek(int fd, long offset, int whence);
 
+        /// <summary>Whether <paramref name="path"/> or a folder between it and the mod's folder is a link (refused even
+        /// when it points back inside).</summary>
         private static bool IsLink(string folder, string path)
         {
             try

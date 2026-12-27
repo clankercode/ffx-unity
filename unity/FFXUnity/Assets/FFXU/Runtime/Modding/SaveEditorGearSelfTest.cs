@@ -406,7 +406,7 @@ namespace FFXU.Modding
             return null;
         }
 
-        /// <summary>The weapon worn by character <paramref name="chr"/> in a gear section, or null.</summary>
+        /// <summary>The weapon worn by character <see cref="Chr"/> in a gear section, or null.</summary>
         private static JObject EquippedWeapon(JObject gear)
         {
             if (gear?["gear"] is not JArray rows) return null;

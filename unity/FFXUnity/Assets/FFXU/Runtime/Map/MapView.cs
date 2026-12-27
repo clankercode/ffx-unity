@@ -485,6 +485,11 @@ namespace FFXU.Runtime.RoomMap
             Show(_shown, e, settings, menu);
         }
 
+        /// <summary>Lane B526: whether the passive minimap picture shows this frame. Unlike opening the room
+        /// map, it needs no player control — only a field room, a player to centre on, and the setting.</summary>
+        internal static bool ShowsMinimap(Snapshot s, bool menu, bool hasPlayer, bool settingsOn, bool sceneHeld = false)
+            => FieldAllows(s, menu) && hasPlayer && settingsOn && !sceneHeld; // (review: a held scene hides the game's minimap on purpose)
+
         /// <summary>
         /// Whether this frame's state lets the map show (before the room is in and the player is found): a field room
         /// (<c>/map/</c>), no battle, pause, room change, scene load, menu (<paramref name="menu"/>: FFXU's own blocking
@@ -494,11 +499,6 @@ namespace FFXU.Runtime.RoomMap
         /// sphere (Home's primer room, among others) the machine rests at 0x14, with no screen, until the next save or
         /// load, and the map stayed hidden in every room after it (lane B297).
         /// </summary>
-        /// <summary>Lane B526: whether the passive minimap picture shows this frame. Unlike opening the room
-        /// map, it needs no player control — only a field room, a player to centre on, and the setting.</summary>
-        internal static bool ShowsMinimap(Snapshot s, bool menu, bool hasPlayer, bool settingsOn, bool sceneHeld = false)
-            => FieldAllows(s, menu) && hasPlayer && settingsOn && !sceneHeld; // (review: a held scene hides the game's minimap on purpose)
-
         internal static bool FieldAllows(Snapshot s, bool menu)
         {
             var w = s.World;
@@ -854,13 +854,6 @@ namespace FFXU.Runtime.RoomMap
         internal string CatalogueName => _places.TryGetValue(_map, out var name) ? name : "";
 
         /// <summary>
-        /// Lane B111 (pause-info): a still of the room for the Esc menu's left rail or a bug report: the room framed as the
-        /// room map frames it (turned so its long side lies across the picture), the leader with facing, the exits and the
-        /// other markers as the player has them, and none of the panel's chrome. Drawn into the renderer's still targets,
-        /// which belong to it (the minimap's are not touched); the picture stays until the next call. Null when the room's
-        /// map is not in. <paramref name="scale"/>: screen pixels per panel unit (the markers' size, as the room map's).
-        /// </summary>
-        /// <summary>
         /// Lane B129: when F7 (<see cref="Looks.LiveLook.Revision"/>) or Foliage/Path quality
         /// (<see cref="Looks.Foliage.FoliageRuntime.MaterialRevision"/>) swaps the room's material instances in place,
         /// rebinds <see cref="MapRenderer"/>'s texture tracker to the live materials so animated textures keep running.
@@ -1010,6 +1003,13 @@ namespace FFXU.Runtime.RoomMap
                 FogUiRevision++;
         }
 
+        /// <summary>
+        /// Lane B111 (pause-info): a still of the room for the Esc menu's left rail or a bug report: the room framed as the
+        /// room map frames it (turned so its long side lies across the picture), the leader with facing, the exits and the
+        /// other markers as the player has them, and none of the panel's chrome. Drawn into the renderer's still targets,
+        /// which belong to it (the minimap's are not touched); the picture stays until the next call. Null when the room's
+        /// map is not in. <paramref name="scale"/>: screen pixels per panel unit (the markers' size, as the room map's).
+        /// </summary>
         internal RenderTexture? DrawStill(int width, int height, float scale)
         {
             if (!_roomReady || _renderer == null || !_renderer.Ready || width < 8 || height < 8) return null;

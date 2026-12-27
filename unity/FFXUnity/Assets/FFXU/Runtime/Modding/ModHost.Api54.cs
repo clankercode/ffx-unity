@@ -34,7 +34,7 @@ namespace FFXU.Modding
         /// (the final battle's script-set <c>+0x3b</c> and its statuses-2 bit) in battle only. Returns
         /// <c>true</c> (queued) or <c>false, reason</c> under the usual cheat gate; any refusal is one log
         /// line and one toast, as for the other cheats — the bundled mod asks every update, so a queued
-        /// clear stays silent (no toast, no log) and <paramref name="done"/>'s table reports only whether
+        /// clear stays silent (no toast, no log) and <c>done</c>'s table reports only whether
         /// the game thread took it.
         /// </summary>
         private DynValue ClearEternalAutolife(Mod m, CallbackArguments a)

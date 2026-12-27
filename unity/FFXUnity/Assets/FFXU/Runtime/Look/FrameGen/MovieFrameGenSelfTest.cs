@@ -47,7 +47,7 @@ namespace FFXU.Runtime.Looks.FrameGen
             }
         }
 
-        // Exact B89 excerpts (tools/movie-60fps-trial.py)
+        // Exact B89 excerpts (lane movie-60fps's tools/movie-60fps-trial.py, on its branch)
         internal static readonly ExcerptSpec[] Excerpts =
         {
             new("fast_camera",      "lva_us", 1.0,  10.0, 128),

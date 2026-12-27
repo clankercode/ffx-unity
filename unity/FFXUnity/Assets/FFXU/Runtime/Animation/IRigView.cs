@@ -94,7 +94,7 @@ namespace FFXU.Runtime.Animation
         private static bool? _identity;
         internal static void SetIdentityForTest(bool? on) => _identity = on;
 
-        /// <summary>Where the game's element <paramref name="element"/> is named in <paramref name="name"/>: a socket on it
+        /// <summary>Where the game's element <paramref name="element"/> is named in <paramref name="map"/>: a socket on it
         /// first (gd-ffx's AttachMap), else a bone mapped onto it; empty when neither is.</summary>
         public static string NameOn(RigMap map, int element)
         {

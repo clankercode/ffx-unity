@@ -1022,7 +1022,6 @@ namespace FFXU.Runtime.Looks.Fire
             return false;
         }
 
-        /// <summary>Lane B122/B131: reads the current Classic-draw measurement for <paramref name="entryIndex"/> (with prog-sibling fallback for culled entries).</summary>
         /// <summary>
         /// Lane B136, for the census: fires of this visit whose draws have settled but whose screen probes are not all
         /// back yet.
@@ -1050,6 +1049,7 @@ namespace FFXU.Runtime.Looks.Fire
             return true;
         }
 
+        /// <summary>Lane B122/B131: reads the current Classic-draw measurement for <paramref name="entryIndex"/> (with prog-sibling fallback for culled entries).</summary>
         internal bool TryGetMeasuredSize(ushort entryIndex, out FireMeasuredSize size, out int samples, ushort progIndex = ushort.MaxValue, in FpEntry entry = default)
         {
             if (_measuredByEntry.TryGetValue(entryIndex, out int slotIdx))

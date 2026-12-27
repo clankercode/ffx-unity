@@ -677,7 +677,7 @@ namespace FFXU.Runtime.Effects
         /// <summary>Lane R10: a fall the falling-water look draws instead (never kept here).</summary>
         private bool FallTaken(string id, Draw d) => _fallsHidden && Looks.FallingWater.FallingWaterRules.Effect(id) && CanTakeFall(d, Capture.Blends);
 
-        /// <summary>Whether Build leaves draw <paramref name="id"/>/<paramref name="key"/> out: a listed or rule-classified flickering light while it plays on its own clock.</summary>
+        /// <summary>Whether Build leaves the draw of <paramref name="id"/> (<paramref name="d"/>) out: a listed or rule-classified flickering light while it plays on its own clock.</summary>
         private bool AtOneSkips(string id, in Draw d) => _atActive && IsAtOneDraw(id, Capture, d);
 
         /// <summary>Lane B331, for EditMode tests: whether Build leaves out a draw of <paramref name="id"/> with <paramref name="key"/> (no place: by its program alone).</summary>

@@ -526,9 +526,6 @@ namespace FFXU.Runtime.UI
             if (UnityEngine.Cursor.visible != visible) UnityEngine.Cursor.visible = visible;
         }
 
-        /// <summary>A menu that takes clicks is up: the Esc menu, a save screen, a view holding the input (setup,
-        /// dialogs, loading), the F12 tools, the open map, the battle's spoils, or any list of choices on screen
-        /// (title, battle, shop, dialogue choices). With no running game yet (the setup flow) it counts as a menu.</summary>
         /// <summary>For the checks: whether a menu that takes clicks is up now (the cursor's rule).</summary>
         internal bool MenuUpForTest => MenuUp();
         /// <summary>For the checks: which of the cursor rule's menus are up (allocates; never per frame).</summary>
@@ -557,6 +554,9 @@ namespace FFXU.Runtime.UI
                 if (_menus[i].Shown) why.Append($"list {_menus[i].Root.name}; ");
             return why.Length == 0 ? "none" : why.ToString();
         }
+        /// <summary>A menu that takes clicks is up: the Esc menu, a save screen, a view holding the input (setup,
+        /// dialogs, loading), the F12 tools, the open map, the battle's spoils, or any list of choices on screen
+        /// (title, battle, shop, dialogue choices). With no running game yet (the setup flow) it counts as a menu.</summary>
         private bool MenuUp()
         {
             if ((Stopped is { Open: true }) || Pause is { Blocking: true } || NameEntry is { Open: true } || Shop is { Open: true }

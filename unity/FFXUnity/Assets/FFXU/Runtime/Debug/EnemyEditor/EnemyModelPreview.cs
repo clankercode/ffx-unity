@@ -585,12 +585,6 @@ namespace FFXU.Runtime.DebugTools
         }
 
         /// <summary>
-        /// Lane B252: frames the figure as it idles (its skinned surface at <see cref="IdleSamples"/> points of the
-        /// loop, rigid parts by their bounds) to fill the picture from the fixed view, as the party portraits are
-        /// framed on their bodies. Bones alone miss what hangs past them (a horn, a wing) and count bones the skin
-        /// never reaches (a root left on the ground under a flier). Runs once per model.
-        /// </summary>
-        /// <summary>
         /// Lane B392: samples one pose of the idle loop into <paramref name="points"/> (used by incremental preload
         /// slicing in <see cref="AeonModelCache"/> so framing never stalls a frame).
         /// </summary>
@@ -665,6 +659,12 @@ namespace FFXU.Runtime.DebugTools
             return true;
         }
 
+        /// <summary>
+        /// Lane B252: frames the figure as it idles (its skinned surface at <see cref="IdleSamples"/> points of the
+        /// loop, rigid parts by their bounds) to fill the picture from the fixed view, as the party portraits are
+        /// framed on their bodies. Bones alone miss what hangs past them (a horn, a wing) and count bones the skin
+        /// never reaches (a root left on the ground under a flier). Runs once per model.
+        /// </summary>
         private void FrameIdle()
         {
             _framePoints.Clear();

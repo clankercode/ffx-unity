@@ -953,7 +953,7 @@ namespace FFXU.Runtime.UI.SphereGrid
 
         /// <summary>
         /// Pure geometry builder for tests: emits the exact shared-vertex mitered strip positions and triangle indices
-        /// used by <see cref="PushPolyline"/>.
+        /// of a link strip, as <see cref="PushCachedStrip"/> draws it (the miters of <see cref="ComputeStripMiterOffsets"/>).
         /// </summary>
         internal static void BuildStripGeometry(Vector2[] pts, int ptCount, float halfWidth, bool closed,
             Vector2[] dstVerts, ushort[] dstIndices, out int vertCount, out int indexCount)

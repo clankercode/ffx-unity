@@ -5,12 +5,11 @@ using MoonSharp.Interpreter;
 
 namespace FFXU.Modding
 {
-    /// <summary>Where a window sits: a corner, an edge's middle or the centre of its area.</summary>
-    /// <summary><see cref="UnderMinimap"/> (API 9): at FFXU's minimap's left edge, under its bottom edge, each frame.</summary>
+    /// <summary>Where a window sits: a corner, an edge's middle or the centre of its area; <see cref="UnderMinimap"/> (API 9)
+    /// is at FFXU's minimap's left edge, under its bottom edge, each frame.</summary>
     public enum ModAnchor { TopLeft, Top, TopRight, Left, Center, Right, BottomLeft, Bottom, BottomRight, UnderMinimap }
 
-    /// <summary>The kinds of element a window lays out, top to bottom.</summary>
-    /// <summary>The last five are mod API 66's (lane ui-api66-wire).</summary>
+    /// <summary>The kinds of element a window lays out, top to bottom; the last five are mod API 66's (lane ui-api66-wire).</summary>
     public enum ModItemKind { Text, Row, Bar, Image, Button, List, Space, Tabs, Section, Cards, Table, Flow, TextInput, Checkbox, Choice, Number, Line, Columns }
 
     /// <summary>API 28 (lane B421): one tab/pill entry inside a <see cref="ModItemKind.Tabs"/> strip.</summary>

@@ -97,7 +97,6 @@ namespace FFXU.Tests
             Assert.AreEqual("failed", state.LastExit);
         }
 
-        /// <summary>A load while borrowed asks for no quick save first: the guard would refuse it, and the load with it.</summary>
         /// <summary>Lane B611: whoever waits for a borrow hears why it did not happen.</summary>
         [Test]
         public void ABorrowThatDidNotHappenSaysWhy()
@@ -112,6 +111,7 @@ namespace FFXU.Tests
             Assert.IsNull(state.NotBorrowed);
         }
 
+        /// <summary>A load while borrowed asks for no quick save first: the guard would refuse it, and the load with it.</summary>
         [Test]
         public void ALoadWhileBorrowedKeepsNoProgressFirst()
         {

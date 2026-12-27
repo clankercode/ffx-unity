@@ -11,20 +11,6 @@ using UnityEngine.UIElements;
 
 namespace FFXU.Runtime.UI.Blitz
 {
-    /// <summary>
-    /// Two read-only cards drawn from the game's own blitzball data (<see cref="BlitzState"/>, read natively once per
-    /// game update; nothing here writes game state or takes input):
-    /// <list type="bullet">
-    /// <item>In a match, while the game shows our holder's Action Commands or its technique pick: every technique he
-    /// has equipped, shot or pass, with its HP cost as the game charges it (the technique's own plus the plain pass or
-    /// shot's), greyed where the game leaves it off its list (not enough HP, or too many opponents in the way). The
-    /// game lists only the ones it offers, so a holder short of HP saw no techniques at all (the owner, 2026-12-09
-    /// 19:02).</item>
-    /// <item>In the team menus (<c>bltz0200</c>): on Set Mark, the player under the game's cursor (the pointer moves
-    /// it there) with all his stats; on "Mark:", the marker's stats against each opponent's, EN and AT first (the
-    /// owner, 2026-12-09 19:07).</item>
-    /// </list>
-    /// </summary>
     /// <summary>Lane B384 (API 21): one row in a mod-provided section of a blitzball card.</summary>
     public readonly struct BlitzCardRow
     {
@@ -51,6 +37,20 @@ namespace FFXU.Runtime.UI.Blitz
         public readonly List<BlitzCardRow> Rows = new List<BlitzCardRow>();
     }
 
+    /// <summary>
+    /// Two read-only cards drawn from the game's own blitzball data (<see cref="BlitzState"/>, read natively once per
+    /// game update; nothing here writes game state or takes input):
+    /// <list type="bullet">
+    /// <item>In a match, while the game shows our holder's Action Commands or its technique pick: every technique he
+    /// has equipped, shot or pass, with its HP cost as the game charges it (the technique's own plus the plain pass or
+    /// shot's), greyed where the game leaves it off its list (not enough HP, or too many opponents in the way). The
+    /// game lists only the ones it offers, so a holder short of HP saw no techniques at all (the owner, 2026-12-09
+    /// 19:02).</item>
+    /// <item>In the team menus (<c>bltz0200</c>): on Set Mark, the player under the game's cursor (the pointer moves
+    /// it there) with all his stats; on "Mark:", the marker's stats against each opponent's, EN and AT first (the
+    /// owner, 2026-12-09 19:07).</item>
+    /// </list>
+    /// </summary>
     internal sealed class BlitzCards
     {
         /// <summary>bltz0200's messages: Set Mark (our six and Done), "Mark:" (their six and No Mark), and Set Techs grids.</summary>

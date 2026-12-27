@@ -729,8 +729,8 @@ function hear(id, payload) return announce:heard(room.members[id], payload) end
         };
 
         private static readonly string ListRooms = "02";
-        /// <summary>This version's announce: "FFXU", version 1, no features, no hash; sticky, to the others.</summary>
-        /// <summary>What this FFXU can share (API 61), and no hash: the tests' game has not read its battle data.</summary>
+        /// <summary>This version's announce: "FFXU", version 1, what this FFXU can share (API 61) and no hash (the tests' game
+        /// has not read its battle data); sticky, to the others.</summary>
         private static string Announce
         {
             get

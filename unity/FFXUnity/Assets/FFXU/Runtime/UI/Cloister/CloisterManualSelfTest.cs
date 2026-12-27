@@ -537,7 +537,8 @@ namespace FFXU.Runtime.UI.Cloister
 
         private IEnumerator CheckPadStart(GameHost host, Ui ui, string phase, Action<bool> onDone)
         {
-            // Match PauseView.cs:187's 0.22 s hold and UiSelfTest.cs:431's >0.5 s wait past Pause_Update fade-in.
+            // Match PauseView's own Start tap (ResumeFromCard holds the scan 0.22 s) and UiSelfTest's pause shot (>0.5 s
+            // past Pause_Update fade-in).
             yield return _input.TapPad(GamepadButton.Start, 0.22);
             yield return _input.WaitUntil(() => host.View.Current is { World: { Paused: true } }, 2.5);
             bool paused = host.View.Current is { World: { Paused: true } };

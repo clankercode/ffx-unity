@@ -18,9 +18,9 @@ namespace FFXU.Modding
         /// parsed, so a mod's loop of reads still uses up the budget.</summary>
         public const long ItemNameReadSteps = 64;
 
-        /// <summary><c>ffxu.data.item_name(id)</c>: the game's name of item <paramref name="id"/> in the player's
+        /// <summary><c>ffxu.data.item_name(id)</c>: the game's name of item <c>id</c> in the player's
         /// language, as the toast of a grant shows it; or <c>nil, reason</c> while no game is loaded, for an item the
-        /// game does not have, or when the host has no item names. <paramref name="id"/> is what
+        /// game does not have, or when the host has no item names. <c>id</c> is what
         /// <c>ffxu.cheats.grant_item</c> takes: <c>0x2000</c> + the kernel item table index, or a known sphere name.
         /// Not cheat-gated: it reads the game's text, nothing of the save.</summary>
         private DynValue DataItemName(Mod m, CallbackArguments a)

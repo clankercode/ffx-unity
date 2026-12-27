@@ -331,9 +331,6 @@ function M.has_status(b, id)
   return false
 end
 
--- The party members who are KO'd and can be revived (the `ally_ko` condition, lib/std.lua's revive list),
--- party order. A KO'd Zombie is left out: the game ignores Life and Phoenix Down on a Zombie until Holy Water
--- cures it, so a revive spent there is lost, turn after turn (lane B523 review).
 -- Whether enemy entry <e> is one that the `enemy:<name>` term for <want> counts (nil: every enemy): the enemy's
 -- lower-cased name contains <want>. The turn's name map (ctx.enemy_names, built once a decide) is read first.
 function M.enemy_named(ctx, e, want)
@@ -342,6 +339,9 @@ function M.enemy_named(ctx, e, want)
   return nm ~= nil and nm:find(want, 1, true) ~= nil
 end
 
+-- The party members who are KO'd and can be revived (the `ally_ko` condition, lib/std.lua's revive list),
+-- party order. A KO'd Zombie is left out: the game ignores Life and Phoenix Down on a Zombie until Holy Water
+-- cures it, so a revive spent there is lost, turn after turn (lane B523 review).
 function M.collect_ko(state_battlers)
   local out = {}
   if not state_battlers then return out end
@@ -807,11 +807,11 @@ local function note_skip(ctx, id, why)
   last_skipped = list
 end
 
--- A short reason for the first `when` term that failed. Nil when the rule is merely out of place: a chest
--- term in a battle with no chest to steal from, or after the chest wait was given up.
 -- The status id at the end of a failed status term, without its `+N` count.
 local function status_of(rest) return (rest:gsub("%+%d+$", "")):match("([a-z_]+)$") end
 
+-- A short reason for the first `when` term that failed. Nil when the rule is merely out of place: a chest
+-- term in a battle with no chest to steal from, or after the chest wait was given up.
 local function skip_reason(term, ctx)
   term = term or "when is false"
   if term:sub(1, 6) == "chest_" and (ctx.stealable_chest == nil or ctx.chest_given_up) then return nil end

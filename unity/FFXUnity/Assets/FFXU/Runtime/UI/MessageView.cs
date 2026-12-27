@@ -2136,11 +2136,6 @@ namespace FFXU.Runtime.UI
         }
 
         /// <summary>
-        /// For the checks: a line drawn in a window of FFXU's own (id 15, which the game never uses) as the game's
-        /// would
-        /// be, through the same layout and markup, at a place on the PS2 screen; null hides it.
-        /// </summary>
-        /// <summary>
         /// Lane B587: <see cref="TryWindowRect"/> in panel coordinates (as <c>worldBound</c>), for a check that a hint
         /// elsewhere on the screen never covers a game window.
         /// </summary>
@@ -2248,10 +2243,6 @@ namespace FFXU.Runtime.UI
             return text.ToString();
         }
 
-        /// <param name="bare">Lane B154: drawn as the game's plateless subtitle style (with the band when Settings ›
-        /// Interface › "Subtitle background" is on), for the contrast check on scenes where no line is spoken
-        /// (developer
-        /// saves open at a save sphere).</param>
         /// <summary>
         /// Lane B248, for tests: whether a window's text ends in a page break, and whether its mark is drawn.
         /// </summary>
@@ -2320,6 +2311,13 @@ namespace FFXU.Runtime.UI
             return _windows.TryGetValue(id, out var w) && w.Shown && w.KeyHint(out badges, out words);
         }
 
+        /// <summary>
+        /// For the checks: a line drawn in a window of FFXU's own (id 15, which the game never uses) as the game's would
+        /// be, through the same layout and markup, at a place on the PS2 screen; null hides it.
+        /// </summary>
+        /// <param name="bare">Lane B154: drawn as the game's plateless subtitle style (with the band when Settings ›
+        /// Interface › "Subtitle background" is on), for the contrast check on scenes where no line is spoken
+        /// (developer saves open at a save sphere).</param>
         internal void ShowForTest(string text, int x, int y, bool bare = false)
         {
             _testLine = text; _testX = x; _testY = y; _testBare = bare;
@@ -2645,7 +2643,7 @@ namespace FFXU.Runtime.UI
             }
 
             /// <summary>
-            /// Lane B248: the mark is shown while a page follows and <paramref name="blinkOn"/>; where, depends on
+            /// Lane B248: the mark is shown while a page follows and <paramref name="on"/>; where, depends on
             /// the window: inside a plate's corner, or beside a bare line, which has no plate. Lane B492: from the
             /// frame it shows, its fade counts its own seconds (<see cref="FadeMore"/>): it comes in from its faintest.
             /// </summary>
@@ -3495,7 +3493,6 @@ namespace FFXU.Runtime.UI
                 Root.RegisterCallback<GeometryChangedEvent>(_ => PlaceAndSync());
             }
 
-            /// <summary>The opacity of the fade, set only when it changed (no style churn on a still window).</summary>
             /// <summary>
             /// Lane B180: the body's lines start where the rows' text does (<see cref="BodyAtRowText"/>), measured from
             /// the first row as laid out (the cursor cell's width at this size), or at the window's edge again.
@@ -3598,6 +3595,7 @@ namespace FFXU.Runtime.UI
             private float _lineHeight = float.NaN, _measuredSize;
             private bool _measuredHeavy, _measuredBare;
 
+            /// <summary>The opacity of the fade, set only when it changed (no style churn on a still window).</summary>
             internal void Draw()
             {
                 Shown = true;

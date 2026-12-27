@@ -1114,11 +1114,6 @@ namespace FFXU.Runtime.Cameras
         private readonly HashSet<string> _eyeLogged = new HashSet<string>();
         private float[] _heightsScratch = new float[0];
 
-        /// <summary>
-        /// The leader's eye bone: the highest of the elements its drawn skin follows (the owner, 2026-12-05: the view sat
-        /// about a foot above Tidus's eyes when it took the highest element of all). <paramref name="skinned"/> is false
-        /// while the model isn't drawn yet; the highest element of all is returned then.
-        /// </summary>
         /// <summary>Which of the leader's skeleton elements its drawn skin follows (per model, kept once found), or null
         /// while the model isn't drawn yet.</summary>
         private bool[]? SkinnedElements(Api.Actor a)
@@ -1151,6 +1146,11 @@ namespace FFXU.Runtime.Cameras
             return false;
         }
 
+        /// <summary>
+        /// The leader's eye bone: the highest of the elements its drawn skin follows (the owner, 2026-12-05: the view sat
+        /// about a foot above Tidus's eyes when it took the highest element of all). <paramref name="skinned"/> is false
+        /// while the model isn't drawn yet; the highest element of all is returned then.
+        /// </summary>
         private int EyeBone(Api.Actor a, out bool skinned)
         {
             float topAll = TopBone(a, null, 0, out _, out int all);

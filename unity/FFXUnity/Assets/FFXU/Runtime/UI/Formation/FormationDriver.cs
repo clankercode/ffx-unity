@@ -155,14 +155,14 @@ namespace FFXU.Runtime.UI.Formation
                 _lastWasCommit = false;
         }
 
+        private CursorWalk _walk; // lane B476: this goal's walk of the game's cursor, for one move of the player's
+
         /// <summary>
         /// Computes the next scan code to tap for <paramref name="state"/> (0: wait or finished).
         /// Enforces B29: returns 0 and clears whenever <paramref name="formationMenuOpen"/> is false or
-        /// <paramref name="blocked"/> / <paramref name="playerActed"/> is true.
+        /// <paramref name="blocked"/> / <paramref name="playerActed"/> is true. The overload below without its quiet flag
+        /// (lane B476).
         /// </summary>
-        private CursorWalk _walk; // lane B476: this goal's walk of the game's cursor, for one move of the player's
-
-        /// <summary>The same walk without its quiet flag (lane B476).</summary>
         public int NextScan(FormationState state, bool formationMenuOpen, bool blocked, bool playerActed, double now) =>
             NextScan(state, formationMenuOpen, blocked, playerActed, now, out _);
 

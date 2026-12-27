@@ -148,7 +148,7 @@ namespace FFXU.Modding
 
         /// <summary>
         /// <c>ffxu.menu.toggle(id, label, fn[, description or opts])</c>: a checkbox row on the mod's page. Confirm runs
-        /// <paramref name="fn"/>; its answer (true or false) is the row's new state, without one the state flips. In opts,
+        /// <c>fn</c>; its answer (true or false) is the row's new state, without one the state flips. In opts,
         /// <c>checked</c> sets the state as it is registered (the mod's own), beside <c>description</c> and <c>section</c>.
         /// </summary>
         private DynValue MenuToggle(Mod m, CallbackArguments a)

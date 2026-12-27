@@ -1412,7 +1412,6 @@ namespace FFXU.Runtime.Battle.Ragdolls
             return RagdollGuard.Finite(dsq) && dsq > 1e-6f ? d / Mathf.Sqrt(dsq) : Vector3.forward;
         }
 
-        /// <summary>Pushes the bodies within <paramref name="reach"/> of <paramref name="at"/> outward and a little up.</summary>
         /// <summary>
         /// Lane B462: a hit's push travels as a wave (<see cref="RagdollWaves"/>, only the body hit kicked at once) when any
         /// limp body lies in water; otherwise every body in reach is kicked at once, as before B462 (land: no change).
@@ -1424,6 +1423,7 @@ namespace FFXU.Runtime.Battle.Ragdolls
             return false;
         }
 
+        /// <summary>Pushes the bodies within <paramref name="reach"/> of <paramref name="at"/> outward and a little up.</summary>
         internal void Blast(Vector3 at, float reach, float speed, string why, int directBattler = -1, Vector3? attackerPos = null, float splashSpeed = -1f)
         {
             // lane B278: a push from a place, reach or speed PhysX can't take is not given (a NaN kick crashes the step)

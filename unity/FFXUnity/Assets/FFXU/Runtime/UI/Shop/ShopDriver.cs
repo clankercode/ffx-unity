@@ -208,11 +208,6 @@ namespace FFXU.Runtime.UI.Shop
             _waiting = false;
         }
 
-        /// <summary>
-        /// Computes the next scan code to tap for <paramref name="state"/> (0: wait or finished).
-        /// Enforces B29: returns 0 and clears whenever <paramref name="shopMaskUp"/> or <paramref name="blocked"/>
-        /// says the game's shop cannot be driven.
-        /// </summary>
         private ListPager _pager; // lane B509: the walk of a single-column list
 
         private CursorWalk _walk; // lane B476: this goal's walk of the game's cursor, for one move of the player's
@@ -221,7 +216,11 @@ namespace FFXU.Runtime.UI.Shop
         private static int CursorOf(ShopState s) =>
             ((int)s.Page << 12) | ((s.CmdCursor & 0xf) << 8) | (s.ListCursor & 0xff) | ((s.DialogCursor & 0xf) << 16);
 
-        /// <summary>The same walk without its quiet flag (lane B476).</summary>
+        /// <summary>
+        /// Computes the next scan code to tap for <paramref name="state"/> (0: wait or finished).
+        /// Enforces B29: returns 0 and clears whenever <paramref name="shopMaskUp"/> or <paramref name="blocked"/>
+        /// says the game's shop cannot be driven. The overload below without its quiet flag (lane B476).
+        /// </summary>
         public int NextScan(ShopState state, bool shopMaskUp, bool blocked, bool playerActed, double now) =>
             NextScan(state, shopMaskUp, blocked, playerActed, now, out _);
 

@@ -95,16 +95,16 @@ namespace FFXU.Modding
         };
 
         /// <summary>
-        /// Lane B400: the primers whose spot cannot be reached again (the guide's <c>missable</c>): XIX, XX and XXI in
-        /// Al Bhed Home and XXII in Bevelle Temple. A test holds both tables to the guide's.
-        /// </summary>
-        /// <summary>
         /// Lane B400: the primers the game also puts in the Bikanel desert while they are still missing (the guide's
         /// second pickups: the ships' rooms cannot be revisited). The desert's row lists them too, in <c>also</c>.
         /// </summary>
         private static readonly int[] PrimersCopiedToTheDesert = { 1, 3, 5, 14 };
         private static readonly string[] TheDesert = { "bikanel" };
 
+        /// <summary>
+        /// Lane B400: the primers whose spot cannot be reached again (the guide's <c>missable</c>): XIX, XX and XXI in
+        /// Al Bhed Home and XXII in Bevelle Temple. A test holds both tables to the guide's.
+        /// </summary>
         private static readonly bool[] PrimerMissable =
         {
             false, false, false, false, false, false, false, false, false,

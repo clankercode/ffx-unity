@@ -25,7 +25,7 @@ namespace FFXU.Game.Atel.Text
 ///         <item>A battle script reads <c>new_&lt;lang&gt;pc/battle/btl/&lt;name&gt;/&lt;name&gt;.bin</c>; 163 of the
 ///         863 battles have one. What a battle without a table shows is not known.</item>
 ///         <item>A monster's script has no table of its own: it runs in the battle's ctrl work, so a message
-///         index means the current battle's message (<c>docs/editor.md</c>).</item>
+///         index means the current battle's message (Atel#'s <c>docs/editor.md</c>).</item>
 ///     </list>
 /// </remarks>
 public sealed class ScriptMessages {

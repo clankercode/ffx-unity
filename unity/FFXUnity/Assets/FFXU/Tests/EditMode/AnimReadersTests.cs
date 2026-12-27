@@ -501,7 +501,7 @@ namespace FFXU.Tests
             finally { batch.Dispose(); Object.DestroyImmediate(node); }
         }
 
-        // ---- 3. Non-uniform root scale (RetargetRig.cs:510) & StateView3D:2008 nit ----
+        // ---- 3. Non-uniform root scale (RetargetState.ElementFrame) & StateView3D's prop blend (blendProp) nit ----
 
         [Test]
         public void UnmappedSocketOnNonUniformlyScaledTurnedHolderMatchesMatrixReference()
@@ -546,7 +546,7 @@ namespace FFXU.Tests
         [Test]
         public void ElementFrameWithoutPropPreviousEvaluatesUnmappedRelationAtT1()
         {
-            // Guards the StateView3D.cs:2008 nit: when prop.FramePrevious is null (blendProp == false),
+            // Guards StateView3D's prop blend (its blendProp): when prop.FramePrevious is null (blendProp == false),
             // ElementFrame receives prev = null, alpha = 1f and matches t=1.0 rather than blending with holder.FramePrevious.
             var (node, _, driver, st, _) = BuildStandInFixture();
             var batch = new PoseBatch();

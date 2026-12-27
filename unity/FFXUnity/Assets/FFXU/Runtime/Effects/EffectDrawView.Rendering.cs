@@ -802,13 +802,13 @@ namespace FFXU.Runtime.Effects
             return n;
         }
 
+        // the colours as the starts' channel takes them (Vector4), for an upload without starts (main thread only)
+        private static Vector4[] _colourStarts = new Vector4[InitialVertices];
+
         /// <summary>
         /// Puts one capture's vertices and its parts' primitives in <paramref name="mesh"/>, replacing the last
         /// capture's whole. The arrays may be longer than what is used.
         /// </summary>
-        // the colours as the starts' channel takes them (Vector4), for an upload without starts (main thread only)
-        private static Vector4[] _colourStarts = new Vector4[InitialVertices];
-
         public static void Upload(Mesh mesh, Vector3[] positions, Color[] colours, Vector2[] uvs, int vertices, int[] indices,
             List<(Material Material, int Pass, int First, int Count, MeshTopology Topology)> parts)
             => Upload(mesh, positions, colours, uvs, vertices, indices, parts, null, null);

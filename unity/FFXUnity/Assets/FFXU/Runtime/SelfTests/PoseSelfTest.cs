@@ -152,7 +152,7 @@ namespace FFXU.Runtime
         private int _closeTurn, _closeSweep = 180, _closeDistance = 60, _closeLift = 10;
         private int _warpMap, _warpEntrance;
         // lane B305: --pose-lie=DEG (with --pose-closeup) lays the close-up character back by DEG about its side axis
-        // (90: on its back), the game's pose kept, then waits --pose-lie-settle=S (2.5) for its hair to hang before
+        // (90: on its back), the game's pose kept, then waits --pose-lie-settle-ms=MS (2500) for its hair to hang before
         // the shots, which look from its sides with the world's up
         private float _lie, _lieSettle = 2.5f, _lieHeight;
         private Vector3 _lieSide;

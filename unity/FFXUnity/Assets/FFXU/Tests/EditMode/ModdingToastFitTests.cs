@@ -551,13 +551,13 @@ namespace FFXU.Tests
 
         // ---- The bundled mods -------------------------------------------------------------------------------------
 
+        /// <summary>What the Jecht Spheres mod's count can be (lane B477; ten since B485): n of the ten spheres, none to all.</summary>
+        private static readonly string[] JechtCounts = Enumerable.Range(0, 11).Select(n => n + "/10").ToArray();
+
         /// <summary>
         /// The toasts a bundled mod builds at run time: by the mod's id and the literal its text starts with, what can
         /// follow it. Primer Helper says why its save scan was refused (the host's own words, <c>ModHost.Api18.cs</c>).
         /// </summary>
-        /// <summary>What the Jecht Spheres mod's count can be (lane B477; ten since B485): n of the ten spheres, none to all.</summary>
-        private static readonly string[] JechtCounts = Enumerable.Range(0, 11).Select(n => n + "/10").ToArray();
-
         private static readonly Dictionary<(string Mod, string Start), string[]> DynamicToasts =
             new Dictionary<(string, string), string[]>
             {

@@ -92,8 +92,8 @@ namespace FFXU.Runtime.UI.Battle
         internal string IdleText => _preview?.IdleClip is { } c ? "0x" + c.Motion.ToString("x4") : "rest";
         /// <summary>For the checks: "live", "model" or "initial", what the avatar shows.</summary>
         internal string PortraitKind { get; private set; } = "";
-        /// <summary>Tests (lane B435): how many of the Magus Sisters' pictures are on show: 3 on their page, else 0.</summary>
-        /// <summary>For tests: the pictures the Magus Sisters page draws in its head (0 on any other aeon's page).</summary>
+        /// <summary>Tests (lane B435): how many of the Magus Sisters' pictures are on show (the ones their page draws in its
+        /// head): 3 on their page, else 0.</summary>
         internal int SisterPicturesShown => _magus ? SisterPicturesOn : 0;
         private int SisterPicturesOn
         {

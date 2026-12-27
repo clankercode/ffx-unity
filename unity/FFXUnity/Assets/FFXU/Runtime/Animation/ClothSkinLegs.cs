@@ -585,9 +585,6 @@ namespace FFXU.Runtime.Animation
             if (sb.FloorY > top) top = sb.FloorY;
         }
 
-        /// <summary>Lane B585: how far up a skin sample at <paramref name="p"/> must go to sit
-        /// <see cref="FloorClearance"/> above the floor under it, if further than the legs' need. Only a floor no higher
-        /// than <paramref name="ceiling"/> (<see cref="SkinCeiling"/>) is under it.</summary>
         private void CountUnderFloor(Vector3 p, float scale)
         {
             float dRoot = _floor.GetDistanceToPoint(p);
@@ -596,6 +593,9 @@ namespace FFXU.Runtime.Animation
             if (plane.GetDistanceToPoint(p) < -SkinUnderReport * scale) LastSkinUnderFloor++;
         }
 
+        /// <summary>Lane B585: how far up a skin sample at <paramref name="p"/> must go to sit
+        /// <see cref="FloorClearance"/> above the floor under it, if further than the legs' need. Only a floor no higher
+        /// than <paramref name="ceiling"/> (<see cref="SkinCeiling"/>) is under it.</summary>
         private void FloorNeed(Vector3 p, float scale, float ceiling, ref float need, ref Vector3 normal)
         {
             float clear = FloorClearance * scale;

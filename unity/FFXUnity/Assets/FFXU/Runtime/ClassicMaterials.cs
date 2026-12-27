@@ -291,15 +291,15 @@ namespace FFXU.Runtime
         internal static long EffectiveRenderOrder(long renderOrder, long dobjKind) =>
             dobjKind == 1 && renderOrder < 100_000_000L ? renderOrder + 100_000_000L : renderOrder;
 
+        /// <summary>Lane B298: the queue of an opaque part in the far class (<c>m_DObjKind == 1</c>), drawn before the
+        /// room's other opaque parts (2000), as the game sorts it.</summary>
+        internal const int FarOpaqueQueue = 1990;
+
         /// <summary>
         /// Maps FFX's <c>m_render_order</c> (including the 100,000,000 <c>m_DObjKind == 1</c> class) to Unity's
         /// render queue: <c>ro / 1e8 == 1</c> first (2600..3099), others second (3100..3599), ordered by
         /// <c>ro % 1000</c> ascending then <c>(ro % 100000) / 1000</c> ascending (<c>PCheckVisibleBoundsJob_compareEntries</c>).
         /// </summary>
-        /// <summary>Lane B298: the queue of an opaque part in the far class (<c>m_DObjKind == 1</c>), drawn before the
-        /// room's other opaque parts (2000), as the game sorts it.</summary>
-        internal const int FarOpaqueQueue = 1990;
-
         internal static int RenderQueue(long order, bool layer, bool post, bool blend)
         {
             if (layer) return 2510;
@@ -461,7 +461,7 @@ namespace FFXU.Runtime
         /// <summary>
         /// A 2D layer's material for the map's pass (gd-ffx's <c>LayerPass</c>): in
         /// <c>preTransparentATC</c> (<paramref name="atc"/>) the layers that write depth cut at alpha
-        /// 0.5; in <c>preTransparent</c> nothing is cut. In UI prerender overlay mode (<paramref name="uiOverlay"/>,
+        /// 0.5; in <c>preTransparent</c> nothing is cut. In UI prerender overlay mode (the four-argument overload's <c>uiOverlay</c>,
         /// lane B164: <c>PhyreScene_DrawUIPrerenderScene</c>, e.g. swin02/slik00 travel maps), layers draw on top of
         /// the 3D world with <c>preTransparent</c> (no ATC cut, <c>ZTest Always</c>, <c>ZWrite Off</c>, safe NDC z).
         /// The layer's own pass puts the variant's depth write back first (lane B214): an overlay's had turned it off.

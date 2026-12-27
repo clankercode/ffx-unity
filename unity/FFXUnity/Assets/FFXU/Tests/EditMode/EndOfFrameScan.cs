@@ -57,8 +57,9 @@ namespace FFXU.Tests.EditMode
         /// <summary>How many times <paramref name="call"/> matches the source's code (comments and literals aside).</summary>
         internal static int Count(string source, Regex call) => call.Matches(Blanked(source)).Count;
 
-        /// <summary><paramref name="source"/> with its comments, string and char literals and preprocessor lines as
-        /// blanks: line for line and character for character otherwise, so positions and line numbers hold.</summary>
+        /// <summary><paramref name="src"/> with its comments, string and char literals and preprocessor lines as
+        /// blanks, line for line, so line numbers hold. A char literal and a string's prefix come out shorter, so a position
+        /// in the result is not one in the source.</summary>
         internal static string Blanked(string src)
         {
             var sb = new StringBuilder(src.Length);

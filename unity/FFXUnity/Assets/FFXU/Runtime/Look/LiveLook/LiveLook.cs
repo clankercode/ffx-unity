@@ -65,12 +65,12 @@ namespace FFXU.Runtime.Looks
             catch (Exception e) when (e is System.IO.IOException or UnauthorizedAccessException) { return false; }
         }
 
+        private static readonly int SetSlot = LiveLookProfile.Register("FFXU.LiveLook.Set");
+
         /// <summary>
         /// Sets the look. False when pinned by the command line (nothing changes); true otherwise, also when it
         /// already was <paramref name="classic"/>. <paramref name="source"/> names the caller for the log.
         /// </summary>
-        private static readonly int SetSlot = LiveLookProfile.Register("FFXU.LiveLook.Set");
-
         public static bool Set(bool classic, string source)
         {
             using (LiveLookProfile.Enter(SetSlot))
