@@ -515,8 +515,12 @@ fn ask(e: &mut Exec, r: &Request) -> Result<(Formation, i8), Refusal> {
     }
     e.mem().write(FIRST_ATTACK_SET, was);
     e.mem().write_bytes(SAVE_BLOCK, &own);
-    let _ = e.call_cdecl(EI_ABM_PARA_GET, &[]);
+    let rebuilt = e.call_cdecl(EI_ABM_PARA_GET, &[]);
     e.mem().write_bytes(SAVE_BLOCK, &own);
+    if let Err(why) = rebuilt {
+        // a call fails only as the run ends: nobody plays on with the stale records, and the refusal stands
+        ffx_host::log::note(&format!("ffx battle drive: eiAbmParaGet on the own save after a refused start: {why}"));
+    }
     Err(Refusal::Game)
 }
 
@@ -817,8 +821,15 @@ pub(super) mod tests {
 
     /// The rebuild writes into the block, and leaves a mark of the block it saw.
     const SEEN: u32 = FIELDS + 0x800;
+    /// Set: the run ends in the rebuild that many calls from now.
+    const ENDS_IN: u32 = FIELDS + 0xa00;
     fn game_para_get(e: &mut Exec, _: &Args) -> Ret {
         let mut mem = e.mem();
+        let left: u8 = mem.read(ENDS_IN);
+        mem.write(ENDS_IN, left.saturating_sub(1));
+        if left == 1 {
+            e.shared().stop_all(ffx_host::exec::Stop::Failed("planted".into(), 0));
+        }
         let first: u32 = mem.read(SAVE_BLOCK + 0x100);
         mem.write(SEEN, first);
         mem.write(SAVE_BLOCK + 0x100, 0xffff_ffffu32);
@@ -1038,6 +1049,24 @@ pub(super) mod tests {
         e.mem().write(crate::map_jump::MENU_ACTIVE_MASK, 0u32);
         // MsBattleLabelExe answers -1 for this too: only g_BtlExe tells
         expect(&mut e, &unknown, Refusal::Game);
+    }
+
+    /// The rebuild for the player's own block fails only as the run ends: the block is the player's all the same, and
+    /// who asked is told what the refusal was.
+    #[test]
+    fn a_refused_start_keeps_the_save_when_the_run_ends_in_its_rebuild() {
+        let _one = fresh();
+        let mut e = in_field();
+        assert!(arm(0));
+        let own = live(&e);
+        e.mem().write(ENDS_IN, 2u8);
+        ask_for(&mut e, &Start { scene: 0x0047_0006, ..host_start() }, &host_block(), 0).unwrap();
+        assert!(e.call_cdecl(EI_ABM_PARA_GET, &[]).is_err(), "the run is over");
+        assert!(live(&e) == own, "the live block changed");
+        assert_eq!(e.mem().read::<i8>(FIRST_ATTACK_SET), -1);
+        assert_eq!(told(0).iter().map(|t| (t.0, t.3[0])).collect::<Vec<_>>(), [(EVENT_REFUSED, Refusal::Game as u32)]);
+        let notes = ffx_host::log::notes();
+        assert_eq!(notes.iter().filter(|n| n.contains("after a refused start")).count(), 1, "{notes:#?}");
     }
 
     /// Lane B611: with a block or on the live one, a start whose player's own block is not kept writes nothing.
