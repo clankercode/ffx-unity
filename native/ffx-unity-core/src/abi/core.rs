@@ -2,7 +2,7 @@
 // Adapted from gd-ffx; see THIRD-PARTY-NOTICES.md.
 
 //! Lifecycle, snapshot, input and audio ABI.
-use super::{Buf, string, with_game, write_error, write_json, write_text};
+use super::{Buf, boundary, string, with_game, write_error, write_json, write_text};
 use crate::game::{BRIDGE, Game};
 use crate::platform::{PADS, Pad};
 use ffx_host::requests::Request;
@@ -44,14 +44,14 @@ pub extern "C" fn ffxu_abi_version() -> u32 {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ffxu_version(buf: *mut c_char, cap: u32) -> i32 {
-    unsafe {
+    boundary(-1, || unsafe {
         write_json(
             buf,
             cap,
             &json!({"ffx_rust_commit": env!("FFX_RUST_COMMIT"),
         "state_api_version": ffx_state::API_VERSION, "library_version": env!("CARGO_PKG_VERSION")}),
         )
-    }
+    })
 }
 
 #[unsafe(no_mangle)]
@@ -479,8 +479,10 @@ pub extern "C" fn ffxu_audio_set_realtime(bus: i32, on: i32) -> i32 {
 /// `dir` is a NUL-terminated UTF-8 string.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ffxu_audio_bus_dump(dir: *const c_char, seconds: f64) -> i32 {
-    let Ok(dir) = (unsafe { string(dir) }) else { return 0 };
-    i32::from(crate::buses::dump::start(std::path::Path::new(&dir), seconds).is_ok())
+    boundary(0, || {
+        let Ok(dir) = (unsafe { string(dir) }) else { return 0 };
+        i32::from(crate::buses::dump::start(std::path::Path::new(&dir), seconds).is_ok())
+    })
 }
 /// How far the heard sound is behind the game's mixer, in seconds of the mix (the native queue and the time-stretch,
 /// not Unity's own buffer), and in `rate` (when not null) the rate the mix is stretched at now (1: as it is): a stock

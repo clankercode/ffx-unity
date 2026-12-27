@@ -22,6 +22,7 @@ mod mods; // lane B134 (enemy-editor)
 mod shatter; // lane B23 (screen-passes)
 mod entry; // lane B512 (battle-entry-effect)
 pub(crate) mod diagnostics;
+pub(crate) use classic::boundary;
 #[cfg(test)]
 pub(crate) use core::ffxu_stop;
 #[cfg(test)]
@@ -165,4 +166,43 @@ pub(crate) unsafe fn write_error(buf: *mut c_char, cap: u32, message: &str) -> i
 
 pub(crate) unsafe fn write_json(buf: *mut c_char, cap: u32, value: &serde_json::Value) -> i32 {
     unsafe { write_text(buf, cap, &value.to_string()) }
+}
+
+#[cfg(test)]
+mod tests {
+    /// A panic that leaves an `extern "C"` function ends the player, so an export that builds text or opens files runs
+    /// under a guard. The bare ones left are switches and counters.
+    #[test]
+    fn an_export_that_builds_text_has_a_panic_guard() {
+        const GUARDS: [&str; 6] =
+            ["with_game(", " boundary(", "::boundary(", "catch_unwind(", "run_json(", "warp_answer("];
+        const BUILDS: [&str; 6] = ["format!", "println!", "json!", "write_text(", "write_json(", "Path::"];
+        let has = |body: &str, words: &[&str]| words.iter().any(|w| body.contains(w));
+        let (mut marked, mut exports, mut bare) = (0, 0, Vec::new());
+        let mut paths = vec![std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src")];
+        while let Some(path) = paths.pop() {
+            if path.is_dir() {
+                paths.extend(std::fs::read_dir(&path).unwrap().map(|e| e.unwrap().path()));
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).unwrap();
+            marked += text.matches("(no_mangle)]\n").count();
+            for item in text.split("extern \"C\" fn ").skip(1) {
+                let (name, rest) = item.split_once('(').unwrap();
+                // a macro's exports are named by its parameter ("$symbol")
+                if !name.starts_with("ffxu_") && !name.starts_with('$') {
+                    continue;
+                }
+                exports += 1;
+                let body = rest.split("\n}").next().unwrap();
+                if has(body, &BUILDS) && !has(body, &GUARDS) {
+                    bare.push(name.to_owned());
+                }
+            }
+        }
+        assert!(exports > 300, "{exports}");
+        assert_eq!(exports, marked, "exports this test does not read");
+        bare.sort();
+        assert!(bare.is_empty(), "exports without a panic guard: {bare:?}");
+    }
 }

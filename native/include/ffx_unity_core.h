@@ -230,7 +230,8 @@ int32_t ffxu_map_jump_refused_rooms(char *buf, uint32_t cap);
 /* Lane B137: live g_SaveData fields for the room graph (visited/current/story/airship) as JSON. */
 int32_t ffxu_room_graph_save_state(ffxu_game *g, char *buf, uint32_t cap);
 /* Drains asynchronously completed requests; JSON array of strings. A sizing
- * probe/undersized buffer does not consume results. Lines starting "devboot:"
+ * probe/undersized buffer does not consume results. A request that was refused
+ * or failed answers with a line that starts with "err ". Lines starting "devboot:"
  * are notes about a developer save's sphere-grid rebuild (devboot.rs), not
  * answers to a request; readers picking a request's answer skip them. */
 int32_t ffxu_request_results(ffxu_game *g, char *buf, uint32_t cap);
@@ -388,7 +389,7 @@ int32_t ffxu_pad_vibration(ffxu_game *g, int32_t index, ffxu_vibration *out);
  * and remap channels in Unity if its output format differs. */
 int32_t ffxu_audio_pull(ffxu_game *g, float *dst, int32_t frames);
 /* Lane B255: prints the per-hook fire counts collected when --hook-census or
- * FFXU_HOOK_CENSUS=1 is active (returns number of hooked addresses, or 0 when off). */
+ * FFXU_HOOK_CENSUS=1 is active (returns number of hooked addresses, 0 when off, -1 on an error). */
 int32_t ffxu_hook_census_dump(void);
 
 /* Lane B603 (mp-battle-tap): the battle tap, off by default (docs/multiplayer-battle-tap.md). It observes
