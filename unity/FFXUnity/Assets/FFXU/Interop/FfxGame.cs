@@ -524,10 +524,6 @@ namespace FFXU.Interop
         }
 
         public bool RequestDevSave(int n) => ffxu_request_devsave(_game, n) != 0;
-        /// <summary>
-        /// Lane B66: cheap pre-check for <see cref="RequestMapJump"/>. Returns <c>null</c> when a jump to
-        /// (<paramref name="map"/>, <paramref name="entrance"/>) is allowed right now, or the native refusal reason.
-        /// </summary>
         public bool RequestMapJump(int map, int entrance) => ffxu_request_map_jump(_game, map, entrance) != 0;
         /// <summary>The pre-check's answer until the game thread has read the field state for it (it reads only while
         /// asked, lane B66's review): not a refusal, just "ask again next frame".</summary>
@@ -551,6 +547,10 @@ namespace FFXU.Interop
             "cannot warp while an event effect is playing",
             "cannot warp without field control (cutscene or event)",
         };
+        /// <summary>
+        /// Lane B66: cheap pre-check for <see cref="RequestMapJump"/>. Returns <c>null</c> when a jump to
+        /// (<paramref name="map"/>, <paramref name="entrance"/>) is allowed right now, or the native refusal reason.
+        /// </summary>
         public string? MapJumpRefusal(int map, int entrance)
         {
             if (_game == IntPtr.Zero) return "game is not running";

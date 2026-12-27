@@ -561,7 +561,8 @@ namespace FFXU.Runtime.SelfTests
 
         /// <summary>
         /// Walks to the room's talk target for <paramref name="point"/>'s worker with click-to-move (its walk mesh path and its
-        /// own Confirm on arrival), then taps Confirm once more if the game still gives control.
+        /// own Confirm on arrival), then taps Confirm once more if the game still gives control. A point without a worker
+        /// (<see cref="StoryPoint.IsPoint"/>) is walked to itself, and Confirm is tapped there.
         /// </summary>
         private IEnumerator Talk(GameHost host, Snapshot s0, StoryPoint point)
         {

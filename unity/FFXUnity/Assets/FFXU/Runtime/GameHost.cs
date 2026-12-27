@@ -656,6 +656,7 @@ namespace FFXU.Runtime
         private readonly PauseHolds _pausers = new();
         /// <summary>Who holds the game (F12's status line: "still held by ...").</summary>
         internal PauseHolds PauseHolds => _pausers;
+        /// <summary><see cref="HoldPause(object, bool, out bool)"/> for a caller that does not ask whether the game refused.</summary>
         internal bool HoldPause(object owner, bool on) => HoldPause(owner, on, out _);
         // lane B497: the free camera's pause seam (FreeCamPause), so its tests can record what it asks
         bool Cameras.IFreeCamPauseHost.HoldPause(object owner, bool on, out bool refused) => HoldPause(owner, on, out refused);

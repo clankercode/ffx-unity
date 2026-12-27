@@ -199,8 +199,8 @@ namespace FFXU.Runtime.UI.FieldMenu
         private CursorWalk _walk; // lane B476: this goal's walk of the game's cursor, for one move of the player's
 
         /// <summary>
-        /// The next tap to send this frame (0 none). <paramref name="playerActed"/> hands control back at once. The same
-        /// walk without its quiet flag (lane B476).
+        /// The next tap to send this frame (0 none). <paramref name="playerActed"/> hands control back at once. The overload
+        /// below without its quiet flag (lane B476).
         /// </summary>
         public int NextScan(AbilitiesState s, bool menuOpen, bool blocked, bool playerActed, double now) =>
             NextScan(s, menuOpen, blocked, playerActed, now, out _);

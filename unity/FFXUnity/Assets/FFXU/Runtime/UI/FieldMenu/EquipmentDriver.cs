@@ -229,7 +229,7 @@ namespace FFXU.Runtime.UI.FieldMenu
         /// <summary>
         /// Computes the next scan code to tap for <paramref name="state"/> (0: wait or finished).
         /// Enforces lane B29: clears and returns 0 whenever the Equipment page is not open, blocked, or player acted.
-        /// The same walk without its quiet flag (lane B476).
+        /// The overload below without its quiet flag (lane B476).
         /// </summary>
         public int NextScan(EquipmentState state, bool equipMenuOpen, bool blocked, bool playerActed, double now) =>
             NextScan(state, equipMenuOpen, blocked, playerActed, now, out _);

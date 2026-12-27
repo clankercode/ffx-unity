@@ -160,7 +160,7 @@ namespace FFXU.Runtime.UI.Formation
         /// <summary>
         /// Computes the next scan code to tap for <paramref name="state"/> (0: wait or finished).
         /// Enforces B29: returns 0 and clears whenever <paramref name="formationMenuOpen"/> is false or
-        /// <paramref name="blocked"/> / <paramref name="playerActed"/> is true. The same walk without its quiet flag
+        /// <paramref name="blocked"/> / <paramref name="playerActed"/> is true. The overload below without its quiet flag
         /// (lane B476).
         /// </summary>
         public int NextScan(FormationState state, bool formationMenuOpen, bool blocked, bool playerActed, double now) =>

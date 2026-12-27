@@ -501,7 +501,7 @@ namespace FFXU.Tests
             finally { batch.Dispose(); Object.DestroyImmediate(node); }
         }
 
-        // ---- 3. Non-uniform root scale (RetargetRig.ElementFrame) & StateView3D's prop blend (blendProp) nit ----
+        // ---- 3. Non-uniform root scale (RetargetState.ElementFrame) & StateView3D's prop blend (blendProp) nit ----
 
         [Test]
         public void UnmappedSocketOnNonUniformlyScaledTurnedHolderMatchesMatrixReference()

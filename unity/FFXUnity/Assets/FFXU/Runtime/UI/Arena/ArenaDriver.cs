@@ -124,7 +124,7 @@ namespace FFXU.Runtime.UI.Arena
 
         /// <summary>
         /// Computes the next scan code to tap for <paramref name="state"/> (0: wait or finished).
-        /// Enforces B29: returns 0 and clears whenever the menu closes, blocks, or the player acts. The same walk
+        /// Enforces B29: returns 0 and clears whenever the menu closes, blocks, or the player acts. The overload below
         /// without its quiet flag (lane B476).
         /// </summary>
         public int NextScan(ArenaState state, bool maskUp, bool blocked, bool playerActed, double now) =>

@@ -219,7 +219,7 @@ namespace FFXU.Runtime.UI.Shop
         /// <summary>
         /// Computes the next scan code to tap for <paramref name="state"/> (0: wait or finished).
         /// Enforces B29: returns 0 and clears whenever <paramref name="shopMaskUp"/> or <paramref name="blocked"/>
-        /// says the game's shop cannot be driven. The same walk without its quiet flag (lane B476).
+        /// says the game's shop cannot be driven. The overload below without its quiet flag (lane B476).
         /// </summary>
         public int NextScan(ShopState state, bool shopMaskUp, bool blocked, bool playerActed, double now) =>
             NextScan(state, shopMaskUp, blocked, playerActed, now, out _);
