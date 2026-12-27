@@ -544,7 +544,7 @@ namespace FFXU.Runtime.Field
             v.WasShown = true;
             if (body is not { Instance: { } instance, Bones: { } bones })
             {
-                (v.Mark ??= new WalkMarker(v.Root.transform, "FFXU fiend mark")).Show(feet, MarkRadius, true, GameSettings.ForceClassic, dt);
+                (v.Mark ??= new WalkMarker(v.Root.transform, "FFXU fiend mark")).Show(feet, MarkRadius, true, Looks.LiveLook.Classic, dt);
                 return true;
             }
             v.Mark?.Hide();

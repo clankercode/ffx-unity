@@ -43,13 +43,6 @@ namespace FFXU.Runtime
         }
 
         /// <summary>
-        /// Old name, kept only for lanes in flight (lane B67): reads the LIVE look, <see cref="Looks.LiveLook.Classic"/>,
-        /// which F7 and the Settings row change while playing, not the pinned command-line state (that is
-        /// <see cref="Looks.LiveLook.ClassicOnly"/>). No FFXU code reads it; new code reads <see cref="Looks.LiveLook"/>.
-        /// </summary>
-        [Obsolete("Read Looks.LiveLook.Classic (the live look) or Looks.LiveLook.ClassicOnly (pinned Classic) - lane B67")]
-        public static bool ForceClassic => Looks.LiveLook.Classic;
-        /// <summary>
         /// Lane B206's native load-stall hooks (<c>load_stalls.rs</c>) read <c>FFXU_FAST_LOAD</c> and
         /// <c>FFXU_FAST_LOAD_VERIFY</c> once when the game starts. A player can't be given environment variables
         /// through <c>tools/xleft.sh</c> or a desktop launcher, so <c>--no-fast-load</c> turns the hooks off (the
