@@ -668,7 +668,6 @@ namespace FFXU.Runtime
             ShownRevision++;
         }
 
-        /// <summary>For the tests: no choice and nothing reported.</summary>
         /// <summary>Review B534: the windows the walk self-test logs the C# cloth's hang in.</summary>
         internal static readonly string[] HangWindows = { "walk start", "walk steady", "stand" };
 
@@ -679,6 +678,7 @@ namespace FFXU.Runtime
         /// </summary>
         internal static int HangWindow(string phase, float gameSeconds) => phase == "stand" ? 2 : gameSeconds < 0.5f ? 0 : 1;
 
+        /// <summary>For the tests: no choice and nothing reported.</summary>
         internal static void ResetForTest()
         {
             _member = Story;

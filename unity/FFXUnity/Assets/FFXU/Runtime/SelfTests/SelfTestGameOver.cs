@@ -57,7 +57,7 @@ namespace FFXU.Runtime
             /// <summary>Whether this battle's game over has been seen (code 11, in battle).</summary>
             public bool Lost => _seen;
             /// <summary>The FAIL line for a battle this watch saw lost, or null: code 11 in battle, or (the game
-            /// over over, battle flag dropped) <paramref name="lost"/> at the title map. The stateless
+            /// over over, battle flag dropped) after <see cref="Lost"/> at the title map. The stateless
             /// <see cref="Line"/> with the memory gate on its title half.</summary>
             public string? Line(bool inBattle, int loadCode, int map, string battle, string save) =>
                 inBattle ? SelfTestGameOver.Line(true, loadCode, map, battle, save)

@@ -501,10 +501,6 @@ namespace FFXU.Runtime.SelfTests
             Finish(false, $"time out: match room seen {sawMatch}, bltz event {sawBltz}, last {lastKey}");
         }
 
-        /// <summary>
-        /// Walks to the room's talk target for <paramref name="worker"/> with click-to-move (its walk mesh path and its
-        /// own Confirm on arrival), then taps Confirm once more if the game still gives control.
-        /// </summary>
         /// <summary>The leader's flat distance to <paramref name="goal"/> and its position, for the walk's log lines.</summary>
         private static string LeaderDistance(GameHost host, Vector3 goal)
         {
@@ -563,6 +559,10 @@ namespace FFXU.Runtime.SelfTests
             return b.Length == 0 ? "none" : b.ToString();
         }
 
+        /// <summary>
+        /// Walks to the room's talk target for <paramref name="point"/>'s worker with click-to-move (its walk mesh path and its
+        /// own Confirm on arrival), then taps Confirm once more if the game still gives control.
+        /// </summary>
         private IEnumerator Talk(GameHost host, Snapshot s0, StoryPoint point)
         {
             _talking = true;

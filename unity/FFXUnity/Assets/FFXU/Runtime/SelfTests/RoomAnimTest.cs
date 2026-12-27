@@ -14,31 +14,6 @@ using UnityEngine.InputSystem;
 namespace FFXU.Runtime
 {
     /// <summary>
-    /// <c>--selftest-room-anim=DIR --devsave=N</c>: walks to a room, then writes what every drawn frame showed, at
-    /// each frame rate asked for, so an animation that stands still or flickers can be read from numbers.
-    /// <list type="bullet">
-    /// <item><c>--room-anim-walk=17,42/84,146</c>: the rooms to walk through, by map number; a step may name
-    /// several (<c>/</c>) when the story picks the event. The walk is the room map check's (lane map,
-    /// <c>MapSelfTest.Walk</c>): a way over the walk mesh, the arrow keys held towards it.</item>
-    /// <item><c>--room-anim-fps=30,144</c>: the frame rate caps to measure at, one after another (0: uncapped).</item>
-    /// <item><c>--room-anim-seconds=5</c>: how long each lasts; <c>--room-anim-shots=6</c>: frames in a row kept
-    /// as pictures at the end of each (up to 600: at a cap of 60 that is a clip of every rendered frame).</item>
-    /// <item><c>--room-anim-expect-frames=N</c>: fail unless some texture animation of the room showed N different
-    /// frames within one measurement (the room's animations stand still otherwise), and unless they stand still
-    /// while the game is held for 1.5 s and go on when it is let go.</item>
-    /// <item><c>--room-anim-shot-scale=N</c>: keep every Nth pixel of the kept pictures each way (a clip of
-    /// hundreds of pictures).</item>
-    /// <item><c>--room-anim-expect-map=N</c> (with <c>--minimap=on</c>): fail unless the minimap's own materials
-    /// took another texture N times within one measurement (an animated surface moves on the minimap too).</item>
-    /// <item><c>--room-anim-picture-every=N</c>: read the picture back only every Nth frame (reading every frame
-    /// holds the frame rate down; the cells of a frame not read are 0).</item>
-    /// </list>
-    /// Per frame, in <c>DIR/fps-N.csv</c> (a relative DIR is under the run's data folder): the game's update, the
-    /// effect capture shown (its update, draws, vertices and a sum over them), what of it was drawn, the frame each of
-    /// the room's texture animations shows (<c>tex_frames</c>) and the picture's mean brightness in a 16 x 9 grid.
-    /// Fails when Unity refused a mesh upload on the way (an effect capture drawn with the last capture's vertices).
-    /// </summary>
-    /// <summary>
     /// Stops a walk that cannot arrive, at once (the owner, 2026-12-04: a walk pressed at a story's gate for
     /// minutes). The walk tells it every frame whether the player has the control and how far is left.
     /// <list type="bullet">
@@ -94,6 +69,31 @@ namespace FFXU.Runtime
         };
     }
 
+    /// <summary>
+    /// <c>--selftest-room-anim=DIR --devsave=N</c>: walks to a room, then writes what every drawn frame showed, at
+    /// each frame rate asked for, so an animation that stands still or flickers can be read from numbers.
+    /// <list type="bullet">
+    /// <item><c>--room-anim-walk=17,42/84,146</c>: the rooms to walk through, by map number; a step may name
+    /// several (<c>/</c>) when the story picks the event. The walk is the room map check's (lane map,
+    /// <c>MapSelfTest.Walk</c>): a way over the walk mesh, the arrow keys held towards it.</item>
+    /// <item><c>--room-anim-fps=30,144</c>: the frame rate caps to measure at, one after another (0: uncapped).</item>
+    /// <item><c>--room-anim-seconds=5</c>: how long each lasts; <c>--room-anim-shots=6</c>: frames in a row kept
+    /// as pictures at the end of each (up to 600: at a cap of 60 that is a clip of every rendered frame).</item>
+    /// <item><c>--room-anim-expect-frames=N</c>: fail unless some texture animation of the room showed N different
+    /// frames within one measurement (the room's animations stand still otherwise), and unless they stand still
+    /// while the game is held for 1.5 s and go on when it is let go.</item>
+    /// <item><c>--room-anim-shot-scale=N</c>: keep every Nth pixel of the kept pictures each way (a clip of
+    /// hundreds of pictures).</item>
+    /// <item><c>--room-anim-expect-map=N</c> (with <c>--minimap=on</c>): fail unless the minimap's own materials
+    /// took another texture N times within one measurement (an animated surface moves on the minimap too).</item>
+    /// <item><c>--room-anim-picture-every=N</c>: read the picture back only every Nth frame (reading every frame
+    /// holds the frame rate down; the cells of a frame not read are 0).</item>
+    /// </list>
+    /// Per frame, in <c>DIR/fps-N.csv</c> (a relative DIR is under the run's data folder): the game's update, the
+    /// effect capture shown (its update, draws, vertices and a sum over them), what of it was drawn, the frame each of
+    /// the room's texture animations shows (<c>tex_frames</c>) and the picture's mean brightness in a 16 x 9 grid.
+    /// Fails when Unity refused a mesh upload on the way (an effect capture drawn with the last capture's vertices).
+    /// </summary>
     internal sealed class RoomAnimTest : MonoBehaviour
     {
         private const int Columns = 16, Rows = 9;

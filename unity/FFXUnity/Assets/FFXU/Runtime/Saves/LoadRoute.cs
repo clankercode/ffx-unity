@@ -40,11 +40,6 @@ namespace FFXU.Runtime.Saves
                 _ => "Not available yet",
             };
 
-        /// <summary>
-        /// What the load leaves, for its prompt ("Leaves this battle"): empty where nothing is left (free control, the
-        /// title). <paramref name="movie"/>: a movie is on screen; <paramref name="menu"/>: one of the game's menus is
-        /// open (the field menu, a shop).
-        /// </summary>
         /// <summary>Valid developer save numbers in <c>FFX_Data.vbf</c> (<c>ffx_host::devsave::LAST</c>).</summary>
         internal const int MinDevSave = 1, MaxDevSave = 110;
         internal static bool ValidDevSave(int n) => n >= MinDevSave && n <= MaxDevSave;
@@ -67,6 +62,11 @@ namespace FFXU.Runtime.Saves
         /// battle ends) go on with Confirm, as a player closes them; every other menu backs out with Cancel.</summary>
         internal static int CloseKey(uint mainMask) => (mainMask & ResultsMask) != 0 ? ConfirmScan : CancelScan;
 
+        /// <summary>
+        /// What the load leaves, for its prompt ("Leaves this battle"): empty where nothing is left (free control, the
+        /// title). <paramref name="movie"/>: a movie is on screen; <paramref name="menu"/>: one of the game's menus is
+        /// open (the field menu, a shop).
+        /// </summary>
         internal static string Leaves(int loadAvailability, bool movie, bool menu) => loadAvailability switch
         {
             3 => "this battle",

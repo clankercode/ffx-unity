@@ -124,7 +124,7 @@ namespace FFXU.Modding
 
         // ---- ffxu.data blitzball names (API 47, read-only, not cheat-gated) -----------------------------------------
 
-        /// <summary><c>ffxu.data.blitz_player_name(id)</c>: the game's name of blitzball player <paramref name="id"/>
+        /// <summary><c>ffxu.data.blitz_player_name(id)</c>: the game's name of blitzball player <c>id</c>
         /// (<c>0..59</c>) in the player's language; or <c>nil, reason</c> while no game is loaded or it has none.</summary>
         private DynValue DataBlitzPlayerName(Mod m, CallbackArguments a)
         {
@@ -140,7 +140,7 @@ namespace FFXU.Modding
             return DynValue.NewString(Clip(name, MaxStringLength));
         }
 
-        /// <summary><c>ffxu.data.blitz_team_name(id)</c>: the game's name of blitzball team <paramref name="id"/>
+        /// <summary><c>ffxu.data.blitz_team_name(id)</c>: the game's name of blitzball team <c>id</c>
         /// (<c>0..5</c>, or <c>0xff</c> for the free agents); or <c>nil, reason</c> while no game is loaded.</summary>
         private DynValue DataBlitzTeamName(Mod m, CallbackArguments a)
         {
@@ -158,7 +158,7 @@ namespace FFXU.Modding
             return DynValue.NewString(Clip(name, MaxStringLength));
         }
 
-        /// <summary><c>ffxu.data.blitz_tech_name(id)</c>: the game's name of blitzball tech <paramref name="id"/>
+        /// <summary><c>ffxu.data.blitz_tech_name(id)</c>: the game's name of blitzball tech <c>id</c>
         /// (<c>1..60</c>) in the player's language; or <c>nil, reason</c> while no game is loaded or it has none.</summary>
         private DynValue DataBlitzTechName(Mod m, CallbackArguments a)
         {

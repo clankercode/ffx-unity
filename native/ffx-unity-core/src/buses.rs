@@ -122,7 +122,7 @@ pub fn realtime(bus: usize) -> bool {
     }
 }
 
-/// A test capture of the buses (`--audio-bus-dump`, [`start_dump`]): each bus's input and the summed output as raw
+/// A test capture of the buses (`--audio-bus-dump`, [`crate::buses::dump::start`]): each bus's input and the summed output as raw
 /// interleaved stereo f32 at 48 kHz, one file each, for the pitch and tempo checks on what was really mixed. The feeder
 /// copies into buffers reserved up front (never waiting: a busy writer loses the block, counted); a thread writes them.
 pub mod dump {

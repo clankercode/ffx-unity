@@ -258,10 +258,6 @@ namespace FFXU.Modding
     }
 
     /// <summary>
-    /// Host-driven bar fill, lagging chip, heal preview, smooth Overdrive ease, and form refill climb on real time
-    /// (seconds). Zero allocations.
-    /// </summary>
-    /// <summary>
     /// Lane B429: how a plate's name fits its room. A name is never cut: it squeezes (narrower letters) and, on a plate
     /// that follows a fiend and so has room to grow, the plate widens first. The owner's omeg00 report: ink plates cut
     /// "BLACK ELEMENT…" at 720p because the name was measured with generic letter widths, not Cinzel's.
@@ -309,6 +305,10 @@ namespace FFXU.Modding
         }
     }
 
+    /// <summary>
+    /// Host-driven bar fill, lagging chip, heal preview, smooth Overdrive ease, and form refill climb on real time
+    /// (seconds). Zero allocations.
+    /// </summary>
     public sealed class HudBarAnim
     {
         public const double DefaultChipHold = 0.60, DefaultChipDrain = 0.50, DefaultHealDur = 0.45;

@@ -524,11 +524,11 @@ namespace FFXU.Interop
         }
 
         public bool RequestDevSave(int n) => ffxu_request_devsave(_game, n) != 0;
-        public bool RequestMapJump(int map, int entrance) => ffxu_request_map_jump(_game, map, entrance) != 0;
         /// <summary>
         /// Lane B66: cheap pre-check for <see cref="RequestMapJump"/>. Returns <c>null</c> when a jump to
         /// (<paramref name="map"/>, <paramref name="entrance"/>) is allowed right now, or the native refusal reason.
         /// </summary>
+        public bool RequestMapJump(int map, int entrance) => ffxu_request_map_jump(_game, map, entrance) != 0;
         /// <summary>The pre-check's answer until the game thread has read the field state for it (it reads only while
         /// asked, lane B66's review): not a refusal, just "ask again next frame".</summary>
         public const string MapJumpChecking = "checking the game's state";
@@ -998,8 +998,6 @@ namespace FFXU.Interop
         public long[] AudioUnderrunHad => audio_underrun_had;
         public long[] AudioUnderrunAsked => audio_underrun_asked;
         public long[] AudioUnderrunSincePushUs => audio_underrun_since_push_us;
-        /// <summary>The last snapshots' update numbers and the game's ticks (30 a second at 1×) when each came: a
-        /// snapshot's update counts host frames, which run one or more ticks each.</summary>
         /// <summary>The last block came one bus at a time (B24), and each bus's state, in bus order (music, ambience,
         /// voice, effects, movie): real time now, idle, frames mixed and put out, the most blocks it went silent with sound
         /// in, frames dropped, the RMS of its last block in and out; and the settings (buses on, music and ambience in
@@ -1019,6 +1017,8 @@ namespace FFXU.Interop
         public double[] AudioBusLevelOut => audio_bus_level_out;
         /// <summary>Lane B470: each bus's RMS at FFXU's mix output, after the player's levels and pauses (<see cref="AudioBusLevelOut"/> is before them).</summary>
         public double[] AudioBusLevelHeard => audio_bus_level_heard;
+        /// <summary>The last snapshots' update numbers and the game's ticks (30 a second at 1×) when each came: a
+        /// snapshot's update counts host frames, which run one or more ticks each.</summary>
         public long[] SnapshotUpdates => snapshot_updates;
         public long[] SnapshotTicks => snapshot_ticks;
         /// <summary>The manager movie's sound reads that came more than a chunk late: its voice ran dry or was paused.</summary>

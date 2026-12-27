@@ -44,11 +44,11 @@ namespace FFXU.Runtime
     {
         private readonly SelfTestProgress _stall = new("HdSleeves");
         private readonly SelfTestInput _input = new SelfTestInput();
-        /// <summary>A single edge's worst step is noisy (one collision push); the share of stretched edge-steps is not.</summary>
         /// <summary>Most an edge may stretch in the frame its surface comes back on screen (the lead's hard gate).</summary>
         private const float MaxReentryStretch = 1.5f;
         /// <summary>Most an edge may stretch at any frame of an orbit (a hard ceiling against a single spike).</summary>
         private const float MaxOrbitStretch = 3f;
+        /// <summary>A single edge's worst step is noisy (one collision push); the share of stretched edge-steps is not.</summary>
         private const double MaxStretchedShare = 0.01;
         private static double StretchedShare() =>
             Cloth.FallbackEdges == 0 ? 0 : (double)Cloth.FallbackStretched / Cloth.FallbackEdges;

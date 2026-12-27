@@ -461,7 +461,7 @@ namespace FFXU.Runtime.UI.SphereGrid
 
         private static void RenderEdgeRibbonCell(Color32[] pixels, int cell, bool dashed)
         {
-            // Match PushPolyline's safe UV sampling window [uvCell.x + 0.08*w, uvCell.x + 0.92*w]
+            // Match PushCachedDashedStrip's (SphereGridCanvas) safe UV sampling window [uvCell.x + 0.08*w, uvCell.x + 0.92*w]
             // where _uvs[cell] is inset by 1.5px on each edge of the 64px cell.
             const float padPx = 1.5f;
             const float spanPx = CellSize - 2f * padPx;

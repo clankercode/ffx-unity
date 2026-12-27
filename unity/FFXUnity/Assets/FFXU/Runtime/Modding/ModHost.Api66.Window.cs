@@ -359,7 +359,8 @@ namespace FFXU.Modding
 
         // ---- rows, and the one that is picked ------------------------------------------------------------------------------------
 
-        /// <summary>A row's id and whether it is no press; the rows past <paramref name="count"/> go.</summary>
+        /// <summary>Sets row <paramref name="i"/>'s id and whether it is no press (a new row is added); true when either
+        /// changed. The rows past a count go in <c>Shorten</c>.</summary>
         private static bool RowOf(ModItem item, int i, string id, bool off)
         {
             if (i < item.RowIds.Count)

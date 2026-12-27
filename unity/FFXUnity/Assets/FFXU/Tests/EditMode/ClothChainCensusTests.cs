@@ -161,11 +161,11 @@ namespace FFXU.Tests.EditMode
                 if (RArm != null) RArm.rotation = RArmRot;
             }
 
-            /// <summary>Standing idle: weight shifts side to side, the hips and chest turn a few degrees, the head looks about.</summary>
             /// <summary>How far the idle sways (1: a calm stand, 3: a restless one; real idles shift the weight
             /// a few tenths of a unit and turn the hips several degrees).</summary>
             public float IdleScale = 3f;
 
+            /// <summary>Standing idle: weight shifts side to side, the hips and chest turn a few degrees, the head looks about.</summary>
             public void Idle(float t)
             {
                 Rest();

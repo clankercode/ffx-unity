@@ -930,8 +930,8 @@ namespace FFXU.Modding
             return rows;
         }
 
-        /// <summary>Where the word is at <paramref name="t"/> (canvas pixels, alpha, rise): what a still of that moment holds.</summary>
-        /// <summary>Where the word is on the view's clock at <paramref name="t"/> (the clock its start is on), or that it is no longer live.</summary>
+        /// <summary>Where the word is at <paramref name="t"/> on the view's clock (the clock its start is on): canvas pixels,
+        /// alpha and rise, as a still of that moment holds; or that it is no longer live.</summary>
         private static string WordPlace(ModRuntime mods, double wordStart, double t)
         {
             var view = mods.HudView;

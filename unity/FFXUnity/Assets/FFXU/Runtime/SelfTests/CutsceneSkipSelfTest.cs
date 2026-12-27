@@ -801,14 +801,14 @@ namespace FFXU.Runtime
             }
         }
 
-        /// <summary>Lane B322: the window loses the focus right after the skip started, as a window manager takes it.
-        /// False when the check ended (no input hold stands in for the focus).</summary>
         /// <summary>Lane B322: the desktop gave the window its focus back while the skip still ran (a window of the test
         /// box's desktop closed), so the run was not unfocused throughout: the check asks for the run again.</summary>
         private string RefocusedAgain(double now) =>
             $"--skip-unfocused: the window was focused again at t={now - _started:F2} s while the skip still ran (the desktop "
             + "gave the focus back; see the \"focus gained\" line): not a clean unfocused run, run it again";
 
+        /// <summary>Lane B322: the window loses the focus right after the skip started, as a window manager takes it.
+        /// False when the check ended (no input hold stands in for the focus).</summary>
         private bool LoseFocusForUnfocused(GameHost host, Snapshot s, double now)
         {
             if (!host.AutoInputHeld)

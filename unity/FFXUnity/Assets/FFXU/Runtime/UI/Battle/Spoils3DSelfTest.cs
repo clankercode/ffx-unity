@@ -774,15 +774,15 @@ namespace FFXU.Runtime.UI.Battle
             view.StagedView = v;
         }
 
-        /// <summary>
-        /// The staged screen is settled: its tiles are drawn, or (stress) the layout shows none because the rows leave
-        /// no room, and the stage is then released.
-        /// </summary>
         /// <summary>Tiles, whether the tray is shown, and the two layout checks, for a staged log line.</summary>
         private static string State(BattleEndView view) =>
             $"tiles={view.VisibleSpoilTiles} of {view.SpoilModelCount}, shown={view.ModelsShown}, fit={view.SpoilsFit}, "
             + $"clear={view.SpoilTilesClearText}";
 
+        /// <summary>
+        /// The staged screen is settled: its tiles are drawn, or (stress) the layout shows none because the rows leave
+        /// no room, and the stage is then released.
+        /// </summary>
         private static bool SurveyDrawn(BattleEndView view, double waited) =>
             (view.ModelsStage.ReadyCount >= Math.Min(3, view.VisibleSpoilTiles) && view.ModelsStage.AtlasDraws >= 4)
             || (Stress && waited > 2.0 && !view.ModelsShown && view.VisibleSpoilTiles == 0

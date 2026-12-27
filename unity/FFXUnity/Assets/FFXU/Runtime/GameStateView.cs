@@ -590,15 +590,12 @@ public sealed class GameStateView
 
     // ---- lane B35 (camera-cull): the game's choice split into its camera part and the rest --------------------------
 
-    /// <summary>
-    /// The hide byte's (<c>+0x180</c>) bits <c>Ch_CullByDistance</c> sets for the game's camera (ffx-rust's
-    /// <c>ffx-chara</c> <c>parts.rs</c>): 0x08 its render instance outside the game camera's view
-    /// (<c>graphicCharacterInstanceIsVisible</c>, the scene camera's frustum), 0x20 farther from the game camera
-    /// (<c>MsCameraGetPosNow(1)</c>) than the clip distance <c>+0x174</c>. It clears both first and sets one only when no
-    /// other hide bit is set, and <c>Ch_CalcMain</c> keeps only 0x13 of the byte each update, so a snapshot's byte with
-    /// only these bits says "hidden for the game's camera, for nothing else". A culled character still moves and
-    /// animates (<c>Ch_CalcMain</c> runs it after that mask), so its snapshot matrix and bones are live.
-    /// </summary>
+    // The hide byte's (+0x180) bits Ch_CullByDistance sets for the game's camera (ffx-rust's ffx-chara parts.rs):
+    // 0x08 its render instance outside the game camera's view (graphicCharacterInstanceIsVisible, the scene camera's
+    // frustum), 0x20 farther from the game camera (MsCameraGetPosNow(1)) than the clip distance +0x174. It clears both
+    // first and sets one only when no other hide bit is set, and Ch_CalcMain keeps only 0x13 of the byte each update, so
+    // a snapshot's byte with only these bits says "hidden for the game's camera, for nothing else". A culled character
+    // still moves and animates (Ch_CalcMain runs it after that mask), so its snapshot matrix and bones are live.
     /// <summary><c>+0x180</c> bit 3: render instance outside the game camera's 16:9/4:3 frustum (<c>graphicCharacterInstanceIsVisible</c>).</summary>
     public const byte FrustumHideBit = 0x08;
     /// <summary><c>+0x180</c> bit 5: farther from the game camera than the character's clip distance (<c>ChrSetClipZ</c>, <c>+0x174</c>).</summary>

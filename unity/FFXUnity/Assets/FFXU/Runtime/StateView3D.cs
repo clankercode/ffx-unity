@@ -132,8 +132,6 @@ namespace FFXU.Runtime
             || (_map != null && (!_layers.HasLayers || Looks.ShadowSettings.Has3DFloorReceiver(_map.Parts)));
         /// <summary>Lane R13: the shown painted room's rebuild (for checks), or null.</summary>
         internal Rooms3D.RebuiltRoom? RebuiltRoom => _layers.Rebuilt;
-        /// <summary>Lane B26: the drawn room's parts (none while no room is drawn), for the third-person camera's
-        /// view past the scenery.</summary>
         /// <summary>Lane B88: the shown map's sky renderers (<see cref="SkyToggle"/>), for the check.</summary>
         internal IReadOnlyList<Renderer> SkyRenderers => _sky;
         /// <summary>Lane B88: the shown map's sky meshes by name, for the log.</summary>
@@ -143,6 +141,8 @@ namespace FFXU.Runtime
             foreach (var r in _sky) if (r != null) names.Add(r.name);
             return string.Join(", ", names);
         }
+        /// <summary>Lane B26: the drawn room's parts (none while no room is drawn), for the third-person camera's
+        /// view past the scenery.</summary>
         internal IReadOnlyList<ClassicLibrary.Part> MapParts => _map != null ? _map.Parts : (IReadOnlyList<ClassicLibrary.Part>)System.Array.Empty<ClassicLibrary.Part>();
         /// <summary>Lane B427: the parked field map's level and parts list (non-null while a pre-battle map stays alive).</summary>
         internal string ParkedMapLevel => _parkedLevel;
@@ -3799,16 +3799,6 @@ namespace FFXU.Runtime
                 }
                 return null;
             }
-            /// <summary>
-            /// The bones the game does not pose back at the model's rest pose (after an override; the next
-            /// <see cref="Tick"/> poses the others). Call it before the characters are posed, or the frame shows them.
-            /// </summary>
-            /// <summary>
-            /// Lane B145: poses the bones from <paramref name="clip"/> at <paramref name="seconds"/> into its loop (a reserve
-            /// member on the swap screen, which the game does not pose). Each bone takes the clip's bone of its element;
-            /// a bone with none, or past the clip's bones, keeps its rest pose. The skeleton is the clip's own (the game's
-            /// battle model, never a high-detail swap), so no retarget is needed. Returns the bones posed.
-            /// </summary>
             /// <summary>Lane B145, for the checks: a sum of the bones' local rotations.</summary>
         internal float PoseSignature()
         {
@@ -3823,6 +3813,12 @@ namespace FFXU.Runtime
             return sum;
         }
 
+            /// <summary>
+            /// Lane B145: poses the bones from <paramref name="clip"/> at <paramref name="seconds"/> into its loop (a reserve
+            /// member on the swap screen, which the game does not pose). Each bone takes the clip's bone of its element;
+            /// a bone with none, or past the clip's bones, keeps its rest pose. The skeleton is the clip's own (the game's
+            /// battle model, never a high-detail swap), so no retarget is needed. Returns the bones posed.
+            /// </summary>
         internal int Play(ReserveIdle.Clip clip, float seconds)
             {
                 int posed = 0;
@@ -3911,6 +3907,10 @@ namespace FFXU.Runtime
                 }
                 return placed;
             }
+            /// <summary>
+            /// The bones the game does not pose back at the model's rest pose (after an override; the next
+            /// <see cref="Tick"/> poses the others). Call it before the characters are posed, or the frame shows them.
+            /// </summary>
             public void Rest()
             {
                 for (int i = 0; i < _bones.Length; i++)

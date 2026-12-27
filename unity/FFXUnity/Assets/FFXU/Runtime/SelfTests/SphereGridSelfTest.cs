@@ -2693,10 +2693,11 @@ namespace FFXU.Runtime
         internal const double WalkShotWaitSeconds = 4.0;
 
         /// <summary>
-        /// Lane B417 (review): the name of the mid-sweep still, or null while it waits. <paramref name="onWalkScreen"/>: the
-        /// game is on a cursor walk (a move target or a node to use a sphere on) with no panel up. Only then is it
-        /// "04-sweep-running"; after <see cref="WalkShotWaitSeconds"/> since it fell due it is named for the screen
-        /// instead, so a picture of the game's yes/no card is never titled a running sweep.
+        /// Lane B417 (review): the name of the mid-sweep still: "04-sweep-running" while the game is on a cursor walk
+        /// (<paramref name="mode"/> is a move target or a node to use a sphere on) with no panel up
+        /// (<paramref name="panelShown"/> false); else null until <see cref="WalkShotWaitSeconds"/>
+        /// (<paramref name="sinceDue"/>) have passed, then the screen's own name, so a picture of the game's yes/no
+        /// card is never titled a running sweep.
         /// </summary>
         internal static string? MidSweepStillName(SphereGridMode mode, bool panelShown, double sinceDue)
         {

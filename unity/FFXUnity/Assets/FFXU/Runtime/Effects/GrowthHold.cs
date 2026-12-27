@@ -303,6 +303,8 @@ namespace FFXU.Runtime.Effects
             return true;
         }
 
+        private const int MaxCarriedPrevQuads = 16384;
+
         /// <summary>
         /// Lane B393: whether every newly grown tail quad (<paramref name="had"/>..<paramref name="vertices"/>) is an
         /// already-live quad carried over from the same draw's previous capture (<paramref name="prevQuads"/>), as happens
@@ -311,8 +313,6 @@ namespace FFXU.Runtime.Effects
         /// Stale unwritten tail slots (B248 <c>kami00</c> mist sheets, <c>azit03</c>) hold leftover colours and/or new
         /// geometry not present in the previous capture and stay held.
         /// </summary>
-        private const int MaxCarriedPrevQuads = 16384;
-
         private static bool CarriedQuads(QuadSummary[] prevQuads, int prevStart, int prevCount,
             Vector3[]? positions, Color[]? colours, int first, int had, int vertices, uint updateSpan)
         {

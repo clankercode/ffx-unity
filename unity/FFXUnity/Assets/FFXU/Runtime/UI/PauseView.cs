@@ -459,12 +459,6 @@ namespace FFXU.Runtime.UI
         // ---- Warm-up ----
 
         /// <summary>
-        /// Builds and lays out every page once before the menu can open: each page is shown at opacity 0 for a frame
-        /// (display:none gets no layout or text), the menu's glyphs are added to the font atlas, and one hidden capture
-        /// builds the blur's pipeline state. Spread over frames; <see cref="ReadOpenInput"/> waits for it.
-        /// Call once the gameplay panel exists (Ui builds at scene load or deferred after the setup flow).
-        /// </summary>
-        /// <summary>
         /// Printable ASCII and the menus' symbols, added to the text font's atlas at warm-up. A glyph first drawn later
         /// grows the dynamic atlas on that frame: the Triangle table's "—" cost its first open +45 ms and +7.4 MB
         /// (review of B250). UiWarmGlyphsTests fails on a UI symbol missing from here and from FallbackGlyphs.
@@ -622,6 +616,12 @@ namespace FFXU.Runtime.UI
             EnqueueWarmGlyphs(extra);
         }
 
+        /// <summary>
+        /// Builds and lays out every page once before the menu can open: each page is shown at opacity 0 for a frame
+        /// (display:none gets no layout or text), the menu's glyphs are added to the font atlas, and one hidden capture
+        /// builds the blur's pipeline state. Spread over frames; <see cref="ReadOpenInput"/> waits for it.
+        /// Call once the gameplay panel exists (Ui builds at scene load or deferred after the setup flow).
+        /// </summary>
         internal void WarmUp(FontAsset font, string language = "")
         {
             if (_warm || _warmStep >= 0) return;

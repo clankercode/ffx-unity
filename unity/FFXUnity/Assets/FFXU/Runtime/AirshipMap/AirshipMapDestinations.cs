@@ -1,7 +1,7 @@
 // FFXU (lane B463a, airship-world-map): the game's 26 airship destinations (METHOD.md step 3). Facts only, from the
 // NavMap script (hiku2100): the destination id the script keeps per list row (v18[], 1..26), each id's landing map
 // and region, for the 9 discoverable ids the save bit that unlocks them (B355), and (lane B463b) where the list-route
-// arrow stands for each row. No game text: names are read at run time (the game's place dictionary, via NameForPlace)
+// arrow stands for each row. No game text: names are read at run time (the game's place dictionary, via AirshipMapData.NameForBit)
 // and the list's own row art is never copied.
 #nullable enable
 

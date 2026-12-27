@@ -440,6 +440,8 @@ namespace FFXU.Runtime.UI.Battle
         /// <summary>Lane B353: minimum local-density share (of the body's 85th-percentile density) required for a point beyond <see cref="CoreKeepScale"/> to stay in the core.</summary>
         internal const float CoreMinDensityShare = 0.25f;
 
+        internal static int CoreCalls;
+
         /// <summary>
         /// Lane B353: copies the core points of <paramref name="points"/>[0..<paramref name="count"/>] into
         /// <paramref name="into"/>, dropping thin far-reaching parts (chains, long cloth, weapons, tails, attached
@@ -450,8 +452,6 @@ namespace FFXU.Runtime.UI.Battle
         /// the body's 85th-percentile density. Compact bodies, winged/tailed silhouettes and floating orbs take the O(n)
         /// fast path untouched. No allocation after scratch warm-up.
         /// </summary>
-        internal static int CoreCalls;
-
         internal static int Core(Vector3[] points, int count, Vector3[] into, out Vector3 median)
         {
             CoreCalls++;
@@ -820,7 +820,7 @@ namespace FFXU.Runtime.UI.Battle
 
         /// <summary>
         /// The range of the first <paramref name="n"/> values between the <paramref name="cut"/> and 1 − cut
-        /// percentiles, widened to hold <paramref name="keep"/> (NaN: nothing to keep) and <paramref name="room"/> round it.
+        /// percentiles, widened to hold <paramref name="keep"/> (NaN: nothing to keep) and no room round it (the other <c>Range</c> takes one).
         /// </summary>
         internal static void Range(float[] values, int n, float cut, float keep, out float lo, out float hi) =>
             Range(values, n, cut, keep, 0, out lo, out hi);

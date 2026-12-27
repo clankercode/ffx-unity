@@ -19,7 +19,7 @@ namespace FFXU.Runtime
     /// <summary>
     /// Lane B181 (battle-visuals-2): reproduces and verifies the aeon KO dissolve
     /// (<c>--selftest-aeon-ko --aeon-ko-shots=DIR --devsave=12 --battle=18,2,1 --party=01000405ff020306</c>).
-    /// Summons Valefor against Belgemine's Ifrit, lets Ifrit KO Valefor (or dismisses if <c>--aeon-ko-dismiss</c>),
+    /// Summons Valefor against Belgemine's Ifrit, lets Ifrit KO Valefor,
     /// captures frames across the dissolve, and verifies that the aeon stays visible and smoothly fades via
     /// <see cref="VfxActorDraws"/> instead of disappearing on the first frame <c>Actor.Drawn</c> flips false.
     /// <para>

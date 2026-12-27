@@ -604,8 +604,6 @@ namespace FFXU.Runtime
             Debug.Log(FormattableString.Invariant($"ffx: movie sound sync: speed ×{game.Speed:G}, {medians.Count} half-second medians over {medians[^1].at - medians[0].at:F1} s, lead range {(hi - lo) * 1000:F1} ms ({lo * 1000:F1} to {hi * 1000:F1} ms from the first sample), drift {slope * 60000:F1} ms a minute, worst off the drift line {worst * 1000:F1} ms; stretch rate {st.AudioStretchRate:F3}, delay {st.AudioStretchMs:F1} ms, {st.AudioStretchBlocks} blocks at {st.AudioStretchMeanUs:F1} µs mean, {st.AudioStretchWorstUs:F1} µs worst"));
         }
 
-        /// <summary>The game ticks Unity draws: the ticks when the previous and current snapshots came, <paramref name="alpha"/>
-        /// of the way between (null when either snapshot is no longer in the native record).</summary>
         /// <summary>What a lip figure's movie seconds are divided by to give wall seconds: the speed the game ran at
         /// while the movie played (a capped movie's ×2, not the ×8 asked for), ×1 at least. NaN when no sample saw it run
         /// (0): the figures can't be scored, and the run fails rather than fall back to the speed asked.</summary>
@@ -620,6 +618,8 @@ namespace FFXU.Runtime
             return sorted[sorted.Count / 2];
         }
 
+        /// <summary>The game ticks Unity draws: the ticks when the previous and current snapshots came, <paramref name="alpha"/>
+        /// of the way between (null when either snapshot is no longer in the native record).</summary>
         internal static double? DrawnTicks(Interop.GameState s, uint? previous, uint current, float alpha)
         {
             long? prev = null, cur = null;

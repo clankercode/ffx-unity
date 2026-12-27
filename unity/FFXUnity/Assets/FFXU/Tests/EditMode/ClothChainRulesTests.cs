@@ -542,9 +542,6 @@ namespace FFXU.Tests.EditMode
             Assert.LessOrEqual(with, 0.05f, $"the hem's edge stays on the floor ({with:F2}; {without:F2} without)");
         }
 
-        /// <summary>Lane B585: a train of <paramref name="panels"/> 6-link panels from the hips, lying back along the floor
-        /// (ground at 0, with <paramref name="ribH"/>-high plating ribs 0.4 wide every 1.2 along z, a step's height under StepUp), skinned between neighbour panels and
-        /// past the last joints. The body stands still. Returns the largest joint and skin step a frame after 2 s.</summary>
         /// <summary>Where <see cref="StillTrain"/>'s largest joint step was (frame, joint, height).</summary>
         private static string LastWorst = "";
         /// <summary>The largest there-and-back of <see cref="StillTrain"/>'s last run: a joint that moves one update and
@@ -563,6 +560,9 @@ namespace FFXU.Tests.EditMode
             return i < 37 && i % 2 == 0 ? deck : 0f;
         }
 
+        /// <summary>Lane B585: a train of <paramref name="panels"/> 6-link panels from the hips, lying back along the floor
+        /// (ground at 0, with <paramref name="ribH"/>-high plating ribs 0.4 wide every 1.2 along z, a step's height under StepUp), skinned between neighbour panels and
+        /// past the last joints. The body stands still. Returns the largest joint and skin step a frame after 2 s.</summary>
         private static (float Joint, float Skin, float Deepest, int Under) StillTrain(bool rest, bool skinFloor, float ribH, float thick = 0f,
             int panels = 3, float stepH = 0f, float walk = 0f, float deck = 0f, bool holdOdd = false,
             System.Action<ClothChainDriver, List<Transform>>? end = null, bool countUnder = true)

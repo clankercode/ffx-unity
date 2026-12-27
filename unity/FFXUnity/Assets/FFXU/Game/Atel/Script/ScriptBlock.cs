@@ -92,7 +92,7 @@ public sealed record Worker(int Header, ushort Type, uint[] Entries, uint[] Labe
 ///     its first entry to the next worker's (every shipped script). A linked script may give a worker a second
 ///     range, its tail, past the code length at <c>+0x00</c>: the targets at or past the code length are in the
 ///     tail, which runs from the first of them to the next worker's tail or the block's end (<c>+0x10</c>). The
-///     game does not bound code by <c>+0x00</c> (docs/formats/script-block.md, "Code past the code length").
+///     game does not bound code by <c>+0x00</c> (Atel#'s docs/formats/script-block.md, "Code past the code length").
 /// </remarks>
 public sealed class ScriptBlock {
     public const int WorkerHeaderLength = 0x34;

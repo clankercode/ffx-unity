@@ -87,7 +87,7 @@ namespace FFXU.Tests.EditMode
             File.WriteAllText(Path.Combine(dir, "main.lua"), lua);
         }
 
-        /// <summary>gives the test region 2 fiends (rows 5 and 6, area 2) with <paramref name="captures"/> captures each.</summary>
+        /// <summary>gives the test region 2 fiends (rows 5 and 6, area 2) with <paramref name="c0"/> and <paramref name="c1"/> captures.</summary>
         private void SeedRegion(int c0, int c1)
         {
             _state.ArenaRegionKnown = true;

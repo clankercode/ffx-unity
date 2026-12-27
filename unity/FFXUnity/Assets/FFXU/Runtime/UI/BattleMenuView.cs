@@ -1518,10 +1518,6 @@ namespace FFXU.Runtime.UI
             }
         }
 
-        /// <summary>
-        /// The help box sits on the window's top edge, as wide as it: pinned to the same bottom-left corner of the
-        /// safe area, raised by the window's height, so it moves only when the window's size does.
-        /// </summary>
         /// <summary>Lane B374 review: repositions the help box once the panel's layout settles and reveals it.</summary>
         internal void OnPanelGeometryChanged()
         {
@@ -1534,6 +1530,10 @@ namespace FFXU.Runtime.UI
             }
         }
 
+        /// <summary>
+        /// The help box sits on the window's top edge, as wide as it: pinned to the same bottom-left corner of the
+        /// safe area, raised by the window's height, so it moves only when the window's size does.
+        /// </summary>
         private void PlaceHelp()
         {
             float height = _panel.resolvedStyle.height, width = _panel.resolvedStyle.width;

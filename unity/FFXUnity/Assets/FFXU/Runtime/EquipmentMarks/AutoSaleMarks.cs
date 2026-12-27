@@ -64,7 +64,7 @@ namespace FFXU.Runtime.EquipmentMarks
         public static bool OnTitle(Snapshot s) => s.World.Map == PcMenuRouting.TitleMap && !s.World.MapChange;
 
         /// <summary>
-        /// What the frame's <paramref name="snapshot"/> means for the watch. Not quiet: the title, a map or a scene
+        /// What the frame <paramref name="s"/> means for the watch. Not quiet: the title, a map or a scene
         /// still loading, a map jump under way, no valid save block, or a save or a load under way. A load is under
         /// way from the press to the loaded room being shown (the load cover), so a table it rewrites is never compared.
         /// </summary>

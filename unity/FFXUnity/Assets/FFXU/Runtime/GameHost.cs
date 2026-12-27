@@ -537,6 +537,8 @@ namespace FFXU.Runtime
             SetFocused(focused, $"Application.isFocused {Application.isFocused}");
         }
 
+        /// <summary>The EditMode tests' stand-in for "a key was pressed in the window this frame" (null in a player).</summary>
+        internal static Func<bool>? KeyPressedHereForTest;
         /// <summary>
         /// A key pressed in the window this frame. A keyboard press reaches only the window that has the keyboard, so it
         /// is focused whatever Unity's last focus event said. On the owner's KDE desktop (build 033, 2026-12-05) Unity
@@ -544,8 +546,6 @@ namespace FFXU.Runtime
         /// minutes while the keys kept coming: FFXU's own keys (Esc, the speed keys, the skip) worked, and the game's
         /// (walking, confirm) were held back as for an unfocused window.
         /// </summary>
-        /// <summary>The EditMode tests' stand-in for "a key was pressed in the window this frame" (null in a player).</summary>
-        internal static Func<bool>? KeyPressedHereForTest;
         private static bool KeyPressedHere() =>
             KeyPressedHereForTest?.Invoke() ?? (UnityEngine.InputSystem.Keyboard.current?.anyKey.wasPressedThisFrame == true);
 
@@ -656,6 +656,12 @@ namespace FFXU.Runtime
         private readonly PauseHolds _pausers = new();
         /// <summary>Who holds the game (F12's status line: "still held by ...").</summary>
         internal PauseHolds PauseHolds => _pausers;
+        internal bool HoldPause(object owner, bool on) => HoldPause(owner, on, out _);
+        // lane B497: the free camera's pause seam (FreeCamPause), so its tests can record what it asks
+        bool Cameras.IFreeCamPauseHost.HoldPause(object owner, bool on, out bool refused) => HoldPause(owner, on, out refused);
+        // lane B520 item 5: the cameras' input seam, in the game GameInput itself
+        bool Cameras.IFreeCamPauseHost.HoldAll { get => GameInput.HoldAll; set => GameInput.HoldAll = value; }
+        void Cameras.IFreeCamPauseHost.BlockHeldInput() => GameInput.BlockHeldInput();
         /// <summary>
         /// Holds the game at its frame boundary for <paramref name="owner"/> (the native pause is one shared flag): it
         /// resumes only when every owner has let go, so one view never unpauses another's hold. Returns whether the ask
@@ -664,12 +670,6 @@ namespace FFXU.Runtime
         /// (lane B31: F12's "Pause updates" and the room map too); only the self-tests and benchmarks, which run alone,
         /// call <see cref="FfxGame.SetPaused"/> directly.
         /// </summary>
-        internal bool HoldPause(object owner, bool on) => HoldPause(owner, on, out _);
-        // lane B497: the free camera's pause seam (FreeCamPause), so its tests can record what it asks
-        bool Cameras.IFreeCamPauseHost.HoldPause(object owner, bool on, out bool refused) => HoldPause(owner, on, out refused);
-        // lane B520 item 5: the cameras' input seam, in the game GameInput itself
-        bool Cameras.IFreeCamPauseHost.HoldAll { get => GameInput.HoldAll; set => GameInput.HoldAll = value; }
-        void Cameras.IFreeCamPauseHost.BlockHeldInput() => GameInput.BlockHeldInput();
         /// <param name="refused">The game refused to change its native pause (<see cref="FfxGame.LastError"/> says why).</param>
         internal bool HoldPause(object owner, bool on, out bool refused)
         {
@@ -690,15 +690,15 @@ namespace FFXU.Runtime
         /// FFXU's hotkeys too (<see cref="Focused"/> is not changed).
         /// </summary>
         internal bool AutoInputHeld => _autoInput.Held;
+        /// <summary>A self-check's planted fault (<c>--selftest-cutscene-skip --skip-unfocused --skip-plant-hold</c>):
+        /// every hold is refused, as before lane B322, so that check must fail its unfocused skip.</summary>
+        internal static bool PlantNoAutoInput;
         /// <summary>
         /// Lane B322: lets FFXU's own taps reach the game while the window is unfocused, for <paramref name="owner"/> (the
         /// cutscene skip; as <see cref="StartupPackPending"/> does for <c>--loadpack</c>). While any owner holds it the
         /// native game is told its window is active; when the last one lets go of an unfocused window, what is held is
         /// let go, as a focus loss does, and the game is told the focus it really has. Returns whether the set changed.
         /// </summary>
-        /// <summary>A self-check's planted fault (<c>--selftest-cutscene-skip --skip-unfocused --skip-plant-hold</c>):
-        /// every hold is refused, as before lane B322, so that check must fail its unfocused skip.</summary>
-        internal static bool PlantNoAutoInput;
         internal bool HoldAutoInput(object owner, bool on)
         {
             if (PlantNoAutoInput || _autoInputOff) return false;

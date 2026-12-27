@@ -560,7 +560,7 @@ namespace FFXU.Runtime
         }
 
         /// <summary>A picture of the window as it is <paramref name="after"/> seconds from now (0: this frame): the one
-        /// <c>--movie-shots</c> asks for and counts (<paramref name="kept"/>), or the still card's (<see cref="CheckCard"/>),
+        /// <c>--movie-shots</c> asks for and counts (<c>Capture</c>'s <c>kept</c>), or the still card's (<see cref="CheckCard"/>),
         /// written by Unity at the end of a frame as the launcher's self-check asks for one, then waited for until
         /// its file is there and no longer growing. The check goes on meanwhile; at its end it waits for the pictures and
         /// says how many came (the verdict fails when one did not). A wait for the end of the frame itself never came

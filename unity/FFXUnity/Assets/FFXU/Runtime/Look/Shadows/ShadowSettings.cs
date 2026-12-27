@@ -95,13 +95,13 @@ namespace FFXU.Runtime.Looks
         private static UniversalRenderPipelineAsset? _shippedAsset;
         private static PipelineShadows _shipped;
 
+        private static readonly int ApplySlot = LiveLookProfile.Register("FFXU.LiveLook.Shadows");
+
         /// <summary>
         /// Applies the level: the runtime copy of the pipeline asset (<paramref name="urp"/>, null while none was made:
         /// Off) gets the level's size, cascades and distance, and restores its shipped values on Off. The light and the
         /// keyword follow in <see cref="ShadowView"/> (Off turns them off immediately).
         /// </summary>
-        private static readonly int ApplySlot = LiveLookProfile.Register("FFXU.LiveLook.Shadows");
-
         public static void Apply(UserSettings s, UniversalRenderPipelineAsset? urp)
         {
             using (LiveLookProfile.Enter(ApplySlot))

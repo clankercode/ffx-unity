@@ -411,13 +411,6 @@ namespace FFXU.Runtime.Looks.Foliage
         /// <summary>Extracts the plant stiffness (0 small grass .. 0.98 tall tree) packed in <c>TEXCOORD7.w</c>.</summary>
         public static float StiffnessOf(Vector4 weight) => Mathf.Clamp01(weight.w - Mathf.Floor(weight.w));
 
-        /// <summary>
-        /// Per vertex: x the bend weight (0 at the plant's anchor .. 1 at its free end), y a seed per plant (0..1), z the
-        /// sway amplitude at weight 1 in world units, w packed <c>(int)kind + stiffness</c> (stiffness 0.01 for small
-        /// fast-fluttering grass up to 0.96 for tall slow-swaying trees). A plant is a welded island of triangles. An
-        /// island taller than 0.3 of its width is anchored at its lowest point (a tuft, a bush, a tree); a flat one
-        /// (a palm frond, a lily pad) at its middle. <paramref name="scale"/> is world units per mesh unit.
-        /// </summary>
         /// <summary>One welded plant island in world space, used by lane R9's fuller bushes and fallen leaves.</summary>
         public struct PlantIsland
         {
@@ -429,6 +422,13 @@ namespace FFXU.Runtime.Looks.Foliage
             public Vector4 Colour;
         }
 
+        /// <summary>
+        /// Per vertex: x the bend weight (0 at the plant's anchor .. 1 at its free end), y a seed per plant (0..1), z the
+        /// sway amplitude at weight 1 in world units, w packed <c>(int)kind + stiffness</c> (stiffness 0.01 for small
+        /// fast-fluttering grass up to 0.96 for tall slow-swaying trees). A plant is a welded island of triangles. An
+        /// island taller than 0.3 of its width is anchored at its lowest point (a tuft, a bush, a tree); a flat one
+        /// (a palm frond, a lily pad) at its middle. <paramref name="scale"/> is world units per mesh unit.
+        /// </summary>
         public static int Weights(IReadOnlyList<Vector3> positions, IReadOnlyList<int> indices, FoliageKind kind, float scale, Vector4[] into)
             => Weights(positions, indices, kind, scale, into, null, Matrix4x4.identity, null, Vector4.one, null, default);
 

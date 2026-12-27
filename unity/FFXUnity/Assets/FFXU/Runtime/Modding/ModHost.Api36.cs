@@ -277,7 +277,7 @@ namespace FFXU.Modding
             data.Set("key_item_name", DynValue.NewCallback((c, a) => DataKeyItemName(m, a), "key_item_name"));
         }
 
-        /// <summary><c>ffxu.data.key_item_name(id)</c>: the game's name of key item <paramref name="id"/>
+        /// <summary><c>ffxu.data.key_item_name(id)</c>: the game's name of key item <c>id</c>
         /// (<c>0xa000</c> + the kernel key item table index) in the player's language; or <c>nil, reason</c> while no
         /// game is loaded, for an id outside the key items, or for a blank catalogue record. Reads the game's text,
         /// nothing of the save.</summary>
