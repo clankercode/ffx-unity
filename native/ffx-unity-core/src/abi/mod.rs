@@ -174,10 +174,11 @@ mod tests {
     /// under a guard. The bare ones left are switches and counters.
     #[test]
     fn an_export_that_builds_text_has_a_panic_guard() {
-        const GUARDS: [&str; 5] = ["with_game(", "boundary(", "catch_unwind(", "run_json(", "warp_answer("];
+        const GUARDS: [&str; 6] =
+            ["with_game(", " boundary(", "::boundary(", "catch_unwind(", "run_json(", "warp_answer("];
         const BUILDS: [&str; 6] = ["format!", "println!", "json!", "write_text(", "write_json(", "Path::"];
         let has = |body: &str, words: &[&str]| words.iter().any(|w| body.contains(w));
-        let (mut exports, mut bare) = (0, Vec::new());
+        let (mut marked, mut exports, mut bare) = (0, 0, Vec::new());
         let mut paths = vec![std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src")];
         while let Some(path) = paths.pop() {
             if path.is_dir() {
@@ -185,9 +186,11 @@ mod tests {
                 continue;
             }
             let text = std::fs::read_to_string(&path).unwrap();
+            marked += text.matches("(no_mangle)]\n").count();
             for item in text.split("extern \"C\" fn ").skip(1) {
                 let (name, rest) = item.split_once('(').unwrap();
-                if !name.starts_with("ffxu_") && name != "$name" {
+                // a macro's exports are named by its parameter ("$symbol")
+                if !name.starts_with("ffxu_") && !name.starts_with('$') {
                     continue;
                 }
                 exports += 1;
@@ -198,6 +201,7 @@ mod tests {
             }
         }
         assert!(exports > 300, "{exports}");
+        assert_eq!(exports, marked, "exports this test does not read");
         bare.sort();
         assert!(bare.is_empty(), "exports without a panic guard: {bare:?}");
     }
