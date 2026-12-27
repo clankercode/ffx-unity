@@ -36,7 +36,7 @@ build_lock_next_alive() {
 # drop this shell's place in line (a release that got the lock, or ends early: its EXIT trap)
 build_lock_next_clear() { [[ $(cat "$shared/.scratch/build.lock.next" 2>/dev/null) == "$(build_lock_me)" ]] && rm -f -- "$shared/.scratch/build.lock.next"; return 0; }
 # Small jobs (filtered tests) get a turn before ordinary build slots: each small waiter leaves a live ticket and
-# ordinary takers hold back while one exists. The slot count and the memory cap do not change: at most the same two
+# ordinary takers hold back while one exists. The slot count and the memory cap do not change: the same number of
 # editors run, but a quick test need not sit behind a chain of player builds. The progress build's --priority is
 # still above this queue.
 build_lock_small_add() {

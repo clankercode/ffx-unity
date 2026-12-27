@@ -16,7 +16,7 @@ here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 main=$(cd -- "$(git -C "$here" rev-parse --path-format=absolute --git-common-dir)/.." && pwd)
 wt_root="$(dirname -- "$main")/$(basename -- "$main")-wt"
 integration=ffxu-dev
-usage() { sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '2,/^set -/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//' >&2; exit 2; }
 lane_ok() { [[ $1 =~ ^[a-z0-9][a-z0-9-]{0,40}$ ]] || { printf 'Lane names: lowercase, digits, dashes.\n' >&2; exit 2; }; }
 
 # A new lane's first check should not import the whole project. Seed the ignored Library and, when they are
@@ -107,6 +107,17 @@ keep_one() {
     "$main/tools/ticket-log.sh" sync "$name" || printf 'Ticket log: sync of %s failed; run tools/ticket-log.sh sync %s\n' "$name" "$name" >&2
 }
 
+# .scratch/ stays out of git (the owner, 2026-12-27): reports and pictures live on disk and in the ticket log.
+# Refuse to land a commit that adds or changes a file there; removing one is fine.
+refuse_scratch() {
+    local paths
+    paths=$(git -C "$main" diff --name-only --diff-filter=d "$integration...$1" -- .scratch)
+    [[ -z $paths ]] && return 0
+    printf 'Not landed: %s has files under .scratch/, which stay out of git:\n%s\n' "$1" "$(head -5 <<<"$paths")" >&2
+    printf 'In the lane: git rm -r --cached --quiet .scratch, then commit. The files stay on disk.\n' >&2
+    exit 1
+}
+
 case ${1:-} in
     new)
         [[ $# -ge 2 && $# -le 3 ]] || usage
@@ -156,12 +167,14 @@ case ${1:-} in
                 || { printf 'No commit %s.\n' "$3" >&2; exit 1; }
             git -C "$main" merge-base --is-ancestor "$commit" "lane/$lane" \
                 || { printf '%s is not on lane/%s.\n' "$3" "$lane" >&2; exit 1; }
+            refuse_scratch "$commit"
             git -C "$main" merge --no-edit --no-ff -m "land lane/$lane at $(git -C "$main" rev-parse --short "$commit")" "$commit"
             exit
         fi
         if [[ -e $wt_root/$lane ]] && [[ -n $(git -C "$wt_root/$lane" status --porcelain --untracked-files=no) ]]; then
             printf 'lane/%s has uncommitted changes in its worktree; commit first.\n' "$lane" >&2; exit 1
         fi
+        refuse_scratch "lane/$lane"
         # merging touches only the files the lane changed; others' uncommitted files elsewhere stay
         git -C "$main" merge --no-edit --no-ff -m "land lane/$lane" "lane/$lane"
         ;;

@@ -19,7 +19,7 @@
 # caps the whole run at four cores.
 set -uo pipefail
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
-[[ $# -ge 1 ]] || { sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+[[ $# -ge 1 ]] || { sed -n '2,/^set -/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//' >&2; exit 2; }
 root=$(cd -- "$here/.." && pwd)
 mkdir -p "$root/.scratch"
 runtime=$(mktemp -d "$root/.scratch/headless-runtime.XXXXXXXX")

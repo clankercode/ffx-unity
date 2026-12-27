@@ -86,5 +86,5 @@ case ${1:-} in
                                   s / n, m, at, n, b / n, lo, hi, mlo, mhi,
                                   (cn ? sprintf("; box CPU busy %d%% on average, %d%% at most", cs / cn, cm) : "")
                   else print "no samples" }' "$2" ;;
-    *) sed -n '2,9p' "$0" >&2; exit 2 ;;
+    *) sed -n '2,/^set -/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//' >&2; exit 2 ;;
 esac
