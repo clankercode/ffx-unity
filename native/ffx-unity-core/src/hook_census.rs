@@ -291,18 +291,20 @@ pub fn report_at_quit() {
 }
 
 /// Prints the current hook-census report to stderr (for self-tests / diagnostics).
-/// Returns the number of hooked addresses reported (0 when census is off).
+/// Returns the number of hooked addresses reported (0 when census is off, -1 on an error).
 #[unsafe(no_mangle)]
 pub extern "C" fn ffxu_hook_census_dump() -> i32 {
-    let lines = report_lines();
-    if lines.is_empty() {
-        return 0;
-    }
-    let count = counts().len();
-    for line in lines {
-        eprintln!("{line}");
-    }
-    i32::try_from(count).unwrap_or(i32::MAX)
+    crate::abi::boundary(-1, || {
+        let lines = report_lines();
+        if lines.is_empty() {
+            return 0;
+        }
+        let count = counts().len();
+        for line in lines {
+            eprintln!("{line}");
+        }
+        i32::try_from(count).unwrap_or(i32::MAX)
+    })
 }
 
 #[cfg(test)]

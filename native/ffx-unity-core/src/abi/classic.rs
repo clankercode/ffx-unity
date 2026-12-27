@@ -20,7 +20,7 @@ thread_local! {
     static OPEN_ERROR: RefCell<String> = const { RefCell::new(String::new()) };
 }
 
-pub(super) fn boundary<R>(fallback: R, f: impl FnOnce() -> R) -> R {
+pub(crate) fn boundary<R>(fallback: R, f: impl FnOnce() -> R) -> R {
     catch_unwind(AssertUnwindSafe(f)).unwrap_or(fallback)
 }
 

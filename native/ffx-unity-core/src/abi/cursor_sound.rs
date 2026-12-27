@@ -3,7 +3,7 @@
 //
 // Header block: native/include/ffx_unity_cursor_sound.h.
 
-use super::with_game;
+use super::{boundary, with_game};
 use crate::game::Game;
 
 /// Lane B476: the game's cursor sound is not started for the next few game updates
@@ -31,18 +31,20 @@ pub extern "C" fn ffxu_cursor_sound_stats(
     dropped: *mut u32,
     asks: *mut u32,
 ) {
-    let (p, d, a) = crate::cursor_sound::stats();
-    let clamp = |v: u64| u32::try_from(v).unwrap_or(u32::MAX);
-    // SAFETY: each pointer is null or the caller's writable `uint32_t`.
-    unsafe {
-        if !played.is_null() {
-            played.write(clamp(p));
+    boundary((), || {
+        let (p, d, a) = crate::cursor_sound::stats();
+        let clamp = |v: u64| u32::try_from(v).unwrap_or(u32::MAX);
+        // SAFETY: each pointer is null or the caller's writable `uint32_t`.
+        unsafe {
+            if !played.is_null() {
+                played.write(clamp(p));
+            }
+            if !dropped.is_null() {
+                dropped.write(clamp(d));
+            }
+            if !asks.is_null() {
+                asks.write(clamp(a));
+            }
         }
-        if !dropped.is_null() {
-            dropped.write(clamp(d));
-        }
-        if !asks.is_null() {
-            asks.write(clamp(a));
-        }
-    }
+    });
 }

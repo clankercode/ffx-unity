@@ -12,7 +12,7 @@ use ffx_host::exec::Shared;
 use ffx_host::imports::Heap;
 use serde_json::json;
 
-use super::{with_game, write_text};
+use super::{boundary, with_game, write_text};
 use crate::game::Game;
 
 static ATEL_STALL: AtomicBool = AtomicBool::new(false);
@@ -27,8 +27,10 @@ pub extern "C" fn ffxu_enable_atel_stall_check() {
 /// (collected only when `FFXU_INPUT_TRACE=1` was set before `ffxu_start`).
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ffxu_input_trace_drain(buf: *mut c_char, cap: u32) -> i32 {
-    let text = crate::input_trace::drain_text(cap as usize);
-    unsafe { write_text(buf, cap, &text) }
+    boundary(-1, || {
+        let text = crate::input_trace::drain_text(cap as usize);
+        unsafe { write_text(buf, cap, &text) }
+    })
 }
 
 pub(crate) fn atel_stall_enabled() -> bool {
@@ -242,22 +244,24 @@ pub unsafe extern "C" fn ffxu_host_memory(g: *mut Game, buf: *mut c_char, cap: u
 /// `calc_element_planted ...` counts the planted rare branches. Needs no running game.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ffxu_fast_paths_verify(buf: *mut c_char, cap: u32) -> i32 {
-    let mut text = format!(
-        "verify {}\n{} fast {} fallback {}\n{} fast {} fallback {}",
-        u8::from(crate::fast_verify::enabled()),
-        crate::skeleton_bounds::VERIFY.line(),
-        crate::skeleton_bounds::fast_calls(),
-        crate::skeleton_bounds::fallback_calls(),
-        crate::calc_element::VERIFY.line(),
-        crate::calc_element::fast_calls(),
-        crate::calc_element::fallback_calls(),
-    );
-    // B205: with FFXU_FAST_VERIFY=plant, the planted rare branches' own line
-    if crate::fast_verify::plant() {
-        text.push('\n');
-        text.push_str(&crate::calc_element::plant::PLANTED.line());
-    }
-    unsafe { write_text(buf, cap, &text) }
+    boundary(-1, || {
+        let mut text = format!(
+            "verify {}\n{} fast {} fallback {}\n{} fast {} fallback {}",
+            u8::from(crate::fast_verify::enabled()),
+            crate::skeleton_bounds::VERIFY.line(),
+            crate::skeleton_bounds::fast_calls(),
+            crate::skeleton_bounds::fallback_calls(),
+            crate::calc_element::VERIFY.line(),
+            crate::calc_element::fast_calls(),
+            crate::calc_element::fallback_calls(),
+        );
+        // B205: with FFXU_FAST_VERIFY=plant, the planted rare branches' own line
+        if crate::fast_verify::plant() {
+            text.push('\n');
+            text.push_str(&crate::calc_element::plant::PLANTED.line());
+        }
+        unsafe { write_text(buf, cap, &text) }
+    })
 }
 
 /// Lane N3 (`host-cost`): where the game's main thread spent its frames
