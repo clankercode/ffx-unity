@@ -846,9 +846,7 @@ impl Importer {
     /// the grid); `None` without the table or the record.
     #[must_use]
     pub fn grid_node_name(&self, language: &str, kind: u16) -> Option<Vec<u8>> {
-        let lang = ffx_text::Language::from_code(language)?;
-        let path = format!("{}panel.bin", lang.kernel_dir());
-        let t = ffx_kernel::Table::parse(&self.read(&path).ok()?).ok()?;
+        let t = self.kernel_table(language, "panel")?;
         t.string(kind, 0).map(<[u8]>::to_vec)
     }
 
@@ -2939,6 +2937,30 @@ mod tests {
         let cs = imp.charset("us").unwrap();
         assert_ne!(cs.decode(&imp.kernel_name("us", 0x8000).unwrap()), "");
         assert_eq!(imp.kernel_name("us", 0x00ff), None);
+    }
+
+    /// On the player's game (skips without `FFX_GAME_DIR`): a node kind's
+    /// name is the first string of its record in the language's
+    /// `panel.bin`, and that table is read once for all of them.
+    #[test]
+    fn grid_node_names_read_their_table_once() {
+        let Some(dir) =
+            crate::test_support::game_dir("ffx_import::grid_node_names_read_their_table_once")
+        else {
+            return;
+        };
+        let imp = Importer::open(&dir).unwrap();
+        for language in ["us", "de"] {
+            let kernel = ffx_text::Language::from_code(language).unwrap().kernel_dir();
+            let path = format!("{kernel}panel.bin");
+            let table = ffx_kernel::Table::parse(&imp.read(&path).unwrap()).unwrap();
+            let names: Vec<_> = (0..0x100).map(|kind| imp.grid_node_name(language, kind)).collect();
+            assert!(names.iter().any(Option::is_some));
+            for (kind, name) in (0u16..).zip(names) {
+                assert_eq!(name.as_deref(), table.string(kind, 0), "{language} {kind}");
+            }
+            assert!(imp.kernel.lock().unwrap().contains_key(&path), "{language}: the table is kept");
+        }
     }
 
     /// On the player's game (skips without `FFX_GAME_DIR`), lane B152: a
