@@ -270,9 +270,6 @@ namespace FFXU.Runtime
             }
             return false;
         }
-        /// <summary>Lane grass-cull: draws with the one shader that reads <c>_CameraOpaqueTexture</c> (the game's water; its
-        /// refraction, and the Remastered water's clarity and screen reflections).</summary>
-        internal static bool ReadsColourCopy(Material m) => m.shader.name == "FFXU/Classic/Water";
         internal static bool IsWater(MaterialExtras x) => Contains(x, "water") || Contains(x, "wave");
         private static bool Contains(MaterialExtras m, string text) => m.Effect?.IndexOf(text, StringComparison.OrdinalIgnoreCase) >= 0;
         private static float Value(MaterialExtras m, string name, float fallback = 0) =>

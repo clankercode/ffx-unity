@@ -86,12 +86,6 @@ water path. With the keyword off the classic path is the same code as before, by
    - Past 900 units, or with the sky behind, there is no floor: the game's look stays, and it fades in over the last
      fifth so no edge shows.
 
-**The colour copy** (`_CameraOpaqueTexture`, lane grass-cull). The game's refraction, the floor by depth and the screen
-reflections read the opaque picture, which URP copies for them. `ClassicWater.shader` is the only shader that reads it, in
-both looks, so `StateView3D.SyncColourCopy` asks for the copy only while the shown map has a water material
-(`ClassicLibrary.Asset.HasWater`), or once any other model has made one (`ClassicLibrary.WaterOffMap`; none is known to).
-A new shader that reads the scene's colour must be counted there: `ColourCopyTests` fails until it is.
-
 The rules are in `WaterRules` (EditMode tests: `WaterRulesTests`). The shader does the same arithmetic per pixel.
 
 ### The reflection method, and why

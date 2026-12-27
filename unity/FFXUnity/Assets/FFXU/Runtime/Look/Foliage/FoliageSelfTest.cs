@@ -1411,7 +1411,7 @@ namespace FFXU.Runtime.Looks.Foliage
             Application.targetFrameRate = was;
             QualitySettings.vSyncCount = vsync;
             _report.AppendLine(FormattableString.Invariant(
-                $"  {name}: view cost ({seconds} s x2 rounds each, uncapped, {Screen.width}x{Screen.height}; blades={foliage.Blades}, cover={foliage.CoverCount}, bushes={foliage.BushCount}, underwater={foliage.UnderwaterCount}, detail={foliage.DetailCount}, joints={foliage.JointPlantCount}, crystal={foliage.CrystalCount}; colour copy {StateView3D.ColourCopy}):"));
+                $"  {name}: view cost ({seconds} s x2 rounds each, uncapped, {Screen.width}x{Screen.height}; blades={foliage.Blades}, cover={foliage.CoverCount}, bushes={foliage.BushCount}, underwater={foliage.UnderwaterCount}, detail={foliage.DetailCount}, joints={foliage.JointPlantCount}, crystal={foliage.CrystalCount}):"));
             foreach (var kv in work) _report.AppendLine($"    view {kv.Key}: {kv.Value.Summary()}");
         }
 
