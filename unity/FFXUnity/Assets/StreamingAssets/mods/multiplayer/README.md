@@ -50,7 +50,7 @@ What is sent, in a room this version plays in and while the link is up:
   restarts. Auto goes by the place among the players in join order, and so does a member whose Pose names none of the
   seven. That is the rule all clients share, so when somebody leaves, everybody after them on Auto becomes the figure
   before, once, and in every client the same. Who wants to keep theirs picks one.
-- What it costs with everybody walking (EditMode on x-boss, 3000 frames a run, lobby and presence together, 12 runs on a
+- What it costs with everybody walking (EditMode, 3000 frames a run, lobby and presence together, 12 runs on a
   box that also did other work): 0.29 to 0.48 ms a frame on average with 8 members, 0.49 to 0.63 ms with 8 more who watch,
   p99 1.3 to 5.3 ms, the window open or shut. The longest single frame of every run, 34 to 69 ms, had a garbage collection
   of the whole editor in it (one to three frames a run have one). The longest without one took 5 to 13 ms in ten runs and
