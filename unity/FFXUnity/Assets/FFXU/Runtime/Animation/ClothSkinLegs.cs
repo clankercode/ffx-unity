@@ -45,6 +45,10 @@ namespace FFXU.Runtime.Animation
             public float W0, W1, W2, W3;
             /// <summary>The share of a leg radius the vertex may lie inside the leg (as deep as it was authored).</summary>
             public float Inside;
+            /// <summary>Lane B616: the ground last found under this sample on a slope, where it was then, and the gather.</summary>
+            public Plane Ground;
+            public Vector3 GroundAt;
+            public int GroundGather;
         }
 
         private SkinBone[]? _skinBones;
@@ -515,8 +519,13 @@ namespace FFXU.Runtime.Animation
             Vector3 t = tip.position;
             // null chain: the height alone is wanted (ties are within TieHeight), and the joint rule's tie hint stays its own
             Vector3 o = pivot.position;
-            float ws = pivot.lossyScale.magnitude / Mathf.Sqrt(3f);
-            bool climbs = Climbs(st, sb.Link, t, o, ws, out float ceiling);
+            float ceiling = o.y;
+            bool climbs = false;
+            if (_slopedNear)
+            {
+                float ws = pivot.lossyScale.magnitude / Mathf.Sqrt(3f);
+                climbs = OnSlope(st, sb.Link, t, o, (t - o).magnitude, ws) && Climbs(st, sb.Link, t, o, ws, out ceiling);
+            }
             plane = FloorUnder(null, 0, t, ceiling, climbs);
             Vector3 n = plane.normal;
             return n.y > 1e-4f ? -(plane.distance + n.x * t.x + n.z * t.z) / n.y : float.NegativeInfinity;
@@ -591,7 +600,7 @@ namespace FFXU.Runtime.Animation
             any = true;
             if (sb.FloorY > top) top = sb.FloorY;
             // Lane B616: skin further up a slope than the tips that carry it is over the same floor, higher
-            if (_slopedNear && sb.Floor.normal.y < LevelNormal) top = Mathf.Max(top, HeightAt(sb.Floor, p));
+            if (_slopedNear && _chains[sb.Chain].Sloped[sb.Link] && sb.Floor.normal.y < LevelNormal) top = Mathf.Max(top, HeightAt(sb.Floor, p));
         }
 
         private void CountUnderFloor(Vector3 p, float scale)
@@ -680,18 +689,30 @@ namespace FFXU.Runtime.Animation
                 float scale = ((Vector3)bones[sm.B0].Now.GetColumn(0)).magnitude;
                 float clear = FloorClearance * scale;
                 float dRoot = _floor.GetDistanceToPoint(p);
-                if (!_slopedNear && dRoot >= clear && dRoot >= _nearTopAboveRoot + clear) continue;
+                bool slope = _slopeLinks > 0 && (SlopedBone(bones, sm.B0) || SlopedBone(bones, sm.B1)
+                    || SlopedBone(bones, sm.B2) || SlopedBone(bones, sm.B3));
+                if (!slope && dRoot >= clear && dRoot >= _nearTopAboveRoot + clear) continue;
                 float ceiling = Mathf.Min(SkinCeiling(bones, ref sm, p, scale), p.y + Rooms3D.WalkFloor.StepUp);
                 // Lane B585 (round 3 cost): a floor found is never above the ceiling, and where none is found the root's
                 // plane stands in; a sample at the clearance over both needs no lift and reports no depth: no search
-                // Lane B616: by a slope the ground between two joints may rise over both their floors, as far as the lift goes
+                // Lane B616: on a slope the ground between two joints may rise over both their floors, as far as the lift goes
                 // (twice it: a sheet between joints 4 to 6 units apart hangs up to 0.9 through ground that rises 0.8)
-                float mostLift = (_slopedNear ? 2f : 1f) * DrawLiftMax * scale, over = _slopedNear ? mostLift : 0f;
-                if (p.y >= ceiling + clear + over && (_slopedNear || p.y >= HeightAt(_floor, p) + clear)) continue;
-                Plane plane = FloorUnder(null, 0, p, Mathf.Max(ceiling, p.y + over), _slopedNear);
-                // a level floor higher than the joints' is a ledge, not the ground between them (SkinCeiling)
-                if (_slopedNear && plane.normal.y >= LevelNormal && HeightAt(plane, p) > ceiling)
-                    plane = FloorUnder(null, 0, p, ceiling, true);
+                float mostLift = (slope ? 2f : 1f) * DrawLiftMax * scale, over = slope ? mostLift : 0f;
+                if (p.y >= ceiling + clear + over && (slope || p.y >= HeightAt(_floor, p) + clear)) continue;
+                Plane plane;
+                if (!slope) plane = FloorUnder(null, 0, p, ceiling);
+                // the ground under a sample that lies still is the ground it was
+                else if (sm.GroundGather == _nearGather && !_movingNear
+                    && (p - sm.GroundAt).sqrMagnitude < GroundStill * GroundStill * scale * scale) plane = sm.Ground;
+                else
+                {
+                    plane = FloorUnder(null, 0, p, Mathf.Max(ceiling, p.y + over), true);
+                    // a level floor higher than the joints' is a ledge, not the ground between them (SkinCeiling)
+                    if (plane.normal.y >= LevelNormal && HeightAt(plane, p) > ceiling) plane = FloorUnder(null, 0, p, ceiling, true);
+                    sm.GroundGather = _nearGather;
+                    sm.GroundAt = p;
+                    sm.Ground = plane;
+                }
                 float h = HeightAt(plane, p);
                 if (!float.IsFinite(h)) continue;
                 if (h - p.y > under) under = h - p.y;
@@ -708,7 +729,7 @@ namespace FFXU.Runtime.Animation
                 any = true;
             }
             LastDrawUnder = under;
-            if (!any && !(_slopedNear && _liftHeld)) { _liftHeld = false; return; }
+            if (!any && !(_slopeLinks > 0 && _liftHeld)) { _liftHeld = false; return; }
             // each chain joint's wanted lift; -1: no skin on it, it goes with its parent
             for (int c = 0; c < _chains.Length; c++) System.Array.Fill(_chains[c].Lift, -1f);
             for (int e = 0; e < bones.Length; e++)
@@ -718,7 +739,7 @@ namespace FFXU.Runtime.Animation
                 var lifts = _chains[sb.Chain].Lift;
                 if (sb.Lift > lifts[sb.Joint]) lifts[sb.Joint] = sb.Lift;
             }
-            if (_slopedNear) HoldLifts(dt, cut);
+            if (_slopeLinks > 0) HoldLifts(dt, cut);
             float most = 0f;
             for (int c = 0; c < _chains.Length; c++)
             {

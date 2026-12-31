@@ -223,11 +223,16 @@ namespace FFXU.Runtime.Rooms3D
         /// Lane B585: the drawn floor triangle under <paramref name="at"/> no higher than <paramref name="ceiling"/>, if it
         /// is higher than <paramref name="best"/> (then <paramref name="best"/> and <paramref name="plane"/> become it).
         /// </summary>
-        internal static bool TryDrawnAbove(Vector3 at, float ceiling, ref float best, ref Plane plane)
+        internal static bool TryDrawnAbove(Vector3 at, float ceiling, ref float best, ref Plane plane) =>
+            TryDrawnAbove(at, ceiling, ref best, ref plane, out _, out _);
+
+        /// <summary>Lane B616: as above, with the triangle found (<paramref name="arr"/> from <paramref name="hit"/>).</summary>
+        internal static bool TryDrawnAbove(Vector3 at, float ceiling, ref float best, ref Plane plane, out Vector3[]? arr,
+            out int hit)
         {
+            arr = null;
+            hit = -1;
             if (_tris2 == null) return false;
-            Vector3[]? arr = null;
-            int hit = -1;
             _tris2.Highest(at, ceiling, ref best, ref arr, ref hit);
             if (arr == null || hit < 0) return false;
             Vector3 n = Vector3.Cross(arr[hit + 1] - arr[hit], arr[hit + 2] - arr[hit]);

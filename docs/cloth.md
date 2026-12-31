@@ -196,9 +196,14 @@ Which side of a bone a link is pushed to is the part that has broken most:
   rises over its joints' floor.
 
 - Slopes (B616, owner omeg00: "when facing looking downhill ... the train will like slide down in front of her").
-  `ClothSlope.cs`; `--no-cloth-slope` for the before picture. Every rule runs only where a floor near her is not level
-  (`_slopedNear`, read with each gather): on a level floor the cloth moves as it did, to the last bit
-  (`ALevelFloorsTrainIsNotTouchedByTheSlopeRules`). Not on a ragdoll.
+  `ClothSlope.cs`; `--no-cloth-slope` for the before picture. Not on a ragdoll.
+  - **Which links** (`OnSlope`, `Survey`). The rules are a link's own: they run only while a slope lies under its joint,
+    its tip or between them, within its reach. A slope is a floor tilted 3 degrees or more whose triangle runs at least
+    `SlopeMinRun` (1.25) along the slope; below 7 degrees it must also rise 0.3 (`SlopeMinRise`). So a deck plate's
+    bevel is still met as a plate, and level floor beside a ramp is untouched to the last bit
+    (`ATrainOnLevelFloorBesideASlopeIsNotTouched`). The first version switched the whole train on for one tilted
+    triangle anywhere near: on hiku19's deck the train moved more at rest and the cloth cost 1.2 ms more. A link that
+    has moved less than `GroundStill` (0.03) keeps what it found, as do the skin samples of the drawing lift.
   - **Friction** (`HoldOnSlope`). A link the floor carries was still pulled straight down, and the only way down along a
     slope is downhill: at 10 degrees the whole train lay in front of her from the first frame. The pull is now what
     Coulomb friction (`FloorFriction` = 1, 45 degrees) does not hold: into the floor, with a downhill part only on a
@@ -206,7 +211,7 @@ Which side of a bone a link is pushed to is the part that has broken most:
   - **Bend** (`BendOnSlope`). `DrapeMaxBendDeg` is measured from the hanging link above; on a slope that link points
     partly downhill, so a link lying uphill was past the limit and was turned round to downhill a little every step.
     The hanging line is turned with the floor first.
-  - **Floor up behind her** (`Climbs`, `FollowFloor`). A link's floor was never above the joint it hangs from (a ledge
+  - **Floor up behind her** (`Climbs`, `Survey`). A link's floor was never above the joint it hangs from (a ledge
     is not a floor to climb). Where the floor slopes up, it is followed from under the joint to under the tip in steps
     of 1.7 units, each going on from the last (`MaxClimb` = 1.2 rise over run). A level floor above a level one is
     still a ledge. The gather takes those higher walk triangles too, but only such a link may use them (`NearTris.High`).
@@ -214,14 +219,16 @@ Which side of a bone a link is pushed to is the part that has broken most:
     joint, passed over the joint: right for the root's plane standing in for no floor, wrong for a triangle that is
     under the tip. On uneven ground tips sank up to 6 units.
   - **Footprint** (`FootprintOnSlope`). A slope further up is higher, which is no plate over the tip's floor; read as one
-    it floated the train up to a unit. By a slope only opposite samples' mean and the link's middle count.
-  - **Grip** (`GripFloor`). Lying on uneven ground, the seams, the bend limit and the floor can each want a joint a little
-    elsewhere. Once she has stood `GripAfterSeconds` (1.5) and the train lies out behind her, a sheet whose joints go
-    to and fro is held (each update half as far) until she moves.
+    it floated the train up to a unit. On a slope only opposite samples' mean and the link's middle count, and a sample
+    over no floor says nothing.
+  - **Grip** (`GripFloor`). Lying on uneven ground, the seams, the bend limit and the floor can each want a joint a
+    little elsewhere. Once she has stood `GripAfterSeconds` (1.5) and the train lies out behind her, a sheet whose joints go
+    to and fro is held (each 60th of a second half as far) until she moves.
   - **Turning on the spot.** A link lying in front of her leans back up to `LeanRound` (4) times harder until it has
     come round. On rough ground the middle panel can still stay hooked forward past her legs until she walks (the train
-    3.9 units behind her at worst, 12 on the level): open.
-  - **Drawing lift.** By a slope the drawn cloth may be lifted twice `DrawLiftMax`, to ground that rises between two
+    6.4 units behind her at worst in the tests, 12 on the level): open. The same on an even cross-slope of 3 to 6
+    degrees (about 7 behind).
+  - **Drawing lift.** On a slope the drawn cloth may be lifted twice `DrawLiftMax`, to ground that rises between two
     joints, and a lift lets go over `LiftLetGoSeconds` (0.25) instead of at once.
 
 ### Reset
@@ -243,7 +250,7 @@ a node goes back to the pool (about line 3048); a cut (`view.Cut`) makes the nex
 | Hair on the skull | 1.2 skull radii; skull 0.115 of head height; only inside the skull from 0.25 skull radii under the head | `SkullHugRadii`, `SkullRadiusOfHeight`, `SkullLowDepth` |
 | Drape bend | at most 45 degrees from the parent link | `DrapeMaxBendDeg` |
 | Fabric seams (B594) | ≤ 1.1 × rest gap, 4 passes, ≤ 512 seams; pull 0.6 with gravity × 0.6; ≥ 3 × critical damping | `FabricStretch`, `FabricSeamPasses`, `DrapeRestPull`, `DrapeDampingRatio`, `--no-cloth-seams` |
-| Slopes (B616) | friction 1 (45 degrees); follows a floor up to 1.2 rise over run; grip after 1.5 s standing | `FloorFriction`, `MaxClimb`, `GripAfterSeconds`, `--no-cloth-slope` |
+| Slopes (B616) | from 3 degrees over a run of 1.25; friction 1 (45 degrees); follows a floor up to 1.2 rise over run; grip after 1.5 s standing | `SlopeMinTilt`, `SlopeMinRun`, `FloorFriction`, `MaxClimb`, `GripAfterSeconds`, `--no-cloth-slope` |
 | Arms | whole link clear of upper arm and forearm | `ArmLinkClear` |
 | Ragdoll holder | drape along the body, gravity ×0.5, damping ×2.5, ≤ 40 units/s, sleeps after 0.25 s still | `Ragdoll*`, `--no-ragdoll-cloth` |
 | Party hair profile per model | `c043`, `c121` (wedding) use Yuna's | `Runtime/Look/Hair/PartyHairProfile.cs` |
@@ -283,8 +290,10 @@ EditMode (run the filter for what you touched):
 - `ClothChainRulesTests.Fabric` (B594): the wedding train through a walk-turn-stop at ×1/×2 and three speeds stretches
   no more than fabric (links ≤ 3 %, seams ≤ 20 %) and settles with at most one overshoot.
 - `ClothChainRulesTests.Slope` (B616): the wedding train on slopes of 10, 20 and 35 degrees, facing down, up and across,
-  standing, walking, stopped and turned round: behind her, not under the floor, still. The same on uneven ground; a
-  level floor unchanged; no allocation.
+  standing, walking, stopped and turned round: behind her; not under the floor and seams ≤ 20 % up to the turn; still
+  once it lies. On uneven ground the same with wider limits (a walking joint may go 0.8 to and fro over the bumps, and
+  after the turn the train need only lie 5 behind). A break in a slope and a stepped ramp; a level floor, and a level
+  floor beside ramps, unchanged to the last bit; no allocation.
 - `ClothChainCensusTests` (B507, needs `FFXU_HD_CENSUS_DIR` with the exported glbs): every FFX-2 model on its own and on
   another member's motions, plus the wedding dress: crown move (≤ 0.05 of a head radius), the deepest cloth vertex in
   a leg's own skin walking and in the idle (≤ 0.25 of a leg radius) and side flips per minute of idle (0).

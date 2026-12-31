@@ -270,6 +270,18 @@ namespace FFXU.Runtime.Rooms3D
             return n.x * n.x + n.z * n.z <= 1e-4f * n.y * n.y;
         }
 
+        /// <summary>Lane B616: how far a triangle runs along the way it slopes (horizontal units; 0 for a level one): a deck
+        /// plate's bevel is a few tenths, a hillside's triangle many units.</summary>
+        internal static float SlopeRun(Vector3 a, Vector3 b, Vector3 c)
+        {
+            Vector3 n = Vector3.Cross(b - a, c - a);
+            float h = Mathf.Sqrt(n.x * n.x + n.z * n.z);
+            if (h <= 0.01f * Mathf.Abs(n.y) || h < 1e-12f) return 0f;
+            float gx = n.x / h, gz = n.z / h;
+            float pa = a.x * gx + a.z * gz, pb = b.x * gx + b.z * gz, pc = c.x * gx + c.z * gz;
+            return Mathf.Max(pa, Mathf.Max(pb, pc)) - Mathf.Min(pa, Mathf.Min(pb, pc));
+        }
+
         /// <summary>The highest point of the moving pieces' bounds near <paramref name="at"/>, capped at
         /// <paramref name="top"/>; false with none (asked every tick: they move).</summary>
         internal bool DynamicTopNear(Vector3 at, float reach, float top, float bottom, out Vector3 highest)

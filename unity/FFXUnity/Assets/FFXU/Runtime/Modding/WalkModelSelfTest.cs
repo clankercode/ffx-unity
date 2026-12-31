@@ -39,7 +39,8 @@ namespace FFXU.Modding
     /// <c>--walk-choice=NAME</c> walks another choice (e.g. <c>yuna</c>), <c>--walk-stick=F</c> holds the stick at F
     /// (0.55 walks, 1 runs; under about 0.38 is inside the game's stick dead zone) and <c>--walk-rest=S</c>
     /// stands S seconds after each direction (idle); <c>--walk-cam=train|side|behind|front</c> (lane B616) puts
-    /// a close camera on the walker (<c>train</c>: her and the floor behind her) and takes a picture at the end of each stand (<c>wall-DIRECTION.png</c>).</item>
+    /// a close camera on the walker (<c>train</c>: her and the floor behind her) and takes a picture at the end of each
+    /// stand (<c>wall-DIRECTION.png</c>).</item>
     /// <item><c>hair</c> (lane B534): measures the hanging hair of each walk choice at each game speed while walking and
     /// standing (<see cref="Hair"/>; docs/dev-tools.md).</item>
     /// <item><c>event</c> (lane B525; devsave 6, Besaid beach, chests unopened): with Auron chosen, logs one line per
