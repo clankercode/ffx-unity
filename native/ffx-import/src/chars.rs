@@ -409,8 +409,11 @@ impl MotionClip {
 
     /// This clip on the bones of a model that borrows it: channel `k` moves
     /// bone `map[k]` ([`channel_bones_in`]), and a bone no channel moves keeps
-    /// its `rest` pose. Channels past the map, and those whose bone is
-    /// `0xffff` or not in `rest`, move nothing.
+    /// its `rest` pose. As the game does, it takes no more channels than the
+    /// model has bones (`while k < count` in ffx-rust's `ffx-sg/src/seq.rs`),
+    /// though the shared skeleton may have more: Cid's and Kinoc's last ones
+    /// move nothing. Nor do channels past the map, and those whose bone is
+    /// `0xffff` or not in `rest`.
     #[must_use]
     pub fn worn(&self, map: &[u16], rest: &[Bone]) -> Self {
         let still: Vec<f32> = rest
@@ -419,7 +422,7 @@ impl MotionClip {
             .collect();
         let mut values = still.repeat(self.frames);
         for frame in 0..self.frames {
-            for (channel, &bone) in map.iter().take(self.bones).enumerate() {
+            for (channel, &bone) in map.iter().take(self.bones.min(rest.len())).enumerate() {
                 let bone = usize::from(bone);
                 if bone >= rest.len() {
                     continue; // 0xffff, the skipped channel, as well
@@ -1086,8 +1089,8 @@ mod tests {
         assert_eq!(clip.worn(&[0, 1, 2], &rest(3)), clip);
         // a skipped channel, and a bone that none moves, which rests in every frame
         assert_eq!(poses(&clip.worn(&[0, 0xffff, 2], &rest(4))), [[1, -2, 3, -4], [101, -2, 103, -4]]);
-        // a map longer than the skeleton: its bones past the end are none of the model's
-        assert_eq!(poses(&clip.worn(&[1, 5, 0], &rest(2))), [[3, 1], [103, 101]]);
+        // more channels than the model has bones: the third is not played, and bone 5 is none of the model's
+        assert_eq!(poses(&clip.worn(&[1, 5, 0], &rest(2))), [[-1, 1], [-1, 101]]);
         // a map longer than the clip, and one shorter
         assert_eq!(poses(&clip.worn(&[1, 0, 2, 3, 4], &rest(5))), [[2, 1, 3, -4, -5], [102, 101, 103, -4, -5]]);
         assert_eq!(poses(&clip.worn(&[1], &rest(2))), [[-1, 1], [-1, 101]]);
