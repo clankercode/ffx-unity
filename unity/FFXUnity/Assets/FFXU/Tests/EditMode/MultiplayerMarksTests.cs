@@ -489,7 +489,7 @@ namespace FFXU.Tests
         private static ushort Seq(byte[] payload) => BitConverter.ToUInt16(payload, 4);
 
         [Test]
-        public void ThePingKeyPointsAheadOfUsAndTheOthersAreTold()
+        public void ThePingKeyMarksWhereWeStandAndTheOthersAreTold()
         {
             using var p = new Player(_dir);
             p.Leader(10, -2, 20, Mathf.PI / 2);
@@ -497,16 +497,48 @@ namespace FFXU.Tests
             var sent = Marks(p).Single();
             Assert.That((sent.Target, sent.Flags), Is.EqualTo((0u, (byte)0)), "to the others, not kept by the relay");
             var at = new Vector3(BitConverter.ToSingle(sent.Payload, 8), BitConverter.ToSingle(sent.Payload, 12), BitConverter.ToSingle(sent.Payload, 16));
-            Assert.That(Vector3.Distance(at, new Vector3(10, -2, 50)), Is.LessThan(0.001f), "thirty units along the way we face");
+            Assert.That(at, Is.EqualTo(new Vector3(10, -2, 20)), "where we stand, whichever way we face (lane B617)");
             Assert.That(FakeRelay.Hex(sent.Payload), Is.EqualTo(FakeRelay.Hex(Mark(Ping, Seq(sent.Payload), 7, at.x, at.y, at.z))));
             var m = p.Marker("ping-9");
-            Assert.That((m.Room, m.Marker.Look, m.Marker.OverFog, m.Marker.Pulses, m.Marker.Label), Is.EqualTo((7, MarkerKind.Ping, true, true, "You")), "we see our own at once");
+            Assert.That((m.Room, m.Marker.Look, m.Marker.OverFog, m.Marker.Pulses, m.Marker.Label), Is.EqualTo((7, MarkerKind.Ping, true, true, "Your ping")), "we see our own at once");
             Assert.That(m.Marker.Colour, Is.EqualTo(new Color32(0x4F, 0xC3, 0xF7, 0xFF)));
-            Assert.That(Labels(p), Is.EqualTo("Ping You 7 10,-2,50"));
+            Assert.That(Labels(p), Is.EqualTo("Ping Your ping 7 10,-2,20"));
             p.Frames(100, 79);
             Assert.That((p.Markers, p.Host.WorldLabels.Labels.Count), Is.EqualTo(("ping-9", 1)), "7.9 s");
             p.Frames(3, 79);
             Assert.That((p.Markers, p.Host.WorldLabels.Labels.Count), Is.EqualTo(("", 0)), "over 8 s");
+        }
+
+        /// <summary>Lane B617, report 2026-12-31 (omeg00, UI scale 85%): a mark we set lies on our own arrow, on both maps, and its
+        /// label over our feet, at any UI scale and whichever way we face.</summary>
+        [TestCase("ping", .68f)]
+        [TestCase("ping", 1f)]
+        [TestCase("waypoint", .68f)]
+        [TestCase("waypoint", 1f)]
+        public void OurOwnMarkLiesOnOurArrowAndOverOurFeet(string key, float panel)
+        {
+            using var p = new Player(_dir);
+            var leader = new Vector3(-59.36f, -7.71f, -918.84f); // the report's, in field space
+            p.Leader(leader.x, leader.y, leader.z, 1.193175f);
+            Press(p, key);
+            var mark = p.Marker(key + "-9").Marker;
+            var player = MapMarker.AtField(MarkerKind.Player, leader);
+            float size = panel * 1356 / 720;
+            foreach (var (pose, picture) in new[]
+                     {
+                         (new MapPose(player.Position, 20.9f, 56, MapPose.DistanceForRadius(165, 30), 30), new Vector2(224, 224)),
+                         (new MapPose(player.Position + new Vector3(300, 0, 200), -68, 52, 1500, 30), new Vector2(412, 248)),
+                     })
+            {
+                var map = new MapProjector(pose, picture, 900);
+                Assert.That(map.Project(player.Position, out var arrow) && map.Project(mark.Position, out _), Is.True);
+                map.Project(mark.Position, out var spot);
+                float r = MapMarkers.RadiusOf(mark) * size;
+                var tip = MapMarkers.Standing(mark, spot, r, false) - new Vector2(0, key == "waypoint" ? r * MapMarkers.PinTip : 0);
+                Assert.That(Vector2.Distance(tip, arrow), Is.LessThan(.05f), "on the arrow, in pixels");
+            }
+            var label = p.Host.WorldLabels.Labels.Single();
+            Assert.That(label.World, Is.EqualTo(player.Position), "over our feet");
         }
 
         [Test]
@@ -528,13 +560,13 @@ namespace FFXU.Tests
             var sent = Marks(p).Single();
             Assert.That((sent.Target, sent.Flags), Is.EqualTo((0u, (byte)1)), "kept by the relay for who comes later");
             Assert.That(FakeRelay.Hex(sent.Payload), Is.EqualTo(FakeRelay.Hex(Mark(Set, Seq(sent.Payload), 7, 10, -2, 20))));
-            Assert.That((p.Marker("waypoint-9").Marker.Look, Labels(p)), Is.EqualTo((MarkerKind.Waypoint, "Waypoint You 7 10,-2,20")));
+            Assert.That((p.Marker("waypoint-9").Marker.Look, Labels(p)), Is.EqualTo((MarkerKind.Waypoint, "Waypoint Your waypoint 7 10,-2,20")));
             p.Frames(100, 1000);
             Assert.That(p.Markers, Is.EqualTo("waypoint-9"), "it stays");
             p.Leader(31, -2, 20);
             Press(p, "waypoint");
             Assert.That(FakeRelay.Hex(Marks(p).Single().Payload.Skip(6).ToArray()), Is.EqualTo(FakeRelay.Hex(Mark(Set, 0, 7, 31, -2, 20).Skip(6).ToArray())), "21 units off: it moves");
-            Assert.That((p.Markers, Labels(p)), Is.EqualTo(("waypoint-9", "Waypoint You 7 31,-2,20")), "there is one");
+            Assert.That((p.Markers, Labels(p)), Is.EqualTo(("waypoint-9", "Waypoint Your waypoint 7 31,-2,20")), "there is one");
             p.Frame(1000);
             p.Leader(45, -2, 20);
             Press(p, "waypoint");
@@ -848,7 +880,7 @@ namespace FFXU.Tests
             Assert.That(p.Markers, Is.EqualTo("player-7 waypoint-7 waypoint-9"), "the ping ended during the battle");
             // a mark of another room waits for us there
             p.Say(p.From(7, 6, Mark(Set, 3, room: 8, x: 9)));
-            Assert.That((p.Markers, Labels(p)), Is.EqualTo(("player-7 waypoint-9", "Waypoint You 7 0,-2,0")));
+            Assert.That((p.Markers, Labels(p)), Is.EqualTo(("player-7 waypoint-9", "Waypoint Your waypoint 7 0,-2,0")));
             p.State.Map = 8;
             p.Frames(5);
             Assert.That(Labels(p), Is.EqualTo("Waypoint Yuna 8 9,0,0"));
@@ -934,7 +966,7 @@ namespace FFXU.Tests
             yuna.Until("her own waypoint", () =>
             {
                 if (yuna.Markers.Length == 0) yuna.Host.BoundKey(Id, "waypoint"); // (nothing, while the join is replayed)
-                return yuna.Markers == "waypoint You";
+                return yuna.Markers == "waypoint Your waypoint";
             });
             using var tidus = new OverARelay(Path.Combine(_dir, "tidus"), relay, "Tidus");
             int Row() => tidus.Item("rooms") == null ? 0 : tidus.Item("rooms").Cards.FindIndex(c => c.Title == "Marks") + 1;

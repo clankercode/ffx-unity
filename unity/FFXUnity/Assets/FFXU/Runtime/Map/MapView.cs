@@ -1410,7 +1410,7 @@ namespace FFXU.Runtime.RoomMap
             }
         }
 
-        private void Mark(IReadOnlyList<GameStateView.ActorFrame> actors, in MapFrame frame, MapSettings settings, float scale, float e, bool still = false)
+        internal void Mark(IReadOnlyList<GameStateView.ActorFrame> actors, in MapFrame frame, MapSettings settings, float scale, float e, bool still = false)
         {
             var mesh = _renderer!.Markers;
             mesh.Clear();
@@ -1461,7 +1461,7 @@ namespace FFXU.Runtime.RoomMap
                     if (pinned) how |= MapMarkers.OnRim;
                 }
                 // lane B602: a waypoint's pin stands with its tip on the spot (on the rim the pointer says where)
-                if (MapMarkers.LookOf(m) == MarkerKind.Waypoint && (how & MapMarkers.OnRim) == 0) at.y += r * MapMarkers.PinTip;
+                at = MapMarkers.Standing(m, at, r, (how & MapMarkers.OnRim) != 0);
                 if (m.Layer != 1 && !MapMarkers.StandsStill(m)) how |= MapMarkers.Thing;
                 if (MapMarkers.IsGround(m.Icon)) how |= MapMarkers.Ground;
                 if (m.Icon == MarkerKind.Player && _playerMarker < 0) _playerMarker = i;
@@ -1478,28 +1478,27 @@ namespace FFXU.Runtime.RoomMap
             }
             // an exit, a save sphere and a chest on one spot sit side by side, clear of the player's arrow; what the player stands on stays under it
             MapMarkers.Spread(_at, _radius, _how, _clear, _list.Count, _playerMarker, size * 1.5f, _extent); // by what each shape covers: the arrow's point, a sphere's ring
-            // lane B602: other players close to the player's own arrow are drawn smaller, and the rings of mods' pings under everything
-            bool own = _playerMarker >= 0 && _how[_playerMarker] != 0;
-            float pingPhase = MapMarkers.PingPhase(Time.unscaledTimeAsDouble);
-            for (int i = 0; i < _list.Count; i++)
-            {
-                if (_how[i] == 0) continue;
-                ref readonly var m = ref _list[i];
-                if (m.Icon != MarkerKind.Mod) continue;
-                if (own && m.Look == MarkerKind.OtherPlayer && (_how[i] & MapMarkers.OnRim) == 0)
+            // lane B602: other players close to the player's own arrow are drawn smaller
+            if (_playerMarker >= 0 && _how[_playerMarker] != 0)
+                for (int i = 0; i < _list.Count; i++)
                 {
+                    if (_how[i] == 0 || (_how[i] & MapMarkers.OnRim) != 0 || !MapMarkers.IsOtherPlayer(_list[i])) continue;
                     float peer = MapMarkers.PeerScale(Vector2.Distance(_at[i], _at[_playerMarker]), _extent[i], _extent[_playerMarker], size);
                     _radius[i] *= peer; _extent[i] *= peer;
                 }
-                if (!m.Pulses) continue;
-                float dot = _radius[i] * ((_how[i] & MapMarkers.OnRim) != 0 ? .82f : 1);
-                MapMarkers.AddPingRing(mesh, _at[i], dot, m.Colour, _alpha[i], pingPhase);
+            // and the rings of mods' pings under everything, once every arrow has the size it is drawn with (lane B617)
+            float pingPhase = MapMarkers.PingPhase(Time.unscaledTimeAsDouble);
+            for (int i = 0; i < _list.Count; i++)
+            {
+                ref readonly var m = ref _list[i];
+                if (_how[i] != 0 && m.Icon == MarkerKind.Mod && m.Pulses)
+                    MapMarkers.AddPingRing(mesh, _at[i], RingOf(i), m.Colour, _alpha[i], pingPhase);
             }
-            for (int layer = 0; layer <= 4; layer++)
+            for (int order = 0; order < MapMarkers.Orders; order++)
                 for (int i = 0; i < _list.Count; i++)
                 {
                     ref readonly var m = ref _list[i];
-                    if (_how[i] == 0 || Mathf.Min(m.Layer, (byte)4) != layer) continue;
+                    if (_how[i] == 0 || MapMarkers.OrderOf(m) != order) continue;
                     var at = _at[i];
                     float r = _radius[i];
                     var colour = m.Colour;
@@ -1518,7 +1517,7 @@ namespace FFXU.Runtime.RoomMap
                             // on the rim: a small pointer towards it, then the marker
                             // the pointer says which way: larger than a dot's detail, and never faded with its marker
                             mesh.Add(at + outward * (r + size * 2.6f), outward, MapMarkers.PointerShape, size * 3.3f, m.Colour);
-                            r *= .82f;
+                            r *= MapMarkers.RimScale;
                         }
                     }
                     else if (m.Icon == MarkerKind.Destination)
@@ -1557,6 +1556,19 @@ namespace FFXU.Runtime.RoomMap
                     mesh.Add(at, up, MapMarkers.ShapeOf(m), r, colour, MapMarkers.Variant(MapMarkers.LookOf(m)));
                 }
             SyncLegendItems();
+        }
+
+        /// <summary>The ring of ping <paramref name="ping"/>: large enough for the largest of the players' arrows that
+        /// lie over it, our own or another's. Whoever pings stands on their ping, so on every other map it is their
+        /// arrow that covers it.</summary>
+        private float RingOf(int ping)
+        {
+            float Drawn(int i) => (_how[i] & MapMarkers.OnRim) != 0 ? MapMarkers.RimScale : 1;
+            float dot = _radius[ping] * Drawn(ping), ring = MapMarkers.PingRing(dot);
+            for (int i = 0; i < _list.Count; i++)
+                if (_how[i] != 0 && (i == _playerMarker || MapMarkers.IsOtherPlayer(_list[i])))
+                    ring = Mathf.Max(ring, MapMarkers.PingRing(dot, Vector2.Distance(_at[ping], _at[i]), _extent[i] * Drawn(i)));
+            return ring;
         }
 
         private void SyncLegendItems()

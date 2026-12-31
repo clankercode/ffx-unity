@@ -31,7 +31,9 @@ namespace FFXU.Runtime.RoomMap
         public float Facing;
         /// <summary>Shown beside it in the room map (null: none). Keep the same string while it does not change.</summary>
         public string? Label;
-        /// <summary>Drawing order, low first: 0 exits and one-way arrows, 1 people, 2 things to walk to, 3 other sources / destinations, 4 the player.</summary>
+        /// <summary>Drawing order, low first: 0 exits and one-way arrows, 1 people, 2 things to walk to, 3 other
+        /// sources / destinations, 4 the player. Another player's arrow is over the rest of its layer
+        /// (<see cref="MapMarkers.OrderOf"/>).</summary>
         public byte Layer;
         /// <summary>Optional two-point line segment in Unity space (used by line destinations, worker types 2 and 5).</summary>
         public Vector3 LineStart, LineEnd;
@@ -216,8 +218,19 @@ namespace FFXU.Runtime.RoomMap
         private static bool IsMark(in MapMarker m) =>
             m.Icon == MarkerKind.Mod && m.Look is MarkerKind.OtherPlayer or MarkerKind.Ping or MarkerKind.Waypoint;
 
+        /// <summary>Whether a mod's marker is another player.</summary>
+        internal static bool IsOtherPlayer(in MapMarker m) => m.Icon == MarkerKind.Mod && m.Look == MarkerKind.OtherPlayer;
+
         /// <summary>Another player whose heading is not known: a ring, not an arrow that would point somewhere it does not mean.</summary>
-        private static bool IsRing(in MapMarker m) => m.Icon == MarkerKind.Mod && m.Look == MarkerKind.OtherPlayer && float.IsNaN(m.Facing);
+        private static bool IsRing(in MapMarker m) => IsOtherPlayer(m) && float.IsNaN(m.Facing);
+
+        /// <summary>How many steps <see cref="OrderOf"/> has.</summary>
+        internal const int Orders = 6;
+
+        /// <summary>When a marker is drawn, low first: its layer, but another player's arrow after everything else of
+        /// layer 3 and before the player's own. So it lies over a ping or a waypoint whichever of them was added first
+        /// (lane B617).</summary>
+        internal static int OrderOf(in MapMarker m) => m.Layer >= 4 ? 5 : IsOtherPlayer(m) ? 4 : m.Layer;
 
         /// <summary>The shape a marker is drawn with: its look's, or a ring for another player without a heading.</summary>
         internal static int ShapeOf(in MapMarker m) => IsRing(m) ? RingShape : Shape(LookOf(m));
@@ -240,11 +253,21 @@ namespace FFXU.Runtime.RoomMap
         /// as the radius <see cref="PulseShape"/> takes (that shape's widest ring is 2.05 radii, half its line more).</summary>
         internal static float PingRing(float dot) => (dot * 1.26f + 1) * 1.5f / 2.25f;
 
-        /// <summary>Adds that ring around a ping whose dot is <paramref name="dot"/> pixels in radius, half as strong as the dot.</summary>
-        internal static void AddPingRing(MarkerMesh mesh, Vector2 at, float dot, Color32 colour, float alpha, float phase)
+        /// <summary>The same for a ping <paramref name="distance"/> pixels from a player's arrow, our own or another's,
+        /// which reaches <paramref name="arrow"/> pixels and is drawn over it: under the arrow the ring is large enough
+        /// to come out from under it, and shrinks to its usual size as that player walks off (lane B617).</summary>
+        internal static float PingRing(float dot, float distance, float arrow)
+        {
+            float usual = PingRing(dot);
+            // that shape's widest ring is 2.05 radii: a good third past the arrow's point
+            return Mathf.Lerp(Mathf.Max(usual, arrow * 1.35f / 2.05f), usual, distance / Mathf.Max(arrow, 1e-3f));
+        }
+
+        /// <summary>Adds a ping's ring of that radius (<see cref="PingRing(float)"/>), half as strong as the dot.</summary>
+        internal static void AddPingRing(MarkerMesh mesh, Vector2 at, float ring, Color32 colour, float alpha, float phase)
         {
             colour.a = (byte)(255 * alpha * .5f);
-            mesh.Add(at, Vector2.up, PulseShape, PingRing(dot), colour, 1, phase);
+            mesh.Add(at, Vector2.up, PulseShape, ring, colour, 1, phase);
         }
 
         /// <summary>Where in its spread (0..1) a mod ping's ring is: stepped at 30 a second, so the map's picture, which is drawn again
@@ -264,6 +287,11 @@ namespace FFXU.Runtime.RoomMap
 
         /// <summary>How far the waypoint pin's tip is below its middle, in radii (MapMarkers.shader): the tip stands on the spot.</summary>
         internal const float PinTip = 1.15f;
+
+        /// <summary>Where the middle of a marker's shape goes for its spot <paramref name="at"/> on the picture (y up): on the spot, but
+        /// for a waypoint's pin, which stands with its tip there. On the rim the pointer beside it says where.</summary>
+        internal static Vector2 Standing(in MapMarker m, Vector2 at, float radius, bool onRim) =>
+            LookOf(m) == MarkerKind.Waypoint && !onRim ? new Vector2(at.x, at.y + radius * PinTip) : at;
 
         /// <summary>
         /// The way a marker that faces <paramref name="facing"/> (the game's yaw, radians) points on the picture, a unit vector with y up:
@@ -286,6 +314,8 @@ namespace FFXU.Runtime.RoomMap
         }
         internal static float Variant(MarkerKind kind) => kind == MarkerKind.OpenedChest ? 1 : 0;
         internal const int PointerShape = 5, PulseShape = 6, RingShape = 10, RingedDotShape = 11;
+        /// <summary>How much of its size a marker keeps on the minimap's rim, beside its pointer.</summary>
+        internal const float RimScale = .82f;
         /// <summary>The quad's half size over the shape's radius (the shader's PAD).</summary>
         internal const float Pad = 2.2f;
 

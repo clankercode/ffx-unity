@@ -83,6 +83,8 @@ namespace FFXU.Modding
         private readonly List<Slot> _slots = new List<Slot>();
         private readonly List<HudKeepOut> _keepOuts = new List<HudKeepOut>(16);
         private HudKeepOut[] _keepOutArray = new HudKeepOut[48];
+        /// <summary>Where this frame's labels are, so far.</summary>
+        private readonly List<Rect> _drawn = new List<Rect>(ModWorldLabelRegistry.MaxPerMod);
         private readonly Func<Vector3, Vector3> _cameraPoint;
         private Camera? _camera;
         private VisualElement? _layer;
@@ -160,6 +162,7 @@ namespace FFXU.Modding
             _shownAlpha = alpha;
             Fade();
             int shown = 0;
+            _drawn.Clear();
             for (int i = 0; i < _slots.Count; i++)
             {
                 var slot = _slots[i];
@@ -171,8 +174,12 @@ namespace FFXU.Modding
                 float scale = ModWorldLabelRules.ScaleAt(point.z) * label.Size;
                 // in a live panel its first frame only lays it out (hidden), so it is never placed by a guess
                 bool measured = slot.Size.x > 1 || slot.Root.panel == null;
-                if (!ModWorldLabelRules.TryPlace(point, SizeOf(slot, label), scale, layer, keepOuts, keep, out var at,
-                        slot.Shown ? 0 : ModWorldLabelRules.HudHysteresis) || !measured) { slot.Show(false); continue; }
+                float clear = slot.Shown ? 0 : ModWorldLabelRules.HudHysteresis;
+                if (!ModWorldLabelRules.TryPlace(point, SizeOf(slot, label), scale, layer, keepOuts, keep, out var at, clear)
+                    || !measured) { slot.Show(false); continue; }
+                at = ModWorldLabelRules.Stacked(at, _drawn);
+                if (!ModWorldLabelRules.ClearOfHud(at, keepOuts, keep, clear)) { slot.Show(false); continue; }
+                _drawn.Add(at);
                 slot.Show(true);
                 shown++;
                 if (!Near(slot.At, at.position)) { slot.At = at.position; slot.Root.style.translate = new Translate(at.x, at.y); }

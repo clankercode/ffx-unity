@@ -73,8 +73,10 @@ local HALF, TURN = math.pi, 2 * math.pi
 -- We ping and move our waypoint at most this often (ms). Of the others' pings one a member in EACH_MS is shown, and MANY a
 -- second of all together.
 local PING_MS, POINT_MS, EACH_MS, MANY = 2000, 500, 1500, 4
--- A ping points this far ahead of us; a press this near our waypoint takes it away (units).
-local AHEAD, NEAR = 30, 20
+-- A press this near our waypoint takes it away (units).
+local NEAR = 20
+-- What our own marks are called: "You" would say that we stand there, also when we have walked on.
+local OURS = { ping = "Your ping", waypoint = "Your waypoint" }
 -- A mark the map had no room for is tried again after this long.
 local AGAIN_MS = 1000
 local STICKY, DANGER = 1, 1
@@ -196,7 +198,7 @@ end
 local function draw(self, spot, now)
   local spec, member, name = spot.spec, spot.member, spot.member.name
   spot.name, spot.color, spot.changed = name, member.color, false
-  if member.id == self.room.me then name = "You" end
+  if member.id == self.room.me then name = OURS[spec.icon] end
   if spot.danger then name = "Danger! " .. name end
   -- one table says both: each call reads the fields it knows
   spec.label, spec.text, spec.color = name, name, math.floor(member.color / 0x100)
@@ -251,7 +253,7 @@ end
 -- ---- ours ------------------------------------------------------------------------------------------------------------
 
 local KEYS = {
-  { "ping", "Multiplayer: ping the spot ahead of you", { "Comma", "Digit9" } },
+  { "ping", "Multiplayer: ping the spot you stand on", { "Comma", "Digit9" } },
   { "waypoint", "Multiplayer: set or clear your waypoint", { "Semicolon", "Digit0" } },
 }
 local KEY_NAMES = { Comma = ",", Semicolon = ";", Digit9 = "9", Digit0 = "0" }
@@ -285,7 +287,7 @@ function marks:press(name, now, s)
   local us = self.room.members[id] -- (nil when a relay at fault said that we left, and nothing of the room's end)
   if s.scene.bits ~= 0 or not me.x or not us or us.spectator then return end
   if name == "ping" and now >= self.ping_ms then
-    local m = { op = marks.PING, room = s.room.id, x = me.x + math.cos(me.yaw) * AHEAD, y = me.y, z = me.z + math.sin(me.yaw) * AHEAD }
+    local m = { op = marks.PING, room = s.room.id, x = me.x, y = me.y, z = me.z }
     if not tell(self, m, 0) then return end
     self.ping_ms = now + PING_MS
     stand(self, id, "ping", m, now + marks.TTL * 1000)

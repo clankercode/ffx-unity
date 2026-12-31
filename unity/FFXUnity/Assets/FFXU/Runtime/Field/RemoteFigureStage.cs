@@ -680,6 +680,13 @@ namespace FFXU.Runtime.Field
 
         /// <summary>From the top of the hair to the tag (world units): room for the step's bob.</summary>
         private const float TagGap = 1f;
+        /// <summary>The most of it on the screen (panel units): beside the camera a world unit is hundreds of pixels (lane B617).</summary>
+        internal const float TagGapMost = 6f;
+
+        /// <summary>Where the tag's lower middle goes: over <paramref name="hair"/>, the top of the hair on the panel, towards
+        /// <paramref name="lifted"/>, the point <see cref="TagGap"/> over it.</summary>
+        internal static Vector2 TagOver(Vector2 hair, Vector2 lifted) =>
+            hair + Vector2.ClampMagnitude(lifted - hair, TagGapMost);
 
         private void PlaceTags(in RemoteFigures.Scene scene, GameHost host, Camera? camera, float dt)
         {
@@ -740,9 +747,10 @@ namespace FFXU.Runtime.Field
         private bool WantTag(View v, Camera camera, float w, float h)
         {
             var top = v.Root.transform.position + Vector3.up * (v.Drawn?.Height ?? MarkTag);
-            if (!TagPlace(camera.WorldToViewportPoint(top), w, h, out _)) return false;
+            if (!TagPlace(camera.WorldToViewportPoint(top), w, h, out var hair)) return false;
             var over = camera.WorldToViewportPoint(top + Vector3.up * TagGap);
-            v.Over = new Vector2(over.x * w, (1f - over.y) * h);
+            // the free unit can end behind the camera, where its place on the screen says nothing
+            v.Over = over.z > 0f ? TagOver(hair, new Vector2(over.x * w, (1f - over.y) * h)) : hair - new Vector2(0f, TagGapMost);
             var size = v.Tag != null ? v.Tag.Size : default;
             if (!(size.x > 0f) || !(size.y > 0f)) return false; // made in this frame: laid out by the next
             var box = RemoteFigureTag.Clamp(TagBox(v.Over, size.x, size.y), w, h);

@@ -4011,7 +4011,7 @@ budget.
 
 | Field | What it does |
 | --- | --- |
-| `icon` | Also `"player"` (an arrow with a `heading`, a ring without one; cyan; drawn smaller while it is right beside the player's own arrow), `"ping"` (a coral dot; with a `ttl` a small ring spreads from it, without one it is still) and `"waypoint"` (a pin whose tip stands on the spot; green). `color` changes any of them. These three are drawn exactly where they stand: the map moves crowded chests and people apart, but not them. |
+| `icon` | Also `"player"` (an arrow with a `heading`, a ring without one; cyan; drawn smaller while it is right beside the player's own arrow), `"ping"` (a coral dot; with a `ttl` a small ring spreads from it, without one it is still) and `"waypoint"` (a pin whose tip stands on the spot; green). `color` changes any of them. These three are drawn exactly where they stand: the map moves crowded chests and people apart, but not them. A `"player"` lies over the other two whichever was set first, and a ping under a player's arrow has a larger ring, so it still shows. |
 | `heading` | The way it faces, in radians: 0 is the field's +x, and it turns towards +z, as the game's own yaw does. `"player"` turns with it; every other icon stays upright and gets a small pointer beside it. On the minimap's rim the pointer shows the way to the marker instead. |
 | `over_fog` | `true` draws it where the map's fog still hides the room (default `false`: it shows once that part is uncovered). |
 | `pinned` | As before, but `true` by default for `"player"`, `"ping"` and `"waypoint"`: beyond the minimap's edge they stay on its rim. |
@@ -4041,7 +4041,8 @@ its place. Rows of `ffxu.map_markers.list()` also have `heading`, `over_fog` and
 
 - A mod may hold 32 labels over every room; one more gives `false, why`, and so does a label without `room` while no room is
   known. All of a mod's labels go when it stops.
-- A label gets smaller with the distance, down to a readable size. Walls do not hide it.
+- A label gets smaller with the distance, down to a readable size. Walls do not hide it. Labels that would lie on one
+  another (two of one spot) stand over one another, the older one lowest.
 - Labels are hidden in battles and their results, under menus, the room map, movies and save screens, and while a room
   loads; in a cutscene or a talk they fade out, and when a room fades in from black they come up with the picture. They are drawn under the game's own windows, take no clicks, and one that
   would lie over the minimap, another part of the HUD, a mod's HUD group or its anchored window is not drawn until it is clear.
