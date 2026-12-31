@@ -1,5 +1,7 @@
 // FFXU (lane mp-duel-battle-ui): who is a foe, in an ordinary battle and in a duel, and from when to when a duel is one.
 #nullable enable
+using System;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using FFXU.Api;
 using FFXU.Interop;
@@ -248,15 +250,28 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
-        public void TheNativeStandingIsReadOrThereIsNone()
+        public void AGameThatNeverStartedHasNoDuel()
         {
             Assert.That(Marshal.SizeOf<FfxGame.DuelStanding>(), Is.EqualTo(16), "ffxu_battle_duel_state");
             using var game = new FfxGame(false);
-            bool known = false;
-            FfxGame.DuelStanding standing = default;
-            Assert.That(() => known = game.TryDuelStanding(out standing), Throws.Nothing, "an older library has no such call");
-            TestContext.WriteLine($"the installed library {(known ? "tells" : "does not tell")} how a duel stands");
+            Assert.That(game.TryDuelStanding(out var standing), Is.False);
             Assert.That(standing.Stage, Is.EqualTo(FfxGame.DuelStanding.None));
+        }
+
+        /// <summary>The import has a name of its own (<c>EntryPoint</c>): that it finds the library's export is checked by calling
+        /// it, without a game, which the library answers with 0. A wrong name would only ever look like an older library.</summary>
+        [Test]
+        public void TheImportFindsTheLibrarysExport()
+        {
+            var call = typeof(FfxGame).GetMethod("read_duel_standing", BindingFlags.NonPublic | BindingFlags.Static)!;
+            object?[] args = { IntPtr.Zero, default(FfxGame.DuelStanding) };
+            object? answer = null;
+            try { answer = call.Invoke(null, args); }
+            catch (TargetInvocationException e) when (e.InnerException is EntryPointNotFoundException)
+            {
+                Assert.Ignore("the installed native library is from before duels: tools/native.sh build, install-unity");
+            }
+            Assert.That(answer, Is.EqualTo(0));
         }
 
         [Test]
