@@ -13,6 +13,13 @@ local CHOICES = {
   { "kimahri", "Kimahri", "kimahri", nil },
   { "rikku", "Rikku", "rikku", nil },
   { "rikku-x2-thief", "Rikku: FFX-2 Thief", "rikku", "x2-thief" },
+  { "seymour", "Seymour", "seymour", nil },
+  { "jecht", "Jecht", "jecht", nil },
+  { "braska", "Braska", "braska", nil },
+  { "yunalesca", "Yunalesca", "yunalesca", nil },
+  { "cid", "Cid", "cid", nil },
+  { "kinoc", "Maester Kinoc", "kinoc", nil },
+  { "botta", "Botta", "botta", nil },
 }
 
 local ACTION = "walk-model"

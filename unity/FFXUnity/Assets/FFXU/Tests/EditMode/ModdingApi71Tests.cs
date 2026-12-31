@@ -205,20 +205,25 @@ namespace FFXU.Tests
             host.UnloadAll();
         }
 
-        /// <summary>The example of docs/modding.md, as it stands there.</summary>
-        [Test]
-        public void Api71TheExampleInTheDocsRuns()
+        /// <summary>The example of an API version's section in docs/modding.md, as it stands there.</summary>
+        private static string DocsExample(int api)
         {
             string docs = null;
             for (var up = new DirectoryInfo(UnityEngine.Application.dataPath); up != null && docs == null; up = up.Parent)
                 if (File.Exists(Path.Combine(up.FullName, "docs", "modding.md"))) docs = Path.Combine(up.FullName, "docs", "modding.md");
             Assert.That(docs, Is.Not.Null, "docs/modding.md above the project");
             string text = File.ReadAllText(docs).Replace("\r\n", "\n");
-            int from = text.IndexOf("\n## API version 71\n", System.StringComparison.Ordinal);
+            int from = text.IndexOf($"\n## API version {api}\n", System.StringComparison.Ordinal);
             Assert.That(from, Is.GreaterThan(0));
             from = text.IndexOf("```lua\n", from, System.StringComparison.Ordinal) + 7;
+            return text.Substring(from, text.IndexOf("```", from, System.StringComparison.Ordinal) - from);
+        }
+
+        [Test]
+        public void Api71TheExampleInTheDocsRuns()
+        {
             Write("walk", Walker, Toml("walk", 38));
-            Write("example", text.Substring(from, text.IndexOf("```", from, System.StringComparison.Ordinal) - from), Toml("example", 71));
+            Write("example", DocsExample(71), Toml("example", 71));
             var host = Load();
             Assert.That(host.Find("example").Running, Is.True, host.Find("example").Error);
             host.BoundKey("example", "jecht");

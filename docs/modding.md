@@ -968,7 +968,7 @@ fallback enemy Overdrive gauge. Turning the claiming mod off or ending its claim
 ### Declarative Settings › Mods rows (`ffxu.ui.settings`)
 
 An API 14 mod can declare typed settings (`kind = "bool" | "choice" | "int"`, with `key`, `label`, `description`,
-`choices`, `labels`, `min`, `max`, `step`, `default`, `on_change`). FFXU renders them inside the mod's collapsible card
+`choices` (16, or 32 from [API 72](#api-version-72) on), `labels`, `min`, `max`, `step`, `default`, `on_change`). FFXU renders them inside the mod's collapsible card
 in **Settings › Mods**: `choice` and `bool` settings draw as button groups (`PcMenuChoiceRow`, with `bool` defaulting to
 `[ Off ] [ On ]` or the mod's 2-element `labels`), while `int` settings stay steppers. Changing a value updates
 `ffxu.settings[key]` immediately, calls `on_change(key, value)` when the mod is running, and persists user changes
@@ -2228,9 +2228,9 @@ it lacks and could reach the save, so FFXU leaves it alone and changes only what
 
 ### The bundled mod: Walking model
 
-`StreamingAssets/mods/walk-model` (`api = 38`, off by default: turn it on in *Settings › Mods*). *Settings › Mods ›
+`StreamingAssets/mods/walk-model` (`api = 72`, off by default: turn it on in *Settings › Mods*). *Settings › Mods ›
 Walking model › Walk as* chooses: *Story (Tidus)*, Yuna, her wedding dress or FFX-2 Gunner, Auron, Wakka, Lulu,
-Kimahri, Rikku or her FFX-2 Thief (default Yuna). An Esc › Mods line `Walking as: Yuna` says who, and why not when the
+Kimahri, Rikku or her FFX-2 Thief, Seymour, Jecht, Braska, Yunalesca, Cid, Maester Kinoc or Botta (default Yuna). An Esc › Mods line `Walking as: Yuna` says who, and why not when the
 story's leader is drawn for now (`(battle shows the game's own party)`, `(loading)`, ...). Turning the mod off puts
 Tidus back. While another mod draws the leader the line says so: `Walking as: Yuna (Multiplayer chooses for now)`. It runs
 only on a setting's change and on `leader_changed`: nothing each update.
@@ -3722,7 +3722,7 @@ drawing only: no actor of the game, no collision, nothing the game's scripts can
 
 | Name | What it does |
 | --- | --- |
-| `ffxu.field.figure{ model, name, color, visible }` | Makes a figure and returns its handle, or `nil, why`. `model` is needed: 1 Tidus, 2 Yuna, 3 Auron, 4 Kimahri, 5 Wakka, 6 Lulu, 7 Rikku, and from [API 71](#api-version-71) on 8 Seymour, 0x20EE Jecht, 0x20FA Braska. `name` is the tag over the head (one line, cut to 24 letters, none when empty), `color` the tag's, `0xRRGGBBAA` (white), `visible` true unless given. |
+| `ffxu.field.figure{ model, name, color, visible }` | Makes a figure and returns its handle, or `nil, why`. `model` is needed: 1 Tidus, 2 Yuna, 3 Auron, 4 Kimahri, 5 Wakka, 6 Lulu, 7 Rikku, and from [API 71](#api-version-71) on 8 Seymour, 0x20EE Jecht, 0x20FA Braska, from [API 72](#api-version-72) on 0x20F8 Yunalesca, 0x2101 Cid, 0x211B Maester Kinoc, 0x20AF Botta. `name` is the tag over the head (one line, cut to 24 letters, none when empty), `color` the tag's, `0xRRGGBBAA` (white), `visible` true unless given. |
 | `f:pose{ t, room, x, y, z, facing, speed, gait }` | Passes on one received pose: `true`, or `false, why`. |
 | `f:set{ name, color, model, visible }` | Changes what is given: `true`, or `false, why` and nothing is changed. A new model is swapped in when it is loaded. |
 | `f:remove()` | Takes the figure out for good: `true`. Every later call on it answers `false, "removed"`. |
@@ -4895,8 +4895,7 @@ is `ffxu.state.leader.model_id` and what the multiplayer mods send.
 | `"braska"` | 0x20FA | the same |
 
 They stand, walk and run with their own motions. For a mod at `api = 70` or lower they do not exist: `set_leader_model` answers
-`false, why`, `figure` `nil, "model not supported yet"`. Not among them are Yunalesca, who has no run, and Cid, Kinoc and
-Botta, whose shared motions do not fit the bones of their models as FFXU reads them.
+`false, why`, `figure` `nil, "model not supported yet"`. Four more came with [API 72](#api-version-72).
 
 ```lua
 -- mod.toml: api = 71. While its key is on, everybody is Jecht, whatever another mod chose.
@@ -4911,6 +4910,44 @@ ffxu.on("key", function(name)
   ffxu.log(on and "Jecht instead of " .. before.id or "back to " .. before.id)
 end)
 ```
+
+## API version 72
+
+`api = 72` in `mod.toml` (lane mp-full-avatar-roster). Everything in earlier versions stays; a mod at `api = 71` sees none of
+the additions below.
+
+### Four more people of the story
+
+`set_leader_model`, `override_leader_model` and `ffxu.field.figure` take these too, and `ffxu.field.members()` lists them last.
+With them there are all fourteen the web version and the desktop multiplayer mod have, under the same numbers.
+
+| `id` | `name` | `model_id` | |
+| --- | --- | --- | --- |
+| `"yunalesca"` | Yunalesca | 0x20F8 | the game gives her no run: where others run she walks, faster |
+| `"cid"` | Cid | 0x2101 | |
+| `"kinoc"` | Maester Kinoc | 0x211B | the `id` is not the `name` in small letters |
+| `"botta"` | Botta | 0x20AF | |
+
+The game has one model of each, which both looks draw. Take the `id` and the `model_id` from `members()`, or write them down;
+do not make one out of the `name`. For a mod at `api = 71` they do not exist: `set_leader_model` and `override_leader_model`
+answer `false, why`, `figure` `nil, "model not supported yet"`.
+
+```lua
+-- mod.toml: api = 72. K goes round everybody there is to walk as.
+local all, at = ffxu.field.members(), 1
+ffxu.keys.bind("next", "K", "Walk as the next one")
+ffxu.on("key", function(name)
+  if name ~= "next" then return end
+  at = at % #all + 1
+  local ok, why = ffxu.field.set_leader_model(all[at].id)
+  ffxu.log(ok and "Walking as " .. all[at].name or why)
+end)
+```
+
+### More choices in a settings row
+
+A `kind = "choice"` row of `ffxu.ui.settings` keeps its first 32 `choices`, and the mod's log says how many it left out. For a
+mod at `api = 71` or lower it goes on keeping 16, without a word.
 
 ## Live reload
 
@@ -4952,11 +4989,16 @@ end)
 
 ## Checks
 
+- EditMode `ModdingTests` (`ModdingApi72Tests.cs`), `ReserveIdleTests`, `RemoteFigureTests`, `WalkModelTests` and
+  `WalkModelFigurePoseTests` (API 72, lane mp-full-avatar-roster): all fourteen as members and figures, and the ones an older mod
+  sees; a shared motion read for each model's own bones; who has no run walks, also when first seen running; 32 choices in a row;
+  the bundled Walking model mod with everybody in its row; the example above run as written. Native (`ffx-import` `chars`): the
+  channel map of a model's file, and with the game each of the six story models that borrow motions in every frame of theirs.
 - EditMode `ModdingTests` (`ModdingApi71Tests.cs`), `WalkModelTests`, `RemoteFigureTests`, `MultiplayerPresenceTests` and
   `MultiplayerModTests` (API 71, lane B618): an override keeps the choice and gives it back when it ends and however its mod
   stops; the order of several; what an older mod sees; the bundled Walking model mod under one; the story's people as members
   and figures, their motions read from their skeleton's group; the Multiplayer mod's override through every way out of a room;
-  its avatars on two lines; the example above run as written.
+  its avatars on their lines; the example above run as written.
 - EditMode `AutoBattleStepAsideTests` (API 70, lane mp-autobattle-step-aside): the takeover gone at `arm` and back after every
   way the sharing ends; what still refuses `arm`, with the takeover untouched; who does not get it back; the event once a change,
   with nothing allocated while nothing changes; Smarter Autobattle's windows, held turn and field run; it and the bundled

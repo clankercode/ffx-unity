@@ -2,6 +2,7 @@
 // outfit in both looks, which leaders are swapped, the cut-revert gate, pool keys and the choice's validation.
 #nullable enable
 using System.IO;
+using System.Linq;
 using FFXU.Runtime;
 using FFXU.Modding;
 using NUnit.Framework;
@@ -83,9 +84,11 @@ namespace FFXU.Tests.EditMode
             Assert.That(WalkModel.TrySet("yuna", "wedding", "m", out _), Is.True);
             Assert.That(WalkModel.Revision, Is.EqualTo(r1), "the same choice again changes nothing");
 
-            Assert.That(WalkModel.TrySet("yunalesca", null, "m", out var e1), Is.False);
-            Assert.That(e1, Does.Contain("yunalesca").And.Contain("braska"));
-            Assert.That(WalkModel.TrySet("seymour", null, "m", out e1, partyOnly: true), Is.False, "a mod below API 71 knows the party alone");
+            Assert.That(WalkModel.TrySet("shelinda", null, "m", out var e1), Is.False);
+            Assert.That(e1, Does.Contain("shelinda").And.EndWith("braska, yunalesca, cid, kinoc, botta)"));
+            Assert.That(WalkModel.TrySet("yunalesca", null, "m", out e1, WalkModel.Api71Members), Is.False, "a mod at API 71 knows three of the story");
+            Assert.That(e1, Does.EndWith("rikku, seymour, jecht, braska)"));
+            Assert.That(WalkModel.TrySet("seymour", null, "m", out e1, WalkModel.PartyMembers), Is.False, "a mod below API 71 knows the party alone");
             Assert.That(e1, Is.EqualTo("no member 'seymour' (tidus, yuna, auron, wakka, lulu, kimahri, rikku)"));
             Assert.That(WalkModel.TrySet("auron", "wedding", "m", out var e2), Is.False);
             Assert.That(e2, Does.Contain("auron"));
@@ -126,11 +129,14 @@ namespace FFXU.Tests.EditMode
             Assert.That(WalkModel.IsCrossCharacter("c001", "c999"), Is.False, "not a party model");
         }
 
-        /// <summary>Lane B618: the people of the story who can be walked as beside the party, and what each needs for it.</summary>
+        /// <summary>Lane B618: the people of the story who can be walked as beside the party, and what each needs for it. Yunalesca
+        /// has no run in the game: she walks, faster (the last number is her walk's).</summary>
         private static readonly (string Id, int Key, string Model, string Motions, int Stand, int Walk, int Run)[] People =
         {
             ("seymour", 8, "c008", "c008", 0x103e, 0x1050, 0x103f), ("jecht", 0x20EE, "n238", "k505", 0x1004, 0x1005, 0x1006),
-            ("braska", 0x20FA, "n250", "k503", 0x1002, 0x1003, 0x1004),
+            ("braska", 0x20FA, "n250", "k503", 0x1002, 0x1003, 0x1004), ("yunalesca", 0x20F8, "n248", "k502", 0x100c, 0x100d, 0x100d),
+            ("cid", 0x2101, "n257", "k504", 0x1008, 0x1009, 0x100a), ("kinoc", 0x211B, "n283", "k006", 0x1002, 0x1001, 0x1000),
+            ("botta", 0x20AF, "n175", "k004", 0x1001, 0x1002, 0x101c),
         };
 
         [Test]
@@ -162,18 +168,26 @@ namespace FFXU.Tests.EditMode
                 }
             }
             Assert.That(WalkModel.MotionsOf("c002"), Is.EqualTo("c002"));
-            // (Yunalesca cannot run; the shared clips of Cid, Kinoc and Botta number the bones otherwise than their models)
-            foreach (int none in new[] { 0, -1, 9, 0x20F8, 0x2101, 0x211B, 0x20AF, 0x2085, 0x120EE }) Assert.That(WalkModel.TryByKey(none, out _), Is.False, none.ToString());
+            Assert.That(WalkModel.Members.Skip(WalkModel.PartyMembers).Select(m => m.Id), Is.EqualTo(People.Select(p => p.Id)), "and nobody else");
+            foreach (int none in new[] { 0, -1, 9, 0x20F7, 0x2085, 0x120EE }) Assert.That(WalkModel.TryByKey(none, out _), Is.False, none.ToString());
         }
 
-        /// <summary>The clip of a walker whose motions are a shared skeleton group's is read from that group.</summary>
+        /// <summary>The clip of a walker whose motions are a shared skeleton group's is read from that group, for the walker's own
+        /// bones: read as the group numbers them, Cid, Kinoc and Botta come out twisted.</summary>
         [Test]
-        public void ASharedSkeletonsClipIsReadFromItsGroup()
+        public void ASharedSkeletonsClipIsReadFromItsGroupForTheWalkersBones()
         {
             var asked = new System.Collections.Generic.List<string>();
             ReserveIdle.ReadOverride = (model, motion) => { asked.Add($"{model} {motion:x4}"); return System.Array.Empty<byte>(); };
+            ReserveIdle.WornReadOverride = (wearer, owner, motion) => { asked.Add($"{wearer} {owner} {motion:x4}"); return System.Array.Empty<byte>(); };
             WalkModel.WalkerClips("n238", Tidus(0x1093), true, null, out _, out _, out _, out _);
-            Assert.That(asked, Is.EqualTo(new[] { "k505 1006", "k505 1004" }), "the run, and with none the stand to rest in");
+            Assert.That(asked, Is.EqualTo(new[] { "n238 k505 1006", "n238 k505 1004" }), "the run, and with none the stand to rest in");
+            asked.Clear();
+            WalkModel.WalkerClips("n248", Tidus(0x1093), true, null, out _, out _, out _, out _);
+            Assert.That(asked, Is.EqualTo(new[] { "n248 k502 100d", "n248 k502 100c" }), "who has no run walks");
+            asked.Clear();
+            WalkModel.WalkerClips("c008", Tidus(0x1093), true, null, out _, out _, out _, out _);
+            Assert.That(asked, Is.EqualTo(new[] { "c008 103f", "c008 1000" }), "motions of one's own are read as they are");
         }
 
         [Test]
@@ -1008,6 +1022,25 @@ namespace FFXU.Tests.EditMode
                 Is.EqualTo(20f / 30f).Within(1e-4f));
         }
 
+        /// <summary>A walk that stands in for a run plays faster, on game time, and does not jump where the leader's run begins again.</summary>
+        [Test]
+        public void AWalkForARunPlaysFasterAndOnGameTime()
+        {
+            foreach (var p in People)
+                foreach (var move in new[] { WalkModel.Move.Stand, WalkModel.Move.Walk, WalkModel.Move.Run })
+                    Assert.That(WalkModel.MoveRate(p.Key, move), Is.EqualTo(p.Id == "yunalesca" && move == WalkModel.Move.Run ? WalkModel.WalkAsRunRate : 1f), p.Id + " " + move);
+            Assert.That(WalkModel.MoveRate(1, WalkModel.Move.Run) + WalkModel.MoveRate(99, WalkModel.Move.Run), Is.EqualTo(2f));
+            const float length = 26 / 30f;
+            float At(int update) => WalkModel.OwnClipTime(WalkModel.Move.Run, 1000 + update / 30.0, (update + 23) % 24, update % 24, true, 1f, 0f, 24f,
+                26, 30f, WalkModel.WalkAsRunRate);
+            for (int i = 0; i < 100; i++)
+            {
+                float step = At(i + 1) - At(i);
+                if (step < 0f) step += length;
+                Assert.That(step, Is.EqualTo(WalkModel.WalkAsRunRate / 30f).Within(1e-3f), "update " + i);
+            }
+        }
+
         [Test]
         public void TheWalkersPartSetFollowsTheClipItPlays()
         {
@@ -1045,6 +1078,20 @@ namespace FFXU.Tests.EditMode
             Assert.That((model, motion), Is.EqualTo(("c003", 0x1064)), "HD Auron rests in Auron's field stand");
             Assert.That(WalkModel.TryOwnRest("n001", WalkModel.PoseSet.Field, out _, out _), Is.False);
             Assert.That(WalkModel.TryOwnRest("n001", out _, out _), Is.False);
+        }
+
+        [Test]
+        public void InClassicWhoBorrowsMotionsKeepsTheirOwnRest()
+        {
+            foreach (var who in WalkModel.Members)
+            {
+                // (Seymour's motions are his own model's, as the party's are)
+                bool shared = System.Array.IndexOf(WalkModel.Members, who) >= WalkModel.PartyMembers && who.Id != "seymour";
+                Assert.That(WalkModel.OwnRestInClassic(who.Standard), Is.EqualTo(shared), who.Id);
+                Assert.That(WalkModel.TryOwnRest(who.Standard, out _, out int motion) && motion > 0, Is.True, who.Id);
+            }
+            foreach (string? other in new[] { "c043", "c121", "c101", "n001", "", null })
+                Assert.That(WalkModel.OwnRestInClassic(other), Is.False, other);
         }
 
         [Test]

@@ -22,7 +22,8 @@ namespace FFXU.Runtime
         /// A character the leader can be drawn as: its standard field model and its HD (c10x) one, the same one where the
         /// game has no other. <see cref="Key"/> (lane B618) is the number the multiplayer mods know it by: 1 to 8 for the
         /// party's, else the game's own model id. <see cref="Motions"/> is where its field moves are: its own resident
-        /// groups, or the shared skeleton's (<c>k505</c>) the game keeps a story character's in.
+        /// groups, or the shared skeleton's (<c>k505</c>) the game keeps a story character's in. Those are read in the order of
+        /// the model's own bones (<see cref="ReserveIdle.TryClip(string, string, int, out ReserveIdle.Clip?)"/>).
         /// </summary>
         public readonly struct Member
         {
@@ -46,8 +47,8 @@ namespace FFXU.Runtime
 
         /// <summary>
         /// The members in the order the owner listed them (Tidus first: the story's own leader), then (lane B618) people of
-        /// the story. Those are the ones whose stand, walk and run have a track for every bone of their model. Not here:
-        /// Yunalesca (no run), Cid, Kinoc and Botta (their shared clips number the bones otherwise than their models).
+        /// the story, those the other multiplayer versions have, in their order. Mods know the first so many by their API
+        /// (<see cref="PartyMembers"/>, <see cref="Api71Members"/>), so a new one goes to the end.
         /// </summary>
         public static readonly Member[] Members =
         {
@@ -61,18 +62,30 @@ namespace FFXU.Runtime
             new Member(8, "seymour", "Seymour", "c008", "c108"),
             new Member(0x20EE, "jecht", "Jecht", "n238", "n238", "k505"),
             new Member(0x20FA, "braska", "Braska", "n250", "n250", "k503"),
+            new Member(0x20F8, "yunalesca", "Yunalesca", "n248", "n248", "k502"),
+            new Member(0x2101, "cid", "Cid", "n257", "n257", "k504"),
+            new Member(0x211B, "kinoc", "Maester Kinoc", "n283", "n283", "k006"),
+            new Member(0x20AF, "botta", "Botta", "n175", "n175", "k004"),
         };
 
         /// <summary>How many of <see cref="Members"/> are the party's; a mod below API 71 knows only these.</summary>
         public const int PartyMembers = 7;
+        /// <summary>How many of <see cref="Members"/> a mod at API 71 knows: the party's, Seymour, Jecht and Braska.</summary>
+        public const int Api71Members = 10;
+
+        /// <summary>The place in <see cref="Members"/> of the one the multiplayer mods know by <paramref name="key"/>, or -1.</summary>
+        public static int IndexOfKey(int key)
+        {
+            for (int i = 0; i < Members.Length; i++) if (Members[i].Key == key) return i;
+            return -1;
+        }
 
         /// <summary>Lane B618: the member the multiplayer mods know by <paramref name="key"/> (<see cref="Member.Key"/>).</summary>
         public static bool TryByKey(int key, out Member member)
         {
-            for (int i = 0; i < Members.Length; i++)
-                if (Members[i].Key == key) { member = Members[i]; return true; }
-            member = default;
-            return false;
+            int at = IndexOfKey(key);
+            member = at < 0 ? default : Members[at];
+            return at >= 0;
         }
 
         /// <summary>Lane B618: the model whose groups hold the field moves of standard model <paramref name="model"/>.</summary>
@@ -162,12 +175,12 @@ namespace FFXU.Runtime
         /// Chooses <paramref name="member"/> (null, "" or <see cref="Story"/>: the story's own leader) in
         /// <paramref name="outfit"/> (null, "" or "ffx": the member's FFX clothes). False with <paramref name="error"/> for
         /// an unknown member or outfit. The choice is drawing only; nothing of it is saved by the game. While a mod
-        /// overrides it (<see cref="TryOverride"/>) it is kept and not drawn. <paramref name="partyOnly"/>: the party's
-        /// members alone are known.
+        /// overrides it (<see cref="TryOverride"/>) it is kept and not drawn. <paramref name="known"/>: how many of
+        /// <see cref="Members"/> there are for who asks.
         /// </summary>
-        public static bool TrySet(string? member, string? outfit, string? owner, out string error, bool partyOnly = false)
+        public static bool TrySet(string? member, string? outfit, string? owner, out string error, int known = int.MaxValue)
         {
-            if (!TryRead(member, outfit, partyOnly, out string m, out string o, out error)) return false;
+            if (!TryRead(member, outfit, known, out string m, out string o, out error)) return false;
             Owner = m == Story && o.Length == 0 ? null : owner;
             if (m == _member && o == _outfit) return true;
             _member = m;
@@ -177,13 +190,13 @@ namespace FFXU.Runtime
         }
 
         /// <summary>A member and an outfit as they are kept, or false with why there are no such.</summary>
-        private static bool TryRead(string? member, string? outfit, bool partyOnly, out string m, out string o, out string error)
+        private static bool TryRead(string? member, string? outfit, int known, out string m, out string o, out string error)
         {
             m = string.IsNullOrEmpty(member) ? Story : member!.Trim().ToLowerInvariant();
             o = string.IsNullOrEmpty(outfit) || string.Equals(outfit, "ffx", StringComparison.OrdinalIgnoreCase)
                 ? "" : outfit!.Trim().ToLowerInvariant();
-            int known = partyOnly ? PartyMembers : Members.Length, mi = MemberIndex(m);
-            if (mi < 0 || mi >= known) { error = $"no member '{m}' ({MemberList(known)})"; return false; }
+            int mi = MemberIndex(m);
+            if (mi < 0 || mi >= known) { error = $"no member '{m}' ({MemberList(Math.Min(known, Members.Length))})"; return false; }
             if (o.Length != 0 && OutfitIndex(m, o) < 0) { error = $"{m} has no outfit '{o}'{OutfitList(m)}"; return false; }
             error = "";
             m = Members[mi].Id;
@@ -201,10 +214,11 @@ namespace FFXU.Runtime
         /// Lane B618: draws the leader as <paramref name="member"/> (<see cref="Story"/>: as the game does) for mod
         /// <paramref name="owner"/>, over the choice of <see cref="TrySet"/>, which is kept and drawn again when the last
         /// override ends (<see cref="ClearOverride"/>). A mod has one: another takes its place where it is in the order.
+        /// <paramref name="known"/> as for <see cref="TrySet"/>.
         /// </summary>
-        public static bool TryOverride(string member, string? outfit, string owner, string ownerName, out string error)
+        public static bool TryOverride(string member, string? outfit, string owner, string ownerName, out string error, int known = int.MaxValue)
         {
-            if (!TryRead(member, outfit, false, out string m, out string o, out error)) return false;
+            if (!TryRead(member, outfit, known, out string m, out string o, out error)) return false;
             int at = OverrideOf(owner);
             if (at >= 0 && Overrides[at].Member == m && Overrides[at].Outfit == o) return true;
             var made = new Override(owner, ownerName, m, o);
@@ -355,9 +369,10 @@ namespace FFXU.Runtime
                 Turn0 = t0; Turn1 = t1; Turn2 = t2; Turn3 = t3;
             }
 
+            /// <summary>The motion number for a move, 0 for a turn it has none for. Who has no run (Yunalesca) walks instead.</summary>
             public int Number(Move m) => m switch
             {
-                Move.Stand => Stand, Move.Walk => Walk, Move.Run => Run,
+                Move.Stand => Stand, Move.Walk => Walk, Move.Run => Run != 0 ? Run : Walk,
                 Move.Turn0 => Turn0, Move.Turn1 => Turn1, Move.Turn2 => Turn2, Move.Turn3 => Turn3,
                 _ => 0,
             };
@@ -394,7 +409,24 @@ namespace FFXU.Runtime
             new MoveSet(0x08, "c008", 0x103e, 0x1050, 0x103f, 0, 0, 0, 0),                     // Seymour
             new MoveSet(0x20EE, "n238", 0x1004, 0x1005, 0x1006, 0, 0, 0, 0),                   // Jecht (k505)
             new MoveSet(0x20FA, "n250", 0x1002, 0x1003, 0x1004, 0, 0, 0, 0),                   // Braska (k503)
+            new MoveSet(0x20F8, "n248", 0x100c, 0x100d, 0, 0, 0, 0, 0),                        // Yunalesca (k502): no run
+            new MoveSet(0x2101, "n257", 0x1008, 0x1009, 0x100a, 0, 0, 0, 0),                   // Cid (k504)
+            new MoveSet(0x211B, "n283", 0x1002, 0x1001, 0x1000, 0, 0, 0, 0),                   // Maester Kinoc (k006)
+            new MoveSet(0x20AF, "n175", 0x1001, 0x1002, 0x101c, 0, 0, 0, 0),                   // Botta (k004)
         };
+
+        /// <summary>How much faster than itself a walk plays that stands in for a run. Yunalesca's covers about 22 units a second and a
+        /// runner about 57: at its own speed she glides, and fast enough for the ground her legs whirl.</summary>
+        public const float WalkAsRunRate = 1.6f;
+
+        /// <summary>How fast <paramref name="character"/>'s clip for <paramref name="move"/> plays, 1 its own speed: only the walk of
+        /// who has no run differs (<see cref="WalkAsRunRate"/>).</summary>
+        public static float MoveRate(int character, Move move)
+        {
+            if (move != Move.Run) return 1f;
+            int si = SetIndex(character);
+            return si >= 0 && MoveSets[si].Run == 0 ? WalkAsRunRate : 1f;
+        }
 
         private static int SetIndex(int character)
         {
@@ -464,16 +496,17 @@ namespace FFXU.Runtime
         /// in seconds. Steps (walk, run) and turns keep the leader's timing (<see cref="OwnClipSeconds"/>). A stand has no
         /// steps to keep in time, so it plays at its own rate on game time <paramref name="gameTime"/>: one game update
         /// of 1/30 s moves it 1/30 s at any game speed. Stretched over the leader's stand (Tidus's is 40 frames), Auron's
-        /// long stand ran several times too fast, his arm swinging through it.
+        /// long stand ran several times too fast, his arm swinging through it. Neither does a walk that stands in for a run
+        /// (<paramref name="rate"/> not 1, <see cref="MoveRate"/>): its steps are not the leader's.
         /// </summary>
         public static float OwnClipTime(Move move, double gameTime, float frame0, float frame1, bool samePrevious,
-            float alpha, float start, float length, int clipFrames, float clipFps)
+            float alpha, float start, float length, int clipFrames, float clipFps, float rate = 1f)
         {
-            if (move != Move.Stand)
+            if (move != Move.Stand && rate == 1f)
                 return OwnClipSeconds(frame0, frame1, samePrevious, alpha, start, length, clipFrames, clipFps, Loops(move));
             if (clipFrames <= 1 || !(clipFps > 0f) || !double.IsFinite(gameTime)) return 0f;
             double len = clipFrames / (double)clipFps;
-            double t = gameTime % len;
+            double t = gameTime * rate % len;
             if (t < 0) t += len;
             return (float)t;
         }
@@ -513,6 +546,17 @@ namespace FFXU.Runtime
         }
 
         /// <summary>
+        /// Whether the walker <paramref name="visual"/>'s own bones take its own rest in the Classic look too, where it plays the
+        /// leader's motion only: the people of the story whose motions are a shared skeleton's (<see cref="Member.Motions"/>). In
+        /// the bind pose Yunalesca's hair hangs four units into the ground. Seymour, who has his own, is left as he was.
+        /// </summary>
+        public static bool OwnRestInClassic(string? visual)
+        {
+            int at = IndexOfKey(CharacterOf(visual));
+            return at >= PartyMembers && Members[at].Motions != Members[at].Standard;
+        }
+
+        /// <summary>
         /// Lane B570: the pose set the walker is in: <paramref name="fixedSet"/> for a model whose mesh carries the parts of
         /// one set only (<see cref="Looks.ModelDetail.SkeletonRetargetMap.FixedPoseSet"/>), else its own field move's
         /// (<paramref name="ownMove"/>) or the leader's retargeted motion's (battle: the free arm that motion moves).
@@ -533,12 +577,12 @@ namespace FFXU.Runtime
             rest = null;
             restMotion = 0;
             if (ownMoves && TryOwnMotion(visual, leaderMotion, out clipModel, out int motion)
-                && ReserveIdle.TryClip(MotionsOf(clipModel), motion, out clip) && clip != null)
+                && ReserveIdle.TryClip(clipModel, MotionsOf(clipModel), motion, out clip) && clip != null)
                 return motion;
             clipModel = "";
             clip = null;
             if (TryOwnRest(visual, WalkerPoseSet(false, fixedSet), out string restModel, out restMotion)
-                && ReserveIdle.TryClip(MotionsOf(restModel), restMotion, out var r))
+                && ReserveIdle.TryClip(restModel, MotionsOf(restModel), restMotion, out var r))
                 rest = r;
             return 0;
         }

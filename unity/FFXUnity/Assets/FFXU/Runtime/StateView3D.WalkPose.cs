@@ -66,7 +66,8 @@ namespace FFXU.Runtime
             string sourceModel = "";
             ReserveIdle.Clip? clip = null;
             ReserveIdle.Clip? rest = null;
-            bool own = !_noWalkOwnMoves && !Looks.LiveLook.Classic;
+            bool classic = Looks.LiveLook.Classic;
+            bool own = !_noWalkOwnMoves && (!classic || WalkModel.OwnRestInClassic(n.Model));
             // lane B568: the pose of the shown character's own clips, built once for its standard model (it also poses the
             // bones the leader's retargeted motion cannot reach while that motion plays)
             if (own && WalkModel.TryOwnRest(n.Model, out string ownModel, out int restMotion))
@@ -75,14 +76,15 @@ namespace FFXU.Runtime
                 if (st.Pose != null)
                 {
                     // lane B570: under the leader's motion the own bones rest in the set the shown mesh carries
-                    source = WalkModel.WalkerClips(n.Model, a.Motion, !_walkLeaderMotion, st.FixedSet,
+                    source = WalkModel.WalkerClips(n.Model, a.Motion, !_walkLeaderMotion && !classic, st.FixedSet,
                         out string clipModel, out clip, out rest, out _);
                     if (source > 0) sourceModel = clipModel;
                 }
             }
 
             // a change of source fades from what was shown last frame (a cut or a first frame snaps)
-            st.Show(source, sourceModel, cut, drawnTime, WalkModel.FadeSeconds(a.MotionHokan));
+            st.Show(source, sourceModel, cut, drawnTime, WalkModel.FadeSeconds(a.MotionHokan),
+                source > 0 ? WalkModel.MoveOf(a.Motion) : WalkModel.Move.None);
 
             // review B568: the parts follow the source posed this frame. The actor pass guessed it from the leader's motion
             // alone; while the own clip or pose is still loading the walker shows the leader's retargeted motion, which
@@ -96,8 +98,10 @@ namespace FFXU.Runtime
             {
                 var p = n.FramePrevious;
                 bool same = !cut && p != null && p.Motion == a.Motion;
-                float seconds = WalkModel.OwnClipTime(WalkModel.MoveOf(a.Motion), drawnTime, same ? p!.MotionFrame : float.NaN,
-                    a.MotionFrame, same, n.FrameAlpha, a.MotionStart, a.MotionLength, clip.Frames, clip.Fps);
+                var move = WalkModel.MoveOf(a.Motion);
+                float seconds = WalkModel.OwnClipTime(move, drawnTime, same ? p!.MotionFrame : float.NaN,
+                    a.MotionFrame, same, n.FrameAlpha, a.MotionStart, a.MotionLength, clip.Frames, clip.Fps,
+                    WalkModel.MoveRate(WalkModel.CharacterOf(n.Model), move));
                 posed = st.Pose.Evaluate(clip, seconds, bones);
                 WalkOwnFrames++;
             }
