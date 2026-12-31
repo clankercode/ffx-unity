@@ -2432,8 +2432,8 @@ and checks:
   one. Numbers and rows are written for a battle's first 60 updates, then every 4th while a number is on screen, and
   the last in-battle numbers are repeated at `battle_end`. Off, no string is built.
 
-`--selftest-walk-model=walk|cutscene|wall|hair|event|census|sphere|rooms --devsave=N --mods --assume-focus [--walk-shots=DIR] [--walk-cost=S]
-[--walk-jump=MAP,ENTRANCE]` (lane B483) copies the bundled `walk-model` mod (mod API 38) with `enabled = true` into the
+`--selftest-walk-model=walk|cutscene|wall|hair|event|census|sphere|rooms|people --devsave=N --mods --assume-focus [--walk-shots=DIR] [--walk-cost=S]
+[--walk-jump=MAP,ENTRANCE]` (lane B483) copies the bundled `walk-model` mod with `enabled = true` into the
 run's own `<data>/selftest-walk-*` folders and picks its *Walking as* row the way Settings › Mods does. Pictures go to
 `<data>/walk-shots` unless `--walk-shots` says otherwise. Each choice logs what drives each of the walker's cloth surfaces
 (`cloth: [sub N …]`), and a picture that reads back black (mean luma < 5) is retaken every 15 frames for up to 5 s
@@ -2528,12 +2528,21 @@ before the check fails. The walk choices are Yuna, Auron, Rikku (FFX-2 thief wit
   That walk cannot be driven today (2026-12-20: 15 click walks and 15 stick pushes, no room change in 60 s, the
   same without the walker; the exit's event-line trigger is one-way, B579), so the example ends `walk-exit 204:
   room 327 did not change in 60 s` and fails; the warp `--walk-rooms="204,0"` is the evidence until it can.
+- `people` (lane mp-full-avatar-roster; a save with control in an open room, e.g. 7): each of `--walk-choices=A,B` (default
+  `yunalesca,cid,kinoc,botta,jecht,braska`) as the leader and, 9 units beside them, as another player's figure that gets
+  the leader's own way as poses, standing, walking and running in Classic and in Remastered. Three pictures a move from the
+  front quarter, `LOOK-CHOICE-MOVE-N.png`, and a log line for each body: its lowest and highest point over its ground and
+  how deep a point is under the floor below it, measured on the drawn mesh as posed. Fails on a body that is not drawn, is
+  more than 2.6 units under the floor (a wide hem on the beach's slope reaches 2.5), floats over 3.5, or is under 13 or
+  over 32 high, and on a walk that runs or a run that walks. A twisted body can pass that: look at the pictures.
 
 Lane B514 also changed what the walker does, with switches for before pictures:
 - **Own moves.** A walker of another character plays that character's own field set (idle, walk, run and the turns,
   `WalkModel.MoveSets`, read from each model's move table), mapped from the leader's move with the leader's timing:
   Yuna takes her Via Purifico set. A character without a set keeps the leader's retargeted motion.
-  `--no-walk-own-moves` keeps the leader's motion for every walker.
+  `--no-walk-own-moves` keeps the leader's motion for every walker. Classic always keeps it; there the bones only the
+  walker has (Yunalesca's hair) take their own battle idle or stand for the people of the story whose motions are a shared
+  skeleton's (`WalkModel.OwnRestInClassic`).
 - **Cloth braked against the body.** A draped cloth link's damper brakes it against the motion of the point it hangs
   from, with a small air drag (`ClothChains.AirDrag`), not against its whole world speed; a running or wall-blocked body
   no longer flings the train out flat. `--no-body-damping` brakes against the air as before (the wall before picture).

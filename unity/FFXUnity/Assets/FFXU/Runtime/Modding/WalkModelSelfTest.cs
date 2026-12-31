@@ -17,7 +17,7 @@ using Snapshot = FFXU.Api.Snapshot;
 namespace FFXU.Modding
 {
     /// <summary>
-    /// <c>--selftest-walk-model=walk|cutscene|wall|event|census|sphere|rooms --devsave=N --mods --assume-focus [--walk-shots=DIR] [--walk-cost=S]
+    /// <c>--selftest-walk-model=walk|cutscene|wall|event|census|sphere|rooms|people --devsave=N --mods --assume-focus [--walk-shots=DIR] [--walk-cost=S]
     /// [--walk-jump=MAP,ENTRANCE]</c>: copies the bundled <c>walk-model</c> mod (enabled) into a private folder and
     /// drives its Settings › Mods row as the player does.
     /// <list type="bullet">
@@ -68,6 +68,9 @@ namespace FFXU.Modding
     /// walked exit's visible entry frame that was not the walker, and on a room it could not reach or count (a
     /// leader the game swapped, the chocobo, is reported, not judged; pictures <c>room-MAP-*.png</c>).
     /// <c>--walk-choice=story</c> is the comparison run: it counts nothing.</item>
+    /// <item><c>people</c> (lane mp-full-avatar-roster; a save with control in an open room, e.g. 7): each of <c>--walk-choices=A,B</c>
+    /// (default: the people of the story whose motions are a shared skeleton's) as the leader and, beside them, as another
+    /// player's figure, standing, walking and running in Classic and in Remastered (<see cref="People"/>).</item>
     /// </list>
     /// Each step fails after 5 s without progress (the room loads after 120 s).
     /// </summary>
@@ -141,6 +144,11 @@ namespace FFXU.Modding
         {
             if (_started || _finish || GameHost.Instance is not { Started: true } host) return;
             _started = true;
+            if (_mode == "people")
+            {
+                SelfTestSteps.Start(this, People(host), GameSettings.Int("selftest-timeout", 420), why => Finish(false, why));
+                return;
+            }
             StartCoroutine(_mode == "walk" ? Walk(host) : _mode == "cutscene" ? Cutscene(host) : _mode == "wall" ? Wall(host)
                 : _mode == "hair" ? Hair(host) : _mode == "event" ? Event(host) : _mode == "census" ? Census(host) : _mode == "sphere" ? Sphere(host)
                 : _mode == "rooms" ? Rooms(host) : Unknown());
@@ -844,6 +852,160 @@ namespace FFXU.Modding
             world.CloseUpFov = 30f;
             world.CloseUp = (at + (dir + Vector3.up * 0.25f).normalized * height * 2.6f, at);
         }
+
+        // ---- people ----
+
+        /// <summary>How far under the floor below it a point of a drawn body may be, and how far over the ground the lowest one
+        /// (units; Tidus is about 17 high): a running step leaves the ground, and a wide hem (Braska's) reaches 2.5 into a beach's
+        /// slope, which no body is tilted to.</summary>
+        private const float MostSunk = 2.6f, MostRaised = 3.5f;
+
+        /// <summary>
+        /// Lane mp-full-avatar-roster: each choice as the leader and as another player's figure beside them, who gets the leader's
+        /// own way as poses. Three pictures a move from the front quarter (<c>LOOK-CHOICE-MOVE-N.png</c>) for the eye, and for each
+        /// the lowest and highest point of both bodies over their ground, drawn as posed. Fails on a body that is not drawn, sinks,
+        /// floats, or is no person's height.
+        /// </summary>
+        private IEnumerator People(GameHost host)
+        {
+            yield return LoadMod();
+            if (!_waitOk) yield break;
+            yield return Until(FieldReady, 120, "the field with the player's control");
+            if (!_waitOk) yield break;
+            var choices = (GameSettings.Arg("walk-choices") is { Length: > 0 } cs ? cs : "yunalesca,cid,kinoc,botta,jecht,braska").Split(',');
+            var wrong = new List<string>();
+            Vector3 home = Leader()?.Position ?? Vector3.zero;
+            try
+            {
+                foreach (bool classic in new[] { true, false })
+                {
+                    LiveLook.Set(classic, "selftest-walk-model");
+                    foreach (string raw in choices)
+                    {
+                        string choice = raw.Trim().ToLowerInvariant(), look = classic ? "classic" : "remastered";
+                        int at = WalkModel.MemberIndex(choice);
+                        if (at < 0 || !Choose(choice)) { Finish(false, $"cannot choose {choice}"); yield break; }
+                        var who = WalkModel.Members[at];
+                        string want = WalkModel.Visual(Leader()?.Model ?? "c001", ModelDetailSettings.HighDetailFieldEnabled, classic, false) ?? "?";
+                        yield return Until(() => DrawnAs(want), 15, $"{choice} drawn as {want}");
+                        if (!_waitOk) yield break;
+                        Runtime.Field.RemoteFigures.RemoveOwner(ModId);
+                        var figure = Runtime.Field.RemoteFigures.Add(ModId, who.Key, out string why);
+                        if (figure == null) { Finish(false, $"no figure of {choice}: {why}"); yield break; }
+                        figure.Name = who.Label;
+                        // (a gait over RunGait runs: the stick at 0.44 is just over its dead zone and stays under it)
+                        foreach (var (move, stick) in new[] { ("stand", 0f), ("walk", 0.44f), ("run", 1f) })
+                        {
+                            GameInput.SyntheticStick = new Vector2(0f, stick);
+                            double began = Time.realtimeSinceStartupAsDouble, next = stick > 0f ? 0.6 : 0.9;
+                            for (int shot = 1; shot <= 3;)
+                            {
+                                yield return null;
+                                double now = Time.realtimeSinceStartupAsDouble - began;
+                                if (Leader() is not { } l) { Finish(false, "no leader: " + Describe()); yield break; }
+                                Beside(host, figure, l, stick);
+                                if (now < next) continue;
+                                next += 0.23; // three places of a step
+                                yield return new WaitForEndOfFrame(); // posed, its cloth stepped, and drawn
+                                string name = $"{look}-{choice}-{move}-{shot++}";
+                                if (!DrawnAs(want)) wrong.Add($"{name}: the leader is not drawn as {want}");
+                                else Measure(name + " leader", StateView3D.Instance!.ActorModel(l.Slot), GameStateView.FieldPoint(l.Position).y, wrong);
+                                if (Runtime.Field.RemoteFigureStage.Instance is { } stage && stage.DrawnForTest(figure, out var model, out float feet))
+                                    Measure(name + " figure", model, feet, wrong);
+                                else wrong.Add($"{name}: the figure is not drawn");
+                                float gait = host.Game!.PlayerGait();
+                                Debug.Log($"ffx selftest walk-model: people {name}: own move {StateView3D.Instance!.WalkOwnMoveForTest}, gait {gait:0.0}, "
+                                    + $"cloth {StateView3D.Instance!.WalkerDrapeMeanDeg(out int held):0} deg from hanging, {held} links on the floor, "
+                                    + $"{(l.Position - home).magnitude:0} from where it began");
+                                if (stick > 0f && (gait <= 0f || gait > Runtime.Field.RemoteFigurePlayout.RunGait != (move == "run")))
+                                    wrong.Add($"{name}: a gait of {gait:0.0} is no {move}");
+                                yield return Shot(name);
+                                if (_finish) yield break;
+                            }
+                            // back to where it began, so all of it stays in the room
+                            GameInput.SyntheticStick = new Vector2(0f, -stick);
+                            float away = float.MaxValue;
+                            double back = Time.realtimeSinceStartupAsDouble;
+                            for (double end = back + 5; stick > 0f && Time.realtimeSinceStartupAsDouble < end;)
+                            {
+                                yield return null;
+                                if (Leader() is not { } l) { Finish(false, "no leader on the way back: " + Describe()); yield break; }
+                                Beside(host, figure, l, stick);
+                                float now = (l.Position - home).magnitude;
+                                // (turning round takes them a little further first)
+                                if (now < 4f || now > away + 2f && Time.realtimeSinceStartupAsDouble > back + 0.7) break;
+                                away = Mathf.Min(away, now);
+                            }
+                            GameInput.SyntheticStick = Vector2.zero;
+                        }
+                    }
+                }
+            }
+            finally
+            {
+                GameInput.SyntheticStick = Vector2.zero;
+                Runtime.Field.RemoteFigures.RemoveOwner(ModId);
+                if (StateView3D.Instance is { } w) { w.CloseUp = null; w.CloseUpFov = 30f; }
+            }
+            if (wrong.Count > 0) { Finish(false, wrong.Count + " wrong: " + string.Join("; ", wrong)); yield break; }
+            Finish(true, $"{choices.Length} people as leader and figure, standing, walking and running in both looks, on the ground");
+        }
+
+        /// <summary>Gives <paramref name="figure"/> the leader's pose, a few units to their side, and looks at both from the front quarter.</summary>
+        private static void Beside(GameHost host, Runtime.Field.RemoteFigure figure, Actor l, float stick)
+        {
+            float gait = stick <= 0f ? 0f : Mathf.Max(0f, host.Game!.PlayerGait());
+            var side = new Vector3(-Mathf.Sin(l.Yaw), 0f, Mathf.Cos(l.Yaw)) * 9f;
+            double now = Runtime.Field.RemoteFigures.NowMs;
+            figure.Playout.Push(new Runtime.Field.RemotePose
+            {
+                T = now, Room = host.View.Current!.World.Map, X = l.Position.x + side.x, Y = l.Position.y, Z = l.Position.z + side.z,
+                Facing = Runtime.Cameras.CameraMath.WrapRadians(l.Yaw), Speed = gait * Runtime.Field.RemoteFigurePlayout.SpeedPerGait, Gait = gait,
+            }, now, out _);
+            Vector3 leader = GameStateView.FieldPoint(l.Position), other = GameStateView.FieldPoint(l.Position + side);
+            Vector3 ahead = GameStateView.FieldPoint(l.Position + new Vector3(Mathf.Cos(l.Yaw), 0f, Mathf.Sin(l.Yaw))) - leader;
+            Vector3 middle = (leader + other) * 0.5f + Vector3.up * 9f;
+            var world = StateView3D.Instance!;
+            world.CloseUpFov = 30f;
+            world.CloseUp = (middle + (ahead.normalized * 0.75f + (other - leader).normalized * 0.65f + Vector3.up * 0.18f).normalized * 52f, middle);
+        }
+
+        /// <summary>The lowest and highest point of a drawn body over <paramref name="ground"/>, and how deep one is under the floor
+        /// it is over (a train lies on a slope below the feet), in the log and, when it is no person on the ground, in
+        /// <paramref name="wrong"/>.</summary>
+        private static void Measure(string what, ClassicLibrary.Instance? model, float ground, List<string> wrong)
+        {
+            float low = float.MaxValue, high = float.MinValue, sunk = 0f;
+            string deepest = "";
+            for (int i = 0; model != null && i < model.Parts.Count; i++)
+            {
+                if (model.Parts[i].Renderer is not SkinnedMeshRenderer { enabled: true, sharedMesh: { } } skin) continue;
+                _peopleBake ??= new Mesh { hideFlags = HideFlags.HideAndDontSave };
+                skin.BakeMesh(_peopleBake, true);
+                _peopleBake.GetVertices(_peopleVertices);
+                var place = Matrix4x4.TRS(skin.transform.position, skin.transform.rotation, Vector3.one);
+                foreach (var v in _peopleVertices)
+                {
+                    var at = place.MultiplyPoint3x4(v);
+                    if (!float.IsFinite(at.y)) continue;
+                    low = Mathf.Min(low, at.y - ground);
+                    high = Mathf.Max(high, at.y - ground);
+                    // (only what is low can be under the floor, and the floor is looked for from a little over the feet's)
+                    if (at.y > ground + 1f || !Runtime.Rooms3D.WalkFloor.TryPlaneUnder(new Vector3(at.x, ground + 3f, at.z), out var floor)) continue;
+                    float under = -(floor.normal.x * at.x + floor.normal.z * at.z + floor.distance) / floor.normal.y - at.y;
+                    if (under <= sunk) continue;
+                    sunk = under;
+                    deepest = skin.name;
+                }
+            }
+            string line = low > high ? what + ": nothing drawn" : string.Format(CultureInfo.InvariantCulture,
+                "{0}: from {1:0.00} to {2:0.00} over the ground, {3:0.00} under the floor {4}", what, low, high, sunk, deepest);
+            Debug.Log("ffx selftest walk-model: people " + line);
+            if (low > high || sunk > MostSunk || low > MostRaised || high < 13f || high > 32f) wrong.Add(line);
+        }
+
+        private static Mesh? _peopleBake;
+        private static readonly List<Vector3> _peopleVertices = new List<Vector3>();
 
         private static string ActorModels()
         {
