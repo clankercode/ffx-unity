@@ -37,7 +37,11 @@ sphere grid nodes, gear abilities and grid sums.
 **Disarming the tap.** Before the battle starts it takes the duel back: the stage is not started either, since without
 its teams it would be a fight against the stage's monster. Once it has started, it stays a battle of six to its end.
 
-**Auto-battle** never plays in a duel: the game's own takes the other team, who are party members, for friends.
+**Auto-battle** never plays in a duel: it would take the other team, who are party members, for friends. A mod's takeover
+stands aside (`autobattle.rs`). The game's own (F4) is off from the start of the duel's battle to its end: the game asks
+`canUseAutoBattle` every frame, as for the story's battles that have none, and a duel answers no. So one that was on goes
+off, F4 does not bring it back, and the game says that it cannot be used. After the duel it stays off until the player
+presses F4 again.
 
 ## What is different from a battle
 
@@ -60,7 +64,9 @@ The escape rule is put back once the battle is freed. All the rest is in memory 
 
 **Who has won**, looked at in this order: a team that left has lost; then a team with somebody fled. Flee marks all
 six as fled, so then it is the team whose turn it was. Then a team with nobody able to fight has lost; both at once is
-a draw. The first answer stays.
+a draw. The first answer stays: `ffxu_battle_sync_duel` has it from then on, `ffxu_battle_sync_duel_forfeit` answers 0, and
+the battle's END follows some seconds later. C# asks for it every frame and before anybody's leaving counts
+(`SharedBattle.HearResult`), so a winner who leaves in those seconds has still won.
 
 An Overdrive that throws its target out of the battle (Auron's `0x3064` can) marks that one as fled, so it decides the
 duel at once. The desktop mod's rule is the same.
@@ -93,7 +99,8 @@ The hooks need the carried patch [ffx-rust-duel-hook-routes](upstream/ffx-rust-d
   - `a_duel_of_six_is_the_same_on_two_games`: a duel between the six of a developer save, played to its end, then
     again from its recording on a game with another save, other random streams and another wait at the barrier. Every
     turn's hash is the same, and is worked out again from the recorded state.
-  - `a_duels_windows_offer_the_other_team`: the game's own windows, for a member of each team.
+  - `a_duels_windows_offer_the_other_team`: the game's own windows, for a member of each team; and F4, which was on, is
+    off in the duel and chooses nothing.
   - `a_duels_overdrives_are_the_same_on_two_games`: ParityV2 and Overdrives in a duel, two of them with a mini-game that
     is played on the first game only and whose result the second takes over. Every turn's hash is the same.
   - `every_way_out_of_a_duel_leaves_the_players_own_game`: called off, left, Escape, Flee, a load, and a disarm before

@@ -2348,8 +2348,10 @@ fn play_duel_windows(folder: &Path) {
     let p = Play::boot(folder, 109);
     let mut block = p.memory(SAVE_BLOCK, BLOCK);
     let d = teams(&mut block);
+    p.f4_on();
     p.challenge(&duel_start(), &block, &d, seated(LOCAL, 0));
     p.through_the_barrier(0);
+    assert!(!p.auto_battle(), "the auto-battle that was on is off in the duel");
     let mut teams = [false; 2];
     for _ in 0..8 {
         if teams == [true; 2] || p.status().running == 0 {
@@ -2357,6 +2359,10 @@ fn play_duel_windows(folder: &Path) {
         }
         p.step_until(3000, "a window", || p.word(WINDOW_OPEN) != 0);
         (0..30).for_each(|_| p.step());
+        let chosen = p.commands().len();
+        p.press(F4);
+        (0..30).for_each(|_| p.step());
+        assert!(!p.auto_battle() && p.word(WINDOW_OPEN) != 0 && p.commands().len() == chosen, "F4 chooses nothing in a duel");
         let actor = p.word(WINDOW_OPEN).trailing_zeros() as u8;
         let mine = usize::from(d.team_b.contains(&actor));
         let bits = |of: [u8; 3]| of.iter().filter(|c| p.stands(u32::from(**c))).map(|c| 1 << c).collect::<Vec<u32>>();

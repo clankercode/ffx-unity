@@ -519,7 +519,7 @@ int32_t ffxu_battle_sync_drive_start(ffxu_game *g, const ffxu_battle_start *star
  * _duel_forfeit ends it at the game's next look: who 0 or 1 is the team that left (the other wins), 2 calls it off. It
  * may come from the accepted _drive_duel on: the duel then ends as soon as its battle begins. 1 when taken; 0 without a
  * duel, for another number, or when it is given up or decided already.
- * While a duel's battle runs a mod's auto-battle (ffxu_autobattle_*) has no takeover.
+ * While a duel's battle runs a mod's auto-battle (ffxu_autobattle_*) has no takeover, and the game's own (F4) is off.
  * The duel stays a battle of six when the sharing ends before it does. */
 #define FFXU_DUEL_STAGE 0x01A90005u
 typedef struct ffxu_battle_duel {  /* 572 bytes */

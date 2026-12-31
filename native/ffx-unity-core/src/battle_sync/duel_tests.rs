@@ -508,6 +508,23 @@ fn the_auto_battle_of_a_mod_stands_aside_in_a_duel() {
     assert!(!override_active());
 }
 
+/// The game's own auto-battle (F4) cannot be used from a duel's start to its end, also while it loads; the game's word
+/// for a battle of its own is its own.
+#[test]
+fn the_games_auto_battle_is_off_in_a_duel() {
+    let _one = fresh();
+    let mut e = game();
+    let can = |e: &mut Exec| call(e, CAN_USE_AUTO_BATTLE, &[]);
+    assert_eq!(can(&mut e), 1, "a battle of the game's own");
+    begin(&e, Run::new(setup(&[0, 1, 2], &[3, 4, 5]), &block([0, 1, 2], &[3, 4, 5, 6])), 0);
+    assert_eq!(can(&mut e), 0, "as it loads");
+    call(&mut e, MS_SET_RAM_CHR_DATA, &[]);
+    assert_eq!(can(&mut e), 0, "in the duel");
+    STATUS.set(&mut e.mem(), 0);
+    call(&mut e, crate::hidden::ANIMATE, &[]);
+    assert_eq!(can(&mut e), 1, "after it");
+}
+
 /// A second set-up in one duel: the player's escape rule is still the player's, and the places are the first ones.
 #[test]
 fn a_duel_is_set_up_once() {
@@ -541,7 +558,7 @@ fn without_a_duel_nothing_is_touched() {
         e.mem().write(COMMAND_ACTOR, [0u16, 0x3001]);
         let mut said: Vec<_> = [BATTLE_PROCESS, MS_CALC_CHR_DIR_ALL, CTRL_CHR_NUM, MAKE_TARGET_LIST_BIT]
             .into_iter()
-            .chain([MAKE_TARGET_GROUP_BIT, MS_GET_BATTLE_END_STATUS])
+            .chain([MAKE_TARGET_GROUP_BIT, MS_GET_BATTLE_END_STATUS, CAN_USE_AUTO_BATTLE])
             .map(|at| call(&mut e, at, &[]))
             .collect();
         said.extend([THE_PARTY, THE_MONSTERS].map(|s| call(&mut e, MS_GET_CHR_BIT, &[0, s, 0, 0])));
@@ -554,6 +571,6 @@ fn without_a_duel_nothing_is_touched() {
     let a = run(false, false);
     assert!(a == run(true, false), "the hooks change something without a duel");
     assert!(a == run(true, true), "a duel that is over left something behind");
-    assert_eq!((a.0[6], a.0[7]), (0x7, 1 << 0x14), "the party, and the monster");
+    assert_eq!((a.0[6], a.0[7], a.0[8]), (1, 0x7, 1 << 0x14), "auto-battle, the party, and the monster");
     assert_eq!((a.3, a.4), (1, [0, 1, 2, NOBODY, NOBODY, NOBODY, NOBODY]));
 }

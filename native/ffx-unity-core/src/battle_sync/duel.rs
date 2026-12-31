@@ -11,7 +11,7 @@
 //!
 //! **Sides.** The game takes every party member for a friend. What asks for a side is answered by team instead: the
 //! target window's masks, groups and lists, the selectors "the monsters" and "the party" of `MsGetChrBit`, the direction
-//! everyone faces, and whether the battle is over.
+//! everyone faces, and whether the battle is over. The game's auto-battle cannot be told, so a duel has none.
 //!
 //! **Gate.** Every hook reads one atomic ([`ON`]) and calls `next`. It is set from the start of a duel's battle
 //! ([`begin`], from a driven start only) until the game has freed that battle. The tap's arm is not asked: a duel that
@@ -50,6 +50,9 @@ const SET_CHR_VISIBLE_APPEAR: u32 = 0x0079_66a0;
 const SET_COMMAND_USE: u32 = 0x0079_b470;
 /// `MsGetChrBtlPos(i, vec4)`: 0 for no actor of this battle.
 const GET_CHR_BTL_POS: u32 = 0x0079_48e0;
+/// `canUseAutoBattle()`: 0 in the story's battles without it. Asked every frame, right after the F4 key: at 0 the game
+/// switches its auto-battle off and says so.
+const CAN_USE_AUTO_BATTLE: u32 = 0x0078_6f50;
 
 /// The actor whose command is chosen (u8), the party's, the monsters' and both masks, how the command groups its targets
 /// and its 28 groups (the monsters' from 20).
@@ -521,7 +524,7 @@ pub(super) fn sides(actor: u32) -> Option<[u32; 2]> {
 
 type Hook = fn(&mut Exec, &Args, Next) -> Ret;
 
-const HOOKS: [(u32, Hook); 12] = [
+const HOOKS: [(u32, Hook); 13] = [
     (BATTLE_EXE, on_battle_exe),
     (MS_SET_RAM_CHR_DATA, on_set_ram_chr_data),
     (MS_SET_RAM_CHR, on_set_ram_chr),
@@ -534,6 +537,7 @@ const HOOKS: [(u32, Hook); 12] = [
     (BATTLE_PROCESS, on_battle_process),
     (SET_BTL_ACTIVE_CHR, on_battle_process),
     (crate::hidden::ANIMATE, on_animate),
+    (CAN_USE_AUTO_BATTLE, on_can_use_auto_battle),
 ];
 
 /// Chains stack, the last one added running first: after the driver's hooks, so before them.
@@ -778,6 +782,12 @@ fn on_get_chr_bit(e: &mut Exec, args: &Args, next: Next) -> Ret {
         mem.read::<u8>(a.wrapping_add(IN_BATTLE)) != 0 && mem.read::<u8>(a.wrapping_add(FLED)) == 0
     };
     Ret::eax((0..7).filter(|i| side >> i & 1 != 0).filter(there).fold(0, |m, i| m | 1 << i))
+}
+
+/// The game's own auto-battle (F4) takes the other team, who are party members, for friends: a duel is a battle without it.
+fn on_can_use_auto_battle(e: &mut Exec, args: &Args, next: Next) -> Ret {
+    let ret = next.call(e, args);
+    if ON.load(Ordering::Acquire) { Ret::eax(0) } else { ret }
 }
 
 fn on_get_battle_end_status(e: &mut Exec, args: &Args, next: Next) -> Ret {
