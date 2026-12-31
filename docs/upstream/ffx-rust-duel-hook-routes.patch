@@ -1,0 +1,157 @@
+diff --git a/crates/ffx-battle/src/actor.rs b/crates/ffx-battle/src/actor.rs
+index 59d20e8..51a73b0 100644
+--- a/crates/ffx-battle/src/actor.rs
++++ b/crates/ffx-battle/src/actor.rs
+@@ -721,8 +721,31 @@ pub mod bridge {
+     /// (`0x0112c895` on), -5 the present (all with `all`), -4 [`CHR_SET`]'s
+     /// present (or all with `any`), -3 the running command's targets, -2
+     /// its actor.
+-    #[allow(clippy::too_many_lines)]
++    ///
++    /// The battle's own functions call this in Rust, so it goes through the
++    /// game when a hook sits on its address; the function itself is
++    /// [`ms_get_chr_bit_unhooked`].
+     pub fn ms_get_chr_bit(mem: &impl Mem, chr: u32, selector: u32, all: i32, any: i32) -> u32 {
++        let at = mem.rebase(MS_GET_CHR_BIT);
++        if ffx_bridge::route::hooked(at) {
++            let args = [chr, selector, all.cast_unsigned(), any.cast_unsigned()];
++            return ffx_bridge::route::cdecl(at, &args);
++        }
++        ms_get_chr_bit_unhooked(mem, chr, selector, all, any)
++    }
++
++    /// `MsGetChrBit`'s address.
++    pub const MS_GET_CHR_BIT: u32 = 0x0079_4330;
++
++    /// [`ms_get_chr_bit`] itself: what its address runs, under any hooks.
++    #[allow(clippy::too_many_lines)]
++    pub fn ms_get_chr_bit_unhooked(
++        mem: &impl Mem,
++        chr: u32,
++        selector: u32,
++        all: i32,
++        any: i32,
++    ) -> u32 {
+         use crate::damage::bridge::ms_get_ram_chr_summon;
+         let monster = |i: u32| ms_get_ram_chr_monster(i);
+         let summon = |i: u32| ms_get_ram_chr_summon(mem, i) != 0;
+diff --git a/crates/ffx-battle/src/menu.rs b/crates/ffx-battle/src/menu.rs
+index 924e07d..9749446 100644
+--- a/crates/ffx-battle/src/menu.rs
++++ b/crates/ffx-battle/src/menu.rs
+@@ -329,7 +329,24 @@ pub mod bridge {
+     /// `+0xdcc`/`+0xdce`), 3 when none of those can act (`+0xdc8`), 4 (2
+     /// with [`END_ALT`]) when every monster that can act and is in is
+     /// gone (`+0xdce`), else 0; [`END_FORCED`] wins when set.
++    ///
++    /// The battle's own functions call this in Rust, so it goes through the
++    /// game when a hook sits on its address; the function itself is
++    /// [`ms_get_battle_end_status_unhooked`].
+     pub fn ms_get_battle_end_status(mem: &impl Mem) -> u32 {
++        let at = mem.rebase(MS_GET_BATTLE_END_STATUS);
++        if ffx_bridge::route::hooked(at) {
++            return ffx_bridge::route::cdecl(at, &[]);
++        }
++        ms_get_battle_end_status_unhooked(mem)
++    }
++
++    /// `MsGetBattleEndStatus`'s address.
++    pub const MS_GET_BATTLE_END_STATUS: u32 = 0x0079_28d0;
++
++    /// [`ms_get_battle_end_status`] itself: what its address runs, under any
++    /// hooks.
++    pub fn ms_get_battle_end_status_unhooked(mem: &impl Mem) -> u32 {
+         let b = |a: u32, o: u32| mem.read::<u8>(a.wrapping_add(o)) != 0;
+         let (mut fighting, mut acting) = (0, 0);
+         for i in PARTY.get(mem) {
+diff --git a/crates/ffx-battle/src/read.rs b/crates/ffx-battle/src/read.rs
+index 4cced16..81818b6 100644
+--- a/crates/ffx-battle/src/read.rs
++++ b/crates/ffx-battle/src/read.rs
+@@ -325,6 +325,8 @@ pub mod bridge {
+     /// directions `+0x514`, `+0x518` and `+0x49c`. With the caller's
+     /// registers (`regs`) the direction's own caller words are this
+     /// function's (`i`, the actor and the caller's `ebx`).
++    ///
++    /// The battle's load calls it by [`MS_CALC_CHR_DIR_ALL`], so a hook sees it.
+     pub fn ms_calc_chr_dir_all(mem: &mut Dm<'_>, host: &Host<'_>, regs: Option<Regs>) {
+         for i in 0..0x1f {
+             let a = ms_get_chr(mem, i);
+@@ -390,6 +392,9 @@ pub mod bridge {
+     /// `Sg_SetPlayer(n)`, `Sg_IdSetEffectTableIndex(i)` (main).
+     pub const TO_FTC_TRANSFER: u32 = 0x008a_c130;
+     pub const MS_SET_RAM_CHR_DATA: u32 = 0x0079_c110;
++    /// `MsCalcChrDirAll()` ([`ms_calc_chr_dir_all`]), called through the game
++    /// so a hook on it can turn the actors.
++    pub const MS_CALC_CHR_DIR_ALL: u32 = 0x0079_3cb0;
+     pub const MS_BTL_BRIDGE_EVENT2BTL: u32 = 0x0078_24e0;
+     pub const ATEL_EVENT_REMOVE_FOR_BATTLE: u32 = 0x0086_5dc0;
+     pub const TK_GET_NOW_EVENT_JUMP_MAP_NO: u32 = 0x0086_c1f0;
+@@ -883,7 +888,7 @@ pub mod bridge {
+     /// and made visible (none in the battle: motion 0x3f), the monsters
+     /// placed once the map's read started.
+     fn party<'d>(mem: &mut Dm<'d>, s: &mut Script<'_, Dm<'d>>, host: &Host<'_>) {
+-        ms_calc_chr_dir_all(mem, host, None);
++        game(mem, &mut *s.call, MS_CALC_CHR_DIR_ALL, &[]);
+         let who = crate::flow::bridge::ms_get_first_attack(mem, 0x20);
+         FIRST_ATTACK.set(mem, i8::from_le_bytes([who.to_le_bytes()[0]]));
+         for script in [FIRST_SCRIPT.get(mem), SCENE_SCRIPT.get(mem)] {
+diff --git a/crates/ffx-battle/src/save_param.rs b/crates/ffx-battle/src/save_param.rs
+index 1be2694..7ea66e6 100644
+--- a/crates/ffx-battle/src/save_param.rs
++++ b/crates/ffx-battle/src/save_param.rs
+@@ -820,7 +820,23 @@ pub mod bridge {
+     /// ([`DEBUG_PARTY_HP1`], [`DEBUG_MONSTER_HP1`]); auto-life, the weak
+     /// level and the auto statuses; with no HP left (or already) the
+     /// actor is down (`+0x606` bit 0, `+0xdcc` 2).
++    ///
++    /// The battle's own functions call this in Rust, so it goes through the
++    /// game when a hook sits on its address (with the original's two words);
++    /// the function itself is [`ms_set_ram_chr_unhooked`].
+     pub fn ms_set_ram_chr(mem: &mut impl Mem, chr: u32) {
++        let at = mem.rebase(MS_SET_RAM_CHR);
++        if ffx_bridge::route::hooked(at) {
++            return ffx_bridge::route::cdecl(at, &[0, chr]);
++        }
++        ms_set_ram_chr_unhooked(mem, chr);
++    }
++
++    /// `MsSetRamChr`'s address.
++    pub const MS_SET_RAM_CHR: u32 = 0x0079_b4f0;
++
++    /// [`ms_set_ram_chr`] itself: what its address runs, under any hooks.
++    pub fn ms_set_ram_chr_unhooked(mem: &mut impl Mem, chr: u32) {
+         let actor = ms_get_chr(mem, chr);
+         crate::util::bridge::ms_struct_clear(mem, actor.wrapping_add(0x540), RAM_CHR_SIZE);
+         let hp1 = if crate::actor::bridge::ms_get_ram_chr_monster(chr) == 0 {
+diff --git a/crates/ffx-hook/src/ported/battle.rs b/crates/ffx-hook/src/ported/battle.rs
+index 6a48d02..4dfa2e2 100644
+--- a/crates/ffx-hook/src/ported/battle.rs
++++ b/crates/ffx-hook/src/ported/battle.rs
+@@ -1458,7 +1458,7 @@ ported! {
+ 
+     /// `MsGetChrBit(chr, selector, all, any)`: a set of actors as bits.
+     MsGetChrBit @ 0x0079_4330 => extern "C" fn ms_get_chr_bit(chr: u32, selector: u32, all: i32, any: i32) -> u32 {
+-        actor::ms_get_chr_bit(&mem(), chr, selector, all, any)
++        actor::ms_get_chr_bit_unhooked(&mem(), chr, selector, all, any)
+     }
+     /// `MsGetChrWidth(i)`: on the x87 stack.
+     MsGetChrWidth @ 0x0079_5a20 => extern "C" fn ms_get_chr_width(i: u32) -> f32 {
+@@ -1753,7 +1753,7 @@ ported! {
+     }
+     /// `MsGetBattleEndStatus()`.
+     MsGetBattleEndStatus @ 0x0079_28d0 => extern "C" fn ms_get_battle_end_status() -> u32 {
+-        menu::ms_get_battle_end_status(&mem())
++        menu::ms_get_battle_end_status_unhooked(&mem())
+     }
+     /// `MsCameraSetRoll(id, roll)` (a float as bits).
+     MsCameraSetRoll @ 0x007b_fa80 => extern "C" fn ms_camera_set_roll(id: u32, roll: u32) {
+@@ -5087,7 +5087,7 @@ ported! {
+     }
+     /// `MsSetRamChr(_, chr)`: actor `chr` set up for the battle.
+     MsSetRamChr @ 0x0079_b4f0 => extern "C" fn ms_set_ram_chr(_unused: u32, chr: u32) {
+-        sparam::ms_set_ram_chr(&mut mem(), chr);
++        sparam::ms_set_ram_chr_unhooked(&mut mem(), chr);
+     }
+     /// `MsSetRamMonData()`: the monsters in use set up.
+     MsSetRamMonData @ 0x0079_cb10 => extern "C" fn ms_set_ram_mon_data() {

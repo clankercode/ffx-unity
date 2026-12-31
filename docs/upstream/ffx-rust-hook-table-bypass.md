@@ -4,8 +4,9 @@ Lane B255 (`hook-census`) audited every `Table::chain` / `Table::wrap` / `Table:
 site in `native/ffx-unity-core/src/` against pinned `upstream/ffx-rust` (`0bdfabe`).
 
 **Since lane B598 (2026-12-23)** the carried patch
-[ffx-rust-battle-hook-routes.patch](ffx-rust-battle-hook-routes.md) routes some of these calls. The list below
-describes the pinned revision without it; what the patch fixes is marked **routed**.
+[ffx-rust-battle-hook-routes.patch](ffx-rust-battle-hook-routes.md) routes some of these calls, and since 2027-01-01
+[ffx-rust-duel-hook-routes.patch](ffx-rust-duel-hook-routes.md) the four a duel needs. The list below
+describes the pinned revision without them; what the patches fix is marked **routed**.
 
 | Function | Address | Pattern | State |
 | --- | --- | --- | --- |
@@ -16,6 +17,11 @@ describes the pinned revision without it; what the patch fixes is marked **route
 | `MsCheckAutoInput` | `0x00792120` | 2 | routed |
 | `MsEffectLimitStart` | `0x007afd30` | 2 | routed |
 | `MsEffectLimitSync` | `0x007afde0` | 2 | routed |
+| `MsGetChrBit` | `0x00794330` | 2 | routed (duel) |
+| `MsGetBattleEndStatus` | `0x007928d0` | 2 | routed (duel) |
+| `MsSetRamChr` | `0x0079b4f0` | 2 | routed (duel) |
+| `MsCalcChrDirAll` | `0x00793cb0` | 2 | routed (duel) |
+| `MsBtlGetPos` | `0x007abfe0` | 2 | still skips its hook: its callers pass places outside the game's memory |
 | the other direct calls listed under pattern 2 | | 2 | still skip their hook |
 
 ## The mechanism
