@@ -129,7 +129,10 @@ battle agree when their `turn` lines have equal `turn`, `actor` and `hash`:
 The first line that differs names the turn the two games split at. Its `state` says in which field: for each slot with an
 actor, in order, the slot's number (1 byte) and its 50 hashed bytes as the state hash lists them, then `rand_fixed` (2)
 and the command cue's count (1, there even when the rules leave it out of the hash). In a battle with the monsters'
-private stream its word follows (4, little-endian).
+private stream its word follows (4, little-endian). A duel's `state` goes on with the 8 stat bytes of every live actor in
+the order of the slots, and one byte for the team that left (0 A, 1 B, 3 nobody). The two bags that are hashed between
+those are not in it, as they are the same every turn: A's is in the start's `block`, B's came with the duel
+([the hash of a duel's turn](multiplayer-duel-engine.md#the-hash-of-a-turn)).
 
 ## Tests
 

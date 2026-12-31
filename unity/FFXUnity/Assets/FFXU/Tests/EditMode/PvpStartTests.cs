@@ -124,6 +124,43 @@ namespace FFXU.Tests
             Assert.That(PvpStart.TakesStart(Sam, Mira, 1, BattleStart.ParityV1, 0, armed), Is.False);
         }
 
+        [Test]
+        public void TheChallengersStartIsMadeFromWhatWasAgreed()
+        {
+            var (agreed, _, _, live) = Honest();
+            byte[] before = (byte[])live.Clone();
+            BattleStart Made(byte rules, uint battle, out string why) => PvpStart.Make(agreed, live, battle, rules, b => { for (int i = 0; i < b.Length; i++) b[i] = (byte)(i + 1); }, out why);
+            byte rules = PvpRules.For(0x46, 0x46, true);
+            var s = Made(rules, 3, out string why);
+            Assert.That(s, Is.Not.Null, why);
+            Assert.That(PvpStart.Problem(s, s.Opponent, agreed), Is.Null);
+            Assert.That((s.Battle, s.Rules, s.FirstStrike, s.A, s.B), Is.EqualTo((3u, rules, -1, (byte)0, (byte)0)));
+            Assert.That((s.Brnd[0], s.Brnd[67], s.Rnd, s.Rnd2, s.RandFixed), Is.EqualTo((0x04030201u, 0x100F0E0Du, 0x14131211u, 0x18171615u, (ushort)0x1A19)), "every byte of the seed is a new one");
+            Assert.That(live, Is.EqualTo(before));
+            Assert.That((Made(rules, 0, out why), why), Is.EqualTo(((BattleStart)null, "the battle needs a number")));
+            Assert.That(Made(BattleStart.Pvp, 3, out why), Is.Null);
+            Assert.That(why, Does.Contain("ParityV1"));
+            live[PvpSave.ItemCounts]++;
+            Assert.That(Made(rules, 3, out why), Is.Null, "the save has changed since the preview");
+            Assert.That(why, Does.Contain("bag"));
+        }
+
+        [Test]
+        public void ADuelsBattleIsAskedForOnlyWhenNothingIsInTheWay()
+        {
+            Assert.That(PvpStart.MayStart(true, true, true, true, true), Is.True);
+            for (int no = 0; no < 5; no++) Assert.That(PvpStart.MayStart(no != 0, no != 1, no != 2, no != 3, no != 4), Is.False, no.ToString());
+        }
+
+        [Test]
+        public void AStartThatComesToNothingIsNoticed()
+        {
+            Assert.That(PvpStart.StartLost(true, true, 0), Is.Null, "it is on its way");
+            Assert.That(PvpStart.StartLost(true, false, 5), Is.Null, "it loads: the game took the request");
+            Assert.That(PvpStart.StartLost(true, false, 0), Does.Contain("dropped"));
+            Assert.That(PvpStart.StartLost(false, true, 0), Does.Contain("called off"));
+        }
+
         // ---- dropping out --------------------------------------------------------------------------------------------
 
         private static (bool Off, PvpTeam Lost) Of(DuelVerdict v) => (v.CalledOff, v.Forfeit);

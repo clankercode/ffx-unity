@@ -25,10 +25,10 @@ pub(in super::super) fn pretend(on: bool) {
 
 /// `a` and `b` fight a duel, already in their places.
 pub(in super::super) fn fight(e: &Exec, a: &[u8], b: &[u8]) {
-    begin(e, Run { loaded: true, ..Run::new(setup(a, b), &block([0, 1, 2], &[3])) });
+    begin(e, Run { loaded: true, ..Run::new(setup(a, b), &block([0, 1, 2], &[3])) }, 0);
 }
 
-fn setup(a: &[u8], b: &[u8]) -> Setup {
+pub(in super::super) fn setup(a: &[u8], b: &[u8]) -> Setup {
     let team = |of: &[u8]| std::array::from_fn(|k| of.get(k).copied().unwrap_or(NOBODY));
     Setup {
         team_a: team(a),
@@ -42,7 +42,7 @@ fn setup(a: &[u8], b: &[u8]) -> Setup {
 }
 
 /// A save block with these party lists.
-fn block(front: [u8; 3], reserve: &[u8]) -> Vec<u8> {
+pub(in super::super) fn block(front: [u8; 3], reserve: &[u8]) -> Vec<u8> {
     let mut b = vec![0; SAVE_BLOCK_LEN];
     b[IN_PARTY..][..3].copy_from_slice(&front);
     b[OUT_PARTY..][..17].fill(NOBODY);
@@ -182,6 +182,11 @@ const FOES: [[f32; 4]; 2] = [[4.0, 0.0, 40.0, 1.0], [-2.0, 0.0, 50.0, 1.0]];
 /// The game's functions with the duel's hooks: the field, the party 0, 1, 2 with 3 to 6 behind, and a stage of three
 /// groups of places, of which the third is the battle's.
 fn game() -> Exec {
+    game_with(true)
+}
+
+/// The same, or without any hook of the duel's: the game as it is.
+fn game_with(hooks: bool) -> Exec {
     let mut table = ffx_host::ports::ported();
     for (at, words, port) in [
         (MS_SET_RAM_CHR_DATA, 0, set_up as fn(&mut Exec, &Args) -> Ret),
@@ -205,7 +210,9 @@ fn game() -> Exec {
     ] {
         table.register(at, Entry { name: "test_duel_game", conv: Conv::Cdecl, words, port: Port::Exec(port) });
     }
-    register(&mut table);
+    if hooks {
+        register(&mut table);
+    }
     let e = crate::test_support::test_exec(table);
     let mut mem = e.mem();
     CHR_TOP.set(&mut mem, ACTORS);
@@ -244,7 +251,7 @@ fn call(e: &mut Exec, at: u32, words: &[u32]) -> u32 {
 /// 0, 1 and 2 against 3, 4 and 5, loaded.
 fn duel(e: &mut Exec) {
     let block = block([0, 1, 2], &[3, 4, 5, 6]);
-    begin(e, Run::new(setup(&[0, 1, 2], &[3, 4, 5]), &block));
+    begin(e, Run::new(setup(&[0, 1, 2], &[3, 4, 5]), &block), 0);
     call(e, MS_SET_RAM_CHR_DATA, &[]);
 }
 
@@ -449,7 +456,7 @@ fn a_duel_ends_when_a_side_is_out() {
         assert!(!forfeit(3) && forfeit(who) && !forfeit(who));
         assert_eq!(ask(&mut e), (2, 2, result as u32));
         END_FORCED.set(&mut e.mem(), 0);
-        super::begin(&e, Run::new(setup(&[0, 1, 2], &[3]), &block([0, 1, 2], &[3])));
+        super::begin(&e, Run::new(setup(&[0, 1, 2], &[3]), &block([0, 1, 2], &[3])), 0);
         assert_eq!(status().stage, 1);
         assert!(forfeit(who));
         assert_eq!(ask(&mut e), (2, 2, result as u32));
@@ -483,26 +490,75 @@ fn the_monster_and_the_taken_commands_stay_away() {
     }
 }
 
-/// Without a duel every hook is the game's own function: the same memory after the same calls.
+/// A mod's auto-battle takes the other team for friends: it has no takeover while a duel runs, and has it back after.
+#[test]
+fn the_auto_battle_of_a_mod_stands_aside_in_a_duel() {
+    use crate::autobattle::{override_active, set_override};
+    let _one = fresh();
+    let mut e = game();
+    set_override(true);
+    assert!(override_active());
+    duel(&mut e);
+    assert!(!override_active(), "in the duel");
+    assert!(!crate::autobattle::submit(1, NOBODY, 0, 0, 0, 0));
+    STATUS.set(&mut e.mem(), 0);
+    call(&mut e, crate::hidden::ANIMATE, &[]);
+    assert!(override_active(), "after it");
+    set_override(false);
+    assert!(!override_active());
+}
+
+/// The game's own auto-battle (F4) cannot be used from a duel's start to its end, also while it loads; the game's word
+/// for a battle of its own is its own.
+#[test]
+fn the_games_auto_battle_is_off_in_a_duel() {
+    let _one = fresh();
+    let mut e = game();
+    let can = |e: &mut Exec| call(e, CAN_USE_AUTO_BATTLE, &[]);
+    assert_eq!(can(&mut e), 1, "a battle of the game's own");
+    begin(&e, Run::new(setup(&[0, 1, 2], &[3, 4, 5]), &block([0, 1, 2], &[3, 4, 5, 6])), 0);
+    assert_eq!(can(&mut e), 0, "as it loads");
+    call(&mut e, MS_SET_RAM_CHR_DATA, &[]);
+    assert_eq!(can(&mut e), 0, "in the duel");
+    STATUS.set(&mut e.mem(), 0);
+    call(&mut e, crate::hidden::ANIMATE, &[]);
+    assert_eq!(can(&mut e), 1, "after it");
+}
+
+/// A second set-up in one duel: the player's escape rule is still the player's, and the places are the first ones.
+#[test]
+fn a_duel_is_set_up_once() {
+    let _one = fresh();
+    let mut e = game();
+    duel(&mut e);
+    let places = with(|r| r.places).unwrap();
+    assert!(places != 0 && e.mem().read::<u8>(ESCAPE_RULE) == ALWAYS);
+    call(&mut e, MS_SET_RAM_CHR_DATA, &[]);
+    assert_eq!(with(|r| (r.places, r.escape_rule_was)), Some((places, Some(1))));
+    over(&e);
+    assert_eq!(e.mem().read::<u8>(ESCAPE_RULE), 1);
+}
+
+/// Without a duel every hook is the game's own function: the same answers, and the same memory after the same calls, in a
+/// game without any of the hooks, in one with them, and in one with them after a duel.
 #[test]
 fn without_a_duel_nothing_is_touched() {
     let _one = fresh();
-    let run = |with_hooks: bool| {
-        let mut e = game();
-        if !with_hooks {
-            // a duel's battle that is over leaves nothing behind either
+    let run = |hooks: bool, after_a_duel: bool| {
+        if after_a_duel {
+            let mut e = game();
             duel(&mut e);
             STATUS.set(&mut e.mem(), 0);
             call(&mut e, crate::hidden::ANIMATE, &[]);
             assert!(!on());
-            e = game();
         }
+        let mut e = game_with(hooks);
         call(&mut e, MS_SET_RAM_CHR_DATA, &[]);
         e.mem().write(WINDOW_ACTOR, 0i16);
         e.mem().write(COMMAND_ACTOR, [0u16, 0x3001]);
         let mut said: Vec<_> = [BATTLE_PROCESS, MS_CALC_CHR_DIR_ALL, CTRL_CHR_NUM, MAKE_TARGET_LIST_BIT]
             .into_iter()
-            .chain([MAKE_TARGET_GROUP_BIT, MS_GET_BATTLE_END_STATUS])
+            .chain([MAKE_TARGET_GROUP_BIT, MS_GET_BATTLE_END_STATUS, CAN_USE_AUTO_BATTLE])
             .map(|at| call(&mut e, at, &[]))
             .collect();
         said.extend([THE_PARTY, THE_MONSTERS].map(|s| call(&mut e, MS_GET_CHR_BIT, &[0, s, 0, 0])));
@@ -512,8 +568,9 @@ fn without_a_duel_nothing_is_touched() {
         e.mem().read_bytes(0x0133_c900, &mut globals);
         (said, memory, globals, e.mem().read::<u8>(ESCAPE_RULE), PARTY.get(&e.mem()))
     };
-    let (a, b) = (run(true), run(false));
-    assert!(a == b);
-    assert_eq!((a.0[6], a.0[7]), (0x7, 1 << 0x14), "the party, and the monster");
+    let a = run(false, false);
+    assert!(a == run(true, false), "the hooks change something without a duel");
+    assert!(a == run(true, true), "a duel that is over left something behind");
+    assert_eq!((a.0[6], a.0[7], a.0[8]), (1, 0x7, 1 << 0x14), "auto-battle, the party, and the monster");
     assert_eq!((a.3, a.4), (1, [0, 1, 2, NOBODY, NOBODY, NOBODY, NOBODY]));
 }

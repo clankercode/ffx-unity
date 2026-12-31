@@ -11,7 +11,7 @@
 //!
 //! **Sides.** The game takes every party member for a friend. What asks for a side is answered by team instead: the
 //! target window's masks, groups and lists, the selectors "the monsters" and "the party" of `MsGetChrBit`, the direction
-//! everyone faces, and whether the battle is over.
+//! everyone faces, and whether the battle is over. The game's auto-battle cannot be told, so a duel has none.
 //!
 //! **Gate.** Every hook reads one atomic ([`ON`]) and calls `next`. It is set from the start of a duel's battle
 //! ([`begin`], from a driven start only) until the game has freed that battle. The tap's arm is not asked: a duel that
@@ -50,6 +50,9 @@ const SET_CHR_VISIBLE_APPEAR: u32 = 0x0079_66a0;
 const SET_COMMAND_USE: u32 = 0x0079_b470;
 /// `MsGetChrBtlPos(i, vec4)`: 0 for no actor of this battle.
 const GET_CHR_BTL_POS: u32 = 0x0079_48e0;
+/// `canUseAutoBattle()`: 0 in the story's battles without it. Asked every frame, right after the F4 key: at 0 the game
+/// switches its auto-battle off and says so.
+const CAN_USE_AUTO_BATTLE: u32 = 0x0078_6f50;
 
 /// The actor whose command is chosen (u8), the party's, the monsters' and both masks, how the command groups its targets
 /// and its 28 groups (the monsters' from 20).
@@ -332,6 +335,20 @@ impl Run {
         WIN.into()
     }
 
+    /// [`forfeit`], of this duel.
+    fn leave(&mut self, who: u32) -> bool {
+        if self.result != Outcome::None || self.off || self.forfeit.is_some() {
+            return false;
+        }
+        match who {
+            0 => self.forfeit = Some(Team::A),
+            1 => self.forfeit = Some(Team::B),
+            OFF => self.off = true,
+            _ => return false,
+        }
+        true
+    }
+
     /// The hash of a duel's turn goes on from the battle's: each live actor's eight values, both bags as the duel began,
     /// and the side that left.
     fn hash(&self, h: u32, stats: &[[u8; 8]]) -> u32 {
@@ -347,6 +364,8 @@ impl Run {
 }
 
 const ITEM_IDS_LEN: usize = 0xe0;
+/// [`forfeit`]'s number for a duel that is called off.
+const OFF: u32 = 2;
 
 fn stats(mem: &impl Mem) -> Vec<[u8; 8]> {
     let top = CHR_TOP.get(mem);
@@ -354,13 +373,24 @@ fn stats(mem: &impl Mem) -> Vec<[u8; 8]> {
     records.filter(|a| mem.read::<u8>(a + LIVE as u32) != 0).map(|a| mem.read(a + STATS)).collect()
 }
 
+/// A duel that was accepted and whose battle has not started yet.
+struct Waiting {
+    /// Its request's number: what becomes of an earlier one is nothing to it.
+    number: u64,
+    /// Who gave it up meanwhile ([`forfeit`]'s `who`).
+    left: Option<u32>,
+}
+
 struct State {
     run: Option<Run>,
-    /// The last duel, once it is over.
+    waiting: Option<Waiting>,
+    /// The last duel, once it is over; nothing yet from the moment another one was accepted.
     last: Status,
 }
 
-static STATE: Mutex<State> = Mutex::new(State { run: None, last: Status { stage: 0, result: 0, forfeit: 3, hidden: 0 } });
+const NO_DUEL: Status = Status { stage: 0, result: 0, forfeit: 3, hidden: 0 };
+
+static STATE: Mutex<State> = Mutex::new(State { run: None, waiting: None, last: NO_DUEL });
 /// A duel's battle runs: the one gate every hook here reads first. Changed under [`STATE`]'s lock.
 static ON: AtomicBool = AtomicBool::new(false);
 
@@ -382,15 +412,35 @@ fn fought<R>(e: &Exec, f: impl FnOnce(&mut Run) -> R) -> Option<R> {
     state().run.as_mut().filter(|r| r.loaded).map(f)
 }
 
-/// Whether a duel's battle runs.
-pub(super) fn on() -> bool {
+/// Whether a duel's battle runs, from its start until the game has freed it.
+pub fn on() -> bool {
     ON.load(Ordering::Acquire)
 }
 
-/// The battle that starts now is this duel.
-pub(super) fn begin(e: &Exec, run: Run) {
+/// The request `number` for a duel was accepted. From here on [`forfeit`] reaches it, and the last duel's result is gone.
+pub(super) fn asked(number: u64) {
+    let mut s = state();
+    s.waiting = Some(Waiting { number, left: None });
+    s.last = NO_DUEL;
+}
+
+/// The request `number` came to nothing. No duel's, or an earlier one's: nothing changes.
+pub(super) fn dropped(number: u64) {
+    state().waiting.take_if(|w| w.number == number);
+}
+
+/// Nothing is asked for any more.
+pub(super) fn disarmed() {
+    state().waiting = None;
+}
+
+/// The battle that starts now is this duel, asked for by the request `number`. Who gave it up since then is out of it.
+pub(super) fn begin(e: &Exec, mut run: Run, number: u64) {
     over(e);
     let mut s = state();
+    if let Some(who) = s.waiting.take_if(|w| w.number == number).and_then(|w| w.left) {
+        run.leave(who);
+    }
     s.run = Some(run);
     ON.store(true, Ordering::Release);
 }
@@ -401,7 +451,8 @@ pub(super) fn over(e: &Exec) {
         let mut s = state();
         ON.store(false, Ordering::Release);
         let Some(run) = s.run.take() else { return };
-        s.last = run.status(3);
+        // one that was accepted already is the newest: nobody takes this result for its own
+        s.last = if s.waiting.is_some() { NO_DUEL } else { run.status(3) };
         run
     };
     if let Some(was) = run.escape_rule_was {
@@ -421,34 +472,34 @@ pub(super) fn over(e: &Exec) {
 pub(super) fn reset() {
     let mut s = state();
     s.run = None;
-    s.last = Status { stage: 0, result: 0, forfeit: 3, hidden: 0 };
+    s.waiting = None;
+    s.last = NO_DUEL;
     ON.store(false, Ordering::Release);
     drop(s);
     weapon_slots::clear();
 }
 
-/// Where the running duel stands, else the last one.
+/// Where the running duel stands, else the last one; nothing yet for one that was accepted and has not started.
 pub fn status() -> Status {
     let s = state();
     s.run.as_ref().map_or(s.last, |r| r.status(if r.loaded { 2 } else { 1 }))
 }
 
 /// Ends the running duel at the game's next look: `who` 0 or 1 is the team that left it (the other has won), 2 calls it
-/// off, which nobody wins. False without a duel, for another number, or when it is decided already.
+/// off, which nobody wins. One that was accepted and has not started keeps it, and ends as soon as it is loaded and begins.
+/// False without a duel, for another number, or when it is decided already.
 pub fn forfeit(who: u32) -> bool {
-    with(|r| {
-        if r.result != Outcome::None || r.off || r.forfeit.is_some() {
-            return false;
+    let mut s = state();
+    if let Some(r) = &mut s.run {
+        return r.leave(who);
+    }
+    match &mut s.waiting {
+        Some(w) if w.left.is_none() && who <= OFF => {
+            w.left = Some(who);
+            true
         }
-        match who {
-            0 => r.forfeit = Some(Team::A),
-            1 => r.forfeit = Some(Team::B),
-            2 => r.off = true,
-            _ => return false,
-        }
-        true
-    })
-    .unwrap_or(false)
+        _ => false,
+    }
 }
 
 /// The hash of a turn: the battle's own `h`, and a duel's part after it.
@@ -473,7 +524,7 @@ pub(super) fn sides(actor: u32) -> Option<[u32; 2]> {
 
 type Hook = fn(&mut Exec, &Args, Next) -> Ret;
 
-const HOOKS: [(u32, Hook); 12] = [
+const HOOKS: [(u32, Hook); 13] = [
     (BATTLE_EXE, on_battle_exe),
     (MS_SET_RAM_CHR_DATA, on_set_ram_chr_data),
     (MS_SET_RAM_CHR, on_set_ram_chr),
@@ -486,6 +537,7 @@ const HOOKS: [(u32, Hook); 12] = [
     (BATTLE_PROCESS, on_battle_process),
     (SET_BTL_ACTIVE_CHR, on_battle_process),
     (crate::hidden::ANIMATE, on_animate),
+    (CAN_USE_AUTO_BATTLE, on_can_use_auto_battle),
 ];
 
 /// Chains stack, the last one added running first: after the driver's hooks, so before them.
@@ -514,13 +566,15 @@ fn on_animate(e: &mut Exec, args: &Args, next: Next) -> Ret {
     next.call(e, args)
 }
 
-/// The game has set up every actor of the battle: team B joins it.
+/// The game has set up every actor of the battle: team B joins it. Once a duel: a second set-up would take the duel's own
+/// escape rule for the player's, and lose the first block of places.
 fn on_set_ram_chr_data(e: &mut Exec, args: &Args, next: Next) -> Ret {
     let ret = next.call(e, args);
     if !ON.load(Ordering::Acquire) || !e.is_main() {
         return ret;
     }
-    let Some(setup) = with(|r| r.setup) else { return ret };
+    let first = |r: &mut Run| (!r.loaded && r.places == 0).then_some(r.setup);
+    let Some(setup) = with(first).flatten() else { return ret };
     let places = e.alloc(PLACES_LEN + 16);
     let mut mem = e.mem();
     let placed = if places == 0 { Err("no memory for its places") } else { place(&mut mem, &setup, places) };
@@ -532,7 +586,7 @@ fn on_set_ram_chr_data(e: &mut Exec, args: &Args, next: Next) -> Ret {
         match placed {
             Ok(()) => {
                 r.hidden = hidden;
-                r.escape_rule_was = Some(mem.read(ESCAPE_RULE));
+                r.escape_rule_was.get_or_insert(mem.read(ESCAPE_RULE));
                 mem.write(ESCAPE_RULE, ALWAYS);
                 r.loaded = true;
             }
@@ -728,6 +782,12 @@ fn on_get_chr_bit(e: &mut Exec, args: &Args, next: Next) -> Ret {
         mem.read::<u8>(a.wrapping_add(IN_BATTLE)) != 0 && mem.read::<u8>(a.wrapping_add(FLED)) == 0
     };
     Ret::eax((0..7).filter(|i| side >> i & 1 != 0).filter(there).fold(0, |m, i| m | 1 << i))
+}
+
+/// The game's own auto-battle (F4) takes the other team, who are party members, for friends: a duel is a battle without it.
+fn on_can_use_auto_battle(e: &mut Exec, args: &Args, next: Next) -> Ret {
+    let ret = next.call(e, args);
+    if ON.load(Ordering::Acquire) { Ret::eax(0) } else { ret }
 }
 
 fn on_get_battle_end_status(e: &mut Exec, args: &Args, next: Next) -> Ret {

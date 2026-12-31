@@ -275,5 +275,26 @@ namespace FFXU.Tests
             Assert.That(kept.Due(0), Is.True);
             Assert.That(new[] { 0, 1, 0 }.Any(kept.Due), Is.False);
         }
+
+        /// <summary>A way out before the battle's end puts the save back itself. What the player does after it must not be undone when
+        /// the battle's status comes to 0 later.</summary>
+        [Test]
+        public void ASaveThatWentBackEarlyIsNotDueAgain()
+        {
+            byte[] live = Save();
+            var kept = new DuelSave(live);
+            kept.Began();
+            Assert.That(new[] { 0x15, 1 }.Any(kept.Due), Is.False);
+            Assert.That(kept.Restore(live, () => { }), Is.Null);
+            Assert.That(new[] { 1, 0, 0 }.Any(kept.Due), Is.False);
+        }
+
+        [Test]
+        public void TheOtherGameHearsOnceOfAWayOutThatDecidedNothing()
+        {
+            var kept = new DuelSave(Save());
+            Assert.That((kept.Leave(false, false), kept.Leave(true, true)), Is.EqualTo((false, false)), "nobody to tell, or nothing");
+            Assert.That((kept.Leave(true, false), kept.Leave(true, false)), Is.EqualTo((true, false)));
+        }
     }
 }

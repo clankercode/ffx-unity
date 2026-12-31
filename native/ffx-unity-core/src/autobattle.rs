@@ -37,6 +37,8 @@
 //!   game's own auto-battle runs, so an owner that stops answering never hangs the battle.
 //! - The Right, Prepare and gil windows are intercepted only while a decision unwinds them;
 //!   otherwise the game's handler runs (vanilla auto mode cancels or pays there).
+//! - A duel (`battle_sync::duel_runs`) has no takeover: its foes are party members, which this module would take for
+//!   friends, and the other player chooses for them. The hooks stand aside and nothing can be submitted until it is over.
 //! - Nothing is inspected for a mod that is not there: with nobody wanting the record
 //!   (`set_wanted`) the frame observer returns at once; with F4 off only enemies and CTB are
 //!   read; the command catalog and reserve only under a takeover.
@@ -505,8 +507,9 @@ pub fn set_wanted(on: bool) {
     }
 }
 
+/// Whether the takeover counts now: it was asked for, and no duel runs. Off: one atomic load.
 pub fn override_active() -> bool {
-    OVERRIDE_ACTIVE.load(Ordering::Relaxed)
+    OVERRIDE_ACTIVE.load(Ordering::Relaxed) && !crate::battle_sync::duel_runs()
 }
 
 /// Submit one decision for `turn_seq` (`MODE_FALLBACK`, `MODE_DEFEND`, `MODE_COMMAND` with
@@ -608,7 +611,7 @@ impl Mem for ArenaMem<'_> {
 /// Whether this pad call runs under the takeover: the owner asked for it, F4 is on and the open
 /// window was not given up. Mod off: one atomic load.
 fn should_intercept(exec: &Exec) -> bool {
-    if !OVERRIDE_ACTIVE.load(Ordering::Relaxed) {
+    if !override_active() {
         return false;
     }
     let arena = exec.arena();
@@ -2382,6 +2385,8 @@ mod tests {
     /// takeover's command window reads them.
     #[test]
     fn reserve_and_commands_are_only_read_for_a_takeover_with_f4_on() {
+        // a duel in another test would switch the takeover off
+        let _one = crate::battle_sync::one_game();
         let src = FakeSource::new();
         let probe = Overlay::new(&src);
         let at = |a: u32| probe.rebase(a);

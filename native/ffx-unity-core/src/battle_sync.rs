@@ -44,12 +44,14 @@ mod house; // lane B611 (mp-battle-api): speed and pause while a battle is share
 mod tables; // lane B611: whether two games have the same moves
 mod ai_stream; // lane B612 (mp-ai-stream): the monsters' private random stream
 mod duel; // lane mp-duel-six-actor-spike: a battle of six party members, three a side
+mod duel_facts; // lane mp-duel-engine: a player's own save and tables, to make their team of
 mod weapon_slots; // the same: weapon effects for more than four of them
 use commands::EVENT_COMMAND;
 pub use commands::{BLOCK as COMMAND_BLOCK, Command, Reject, command, submit};
 use drive::{EVENT_ABANDONED, EVENT_BEGAN, EVENT_READY, EVENT_REFUSED};
 pub use drive::{Refusal, begin_own, check as check_drive, check_duel, go, hold, request as request_drive};
-pub use duel::{Setup as Duel, Status as DuelStatus, forfeit as forfeit_duel, status as duel_status};
+pub use duel::{Setup as Duel, Status as DuelStatus, forfeit as forfeit_duel, on as duel_runs, status as duel_status};
+pub use duel_facts::{TABLES_LEN as DUEL_TABLES_LEN, save as duel_save, tables as duel_tables};
 pub use fiend::{Move as FiendMove, moves as fiend_moves};
 use gate::{EVENT_POINT, EVENT_UNFIT};
 pub use gate::{SEATS, seats};

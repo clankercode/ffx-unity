@@ -8,6 +8,7 @@
 //   [u8 rules, left out when 0]
 //   [Pursuers:    u8 n <= 7, n x (u8 slot, u16 id, u8 chr)]
 //   [FullParty:   u8 n <= 3, n x (u8 chr, u8 place, u8 arrive), u8 scale]
+//   [Pvp:         the opponent block (PvpRecords.cs), all that is left but for the last two bytes]
 //   u8 a | u8 b
 //
 // Everything is little-endian. The sender is a stranger: whatever is not exactly this is refused with a reason.
@@ -48,6 +49,8 @@ namespace FFXU.Modding.Net
         /// <summary>With the <see cref="FullParty"/> rule: the members beyond three, and whether the monsters' HP grow.</summary>
         public readonly List<Extra> Extras = new List<Extra>();
         public byte Scale;
+        /// <summary>With the <see cref="Pvp"/> rule: the duel it fights, and all of team B. Null without it.</summary>
+        public OpponentBlock Opponent;
 
         /// <summary>-1 nobody's, 1 the party's, 2 the monsters': in the flags on the wire.</summary>
         public int FirstStrike
@@ -85,7 +88,8 @@ namespace FFXU.Modding.Net
         private const int MaxLate = 3, MaxPursuers = 7, MaxPerCharacter = 3, MaxExtras = 3, Characters = 7;
         /// <summary>The longest Start there can be.</summary>
         public const int MaxBody = 300 + MaxPacked + 4 * BattleStart.SeatCount + 3 + 1 + 3 * MaxLate + 1
-            + 1 + 4 * MaxPursuers + 1 + 3 * MaxExtras + 1 + 2;
+            + 1 + 4 * MaxPursuers + 1 + 3 * MaxExtras + 1 + OpponentBlock.MaxBytes + EncounterBytes;
+        private const int EncounterBytes = 2;
 
         /// <summary>The Start in <paramref name="body"/>, or null with <paramref name="why"/>.</summary>
         public static BattleStart Read(byte[] body, out string why) => Read(body, false, out why);
@@ -135,6 +139,9 @@ namespace FFXU.Modding.Net
                 for (int n = Count(r.U8(), MaxExtras, "extra members"); n > 0; n--) s.Extras.Add(new BattleStart.Extra(r.U8(), r.U8(), r.U8()));
                 s.Scale = r.U8();
             }
+            if (PvpRules.IsDuel(s.Rules))
+                s.Opponent = OpponentBlock.Read(r.Raw(Math.Max(0, r.Left - EncounterBytes)), out string why)
+                    ?? throw new NetFormatException("the opponent block: " + why);
             s.A = r.U8();
             s.B = r.U8();
             r.End();
@@ -186,6 +193,12 @@ namespace FFXU.Modding.Net
                 foreach (var x in s.Extras) w.U8(x.Character).U8(x.Place).U8(x.Arrive);
                 w.U8(s.Scale);
             }
+            if (s.Opponent != null)
+            {
+                byte[] block = s.Opponent.Write(out why);
+                if (block == null) return null;
+                w.Raw(block);
+            }
             return w.U8(s.A).U8(s.B).Body();
         }
 
@@ -198,12 +211,21 @@ namespace FFXU.Modding.Net
             return BadRules(s)
                 ?? ((s.Flags & BattleStart.Rally) != 0 ? BadRally(s) : null)
                 ?? ((s.Rules & BattleStart.Pursuers) != 0 ? BadPursuers(s) : null)
-                ?? ((s.Rules & BattleStart.FullParty) != 0 ? BadExtras(s) : null);
+                ?? ((s.Rules & BattleStart.FullParty) != 0 ? BadExtras(s) : null)
+                ?? BadDuel(s);
+        }
+
+        private static string BadDuel(BattleStart s)
+        {
+            if (!PvpRules.IsDuel(s.Rules)) return s.Opponent == null ? null : "there is an opponent block and no duel";
+            return s.Opponent == null ? "the duel has no opponent block" : s.Opponent.Problem();
         }
 
         private static string BadRules(BattleStart s)
         {
-            if ((s.Rules & BattleStart.Pvp) != 0) return "it is a duel, which this game does not play";
+            if (PvpRules.Problem(s.Rules) is { } duel) return duel;
+            // without the seed put back at the load barrier the two games part at the first turn
+            if (PvpRules.IsDuel(s.Rules) && (s.Rules & BattleStart.ParityV1) == 0) return "a duel needs ParityV1";
             if ((s.Rules & BattleStart.ParityV2) != 0 && (s.Rules & BattleStart.ParityV1) == 0) return "the rules have ParityV2 without ParityV1";
             const int plan = BattleStart.RallyCall | BattleStart.Pursuers | BattleStart.FullParty;
             return (s.Flags & BattleStart.Rally) == 0 && (s.Rules & plan) != 0 ? "the rules need a Rally plan, and there is none" : null;
