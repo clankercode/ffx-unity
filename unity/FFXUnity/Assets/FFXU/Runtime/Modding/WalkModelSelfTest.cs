@@ -856,9 +856,13 @@ namespace FFXU.Modding
         // ---- people ----
 
         /// <summary>How far under the floor below it a point of a drawn body may be, and how far over the ground the lowest one
-        /// (units; Tidus is about 17 high): a running step leaves the ground, and a wide hem (Braska's) reaches 2.5 into a beach's
-        /// slope, which no body is tilted to.</summary>
-        private const float MostSunk = 2.6f, MostRaised = 3.5f;
+        /// (units; Tidus is about 17 high). A running step leaves the ground, and no body is tilted to a slope: on save 7's beach they
+        /// reach 1.62 into it at most (Yunalesca's figure, walking). Only Braska reaches further, 2.13 (<see cref="MostSunkBraska"/>).</summary>
+        private const float MostSunk = 1.8f, MostRaised = 3.5f;
+
+        /// <summary>The same for Braska. Standing, his wide hem is over the ground at his feet and 2.1 into the slope beside them. As the
+        /// Classic leader, walking and running in Tidus's motion, it hangs 1.9 to 2.1 under the ground at his feet: the pose, not the slope.</summary>
+        private const float MostSunkBraska = 2.6f;
 
         /// <summary>
         /// Lane mp-full-avatar-roster: each choice as the leader and as another player's figure beside them, who gets the leader's
@@ -893,6 +897,7 @@ namespace FFXU.Modding
                         var figure = Runtime.Field.RemoteFigures.Add(ModId, who.Key, out string why);
                         if (figure == null) { Finish(false, $"no figure of {choice}: {why}"); yield break; }
                         figure.Name = who.Label;
+                        float mostSunk = choice == "braska" ? MostSunkBraska : MostSunk;
                         // (a gait over RunGait runs: the stick at 0.44 is just over its dead zone and stays under it)
                         foreach (var (move, stick) in new[] { ("stand", 0f), ("walk", 0.44f), ("run", 1f) })
                         {
@@ -909,9 +914,9 @@ namespace FFXU.Modding
                                 yield return new WaitForEndOfFrame(); // posed, its cloth stepped, and drawn
                                 string name = $"{look}-{choice}-{move}-{shot++}";
                                 if (!DrawnAs(want)) wrong.Add($"{name}: the leader is not drawn as {want}");
-                                else Measure(name + " leader", StateView3D.Instance!.ActorModel(l.Slot), GameStateView.FieldPoint(l.Position).y, wrong);
+                                else Measure(name + " leader", StateView3D.Instance!.ActorModel(l.Slot), GameStateView.FieldPoint(l.Position).y, mostSunk, wrong);
                                 if (Runtime.Field.RemoteFigureStage.Instance is { } stage && stage.DrawnForTest(figure, out var model, out float feet))
-                                    Measure(name + " figure", model, feet, wrong);
+                                    Measure(name + " figure", model, feet, mostSunk, wrong);
                                 else wrong.Add($"{name}: the figure is not drawn");
                                 float gait = host.Game!.PlayerGait();
                                 Debug.Log($"ffx selftest walk-model: people {name}: own move {StateView3D.Instance!.WalkOwnMoveForTest}, gait {gait:0.0}, "
@@ -971,9 +976,9 @@ namespace FFXU.Modding
         }
 
         /// <summary>The lowest and highest point of a drawn body over <paramref name="ground"/>, and how deep one is under the floor
-        /// it is over (a train lies on a slope below the feet), in the log and, when it is no person on the ground, in
-        /// <paramref name="wrong"/>.</summary>
-        private static void Measure(string what, ClassicLibrary.Instance? model, float ground, List<string> wrong)
+        /// it is over (a train lies on a slope below the feet), in the log and, when it is no person on the ground (deeper than
+        /// <paramref name="mostSunk"/>, say), in <paramref name="wrong"/>.</summary>
+        private static void Measure(string what, ClassicLibrary.Instance? model, float ground, float mostSunk, List<string> wrong)
         {
             float low = float.MaxValue, high = float.MinValue, sunk = 0f;
             string deepest = "";
@@ -1001,7 +1006,7 @@ namespace FFXU.Modding
             string line = low > high ? what + ": nothing drawn" : string.Format(CultureInfo.InvariantCulture,
                 "{0}: from {1:0.00} to {2:0.00} over the ground, {3:0.00} under the floor {4}", what, low, high, sunk, deepest);
             Debug.Log("ffx selftest walk-model: people " + line);
-            if (low > high || sunk > MostSunk || low > MostRaised || high < 13f || high > 32f) wrong.Add(line);
+            if (low > high || sunk > mostSunk || low > MostRaised || high < 13f || high > 32f) wrong.Add(line);
         }
 
         private static Mesh? _peopleBake;

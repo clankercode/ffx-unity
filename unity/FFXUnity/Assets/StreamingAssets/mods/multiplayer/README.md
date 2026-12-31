@@ -56,7 +56,8 @@ What is sent, in a room this version plays in and while the link is up:
   | 0x20EE Jecht | 0x20FA Braska | 0x20F8 Yunalesca | 0x2101 Cid |
   | 0x211B Maester Kinoc | 0x20AF Botta | | |
 
-  Yunalesca has no run in the game: she walks, faster, where others run.
+  Yunalesca has no run in the game: where others run she walks, faster. So the others see her in both looks, and so you see
+  yourself in Remastered. In Classic your own character moves with Tidus's motions, whoever it is, and runs with his.
 - **Auto** goes by the place among the players in join order, round the first seven, and sends that number. It is the rule all
   clients share, so when somebody leaves, everybody after them on Auto becomes the figure before, once, and in every client
   the same. Who wants to keep theirs picks one.

@@ -4923,10 +4923,13 @@ With them there are all fourteen the web version and the desktop multiplayer mod
 
 | `id` | `name` | `model_id` | |
 | --- | --- | --- | --- |
-| `"yunalesca"` | Yunalesca | 0x20F8 | the game gives her no run: where others run she walks, faster |
+| `"yunalesca"` | Yunalesca | 0x20F8 | the game gives her no run: where others run she walks, faster (not as the leader in Classic, see below) |
 | `"cid"` | Cid | 0x2101 | |
 | `"kinoc"` | Maester Kinoc | 0x211B | the `id` is not the `name` in small letters |
 | `"botta"` | Botta | 0x20AF | |
+
+As the leader in the Classic look everybody moves with Tidus's motions, so there Yunalesca runs, with his. Her faster walk is
+what the leader does in Remastered, and a figure in both looks.
 
 The game has one model of each, which both looks draw. Take the `id` and the `model_id` from `members()`, or write them down;
 do not make one out of the `name`. For a mod at `api = 71` they do not exist: `set_leader_model` and `override_leader_model`
