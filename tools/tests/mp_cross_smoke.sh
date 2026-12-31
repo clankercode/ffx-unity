@@ -7,7 +7,7 @@
 #   tools/tests/mp_cross_smoke.sh --with-ffxu [OPTIONS]  one FFXU player makes a room, and the web client joins it: this is
 #                                        tools/mp-pair.sh --bot with OPTIONS (--host, --player, --timeout...)
 #   tools/tests/mp_cross_smoke.sh --web-host [OPTIONS]   the web client makes a room and stays, for an FFXU player to join
-#                                        (--duel accept|challenge|off, --mode 1-4, --name N, --for SECONDS)
+#                                        (--duel accept|challenge|off, --mode 1-4, --name N, --model N, --for SECONDS)
 #   tools/tests/mp_cross_smoke.sh --relay-only           only the relay, until Ctrl-C: for tools/mp-pair.sh --relay URL
 #
 # The web client is AGPL: it runs as a program of its own (tools/tests/mp_cross_peer.mjs, Node 22 or later) from the

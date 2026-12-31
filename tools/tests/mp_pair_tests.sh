@@ -91,10 +91,10 @@ r, a, b = map(int, sys.argv[1:])
 print(struct.pack("<BIH5fBBHfBBHB", 1, 7, r, 1, 2, 3, 0, 0, 0, 0, 0, -1, a, 255, 0, b).hex())' "$@"
 }
 say() { printf '[mod multiplayer] PAIR %s\n' "$@"; }
-canned() { # DIR: a good --bot run
+canned() { # DIR: a good --bot run. ffxmp-bot's Poses name no model, so there is no figure of it
     rm -rf -- "$1"; mkdir -p "$1"
     say 'at room=133 x=1.00 y=2.00 z=3.00' connected 'in code=ABCD mode=4' 'with PairA,PairBot' \
-        'figure shown name=PairBot model=2 poses=3' > "$1/A.mod.log"
+        'seen name=PairBot model=0 poses=3' > "$1/A.mod.log"
     {
         echo '{"type":"RoomJoined","code":"ABCD","members":[{"id":1,"name":"PairA"},{"id":2,"name":"PairBot"}],"mode":4}'
         for _ in 1 2 3; do echo '{"type":"Relayed","channel":1,"from":1,"payload_hex":"'"$(pose 133 0 0)"'"}'; done
@@ -110,8 +110,15 @@ judged() { # EXIT, THE LAST LINE'S START, MODE DIR FIGURES
 d=$t/logs
 canned "$d"; judged 0 'PASS' bot "$d" yes
 [[ $(tail -n 1 "$t/out") == PASS ]] || bad "a whole PASS says more: $(cat "$t/out")"; ok
-sed -i /figure/d "$d/A.mod.log"; judged 1 "FAIL: first missing step: PairA shows PairBot's figure" bot "$d" yes
+if grep -q 'figure' "$t/out"; then bad "a figure is asked for of a bot without a model: $(cat "$t/out")"; fi; ok
+sed -i '/ seen /d' "$d/A.mod.log"; judged 1 'FAIL: first missing step: PairA sees PairBot and reads its Poses' bot "$d" yes
 judged 0 'PASS (without figures' bot "$d" no
+canned "$d"; sed -i 's/ model=0 / model=2 /' "$d/A.mod.log" # the web client's bot names one: then its figure has to be there
+judged 1 "FAIL: first missing step: PairA shows PairBot's figure" bot "$d" yes
+say 'figure refused: model not supported yet' >> "$d/A.mod.log"
+judged 1 "FAIL: first missing step: PairA shows PairBot's figure (figure refused: model not supported yet)" bot "$d" yes
+say 'figure shown name=PairBot model=2 poses=3' >> "$d/A.mod.log"; judged 0 PASS bot "$d" yes
+grep -qx "ok: PairA shows PairBot's figure (model=2 poses=3)" "$t/out" || bad "the figure is not in the verdict: $(cat "$t/out")"; ok
 canned "$d"; echo '{"type":"Relayed","channel":1,"from":1,"payload_hex":"'"$(pose 133 2 0)"'"}' >> "$d/bot.jsonl"
 sed -i 's/^{"type":"Rel{/{/' "$d/bot.jsonl"; judged 1 'FAIL: first missing step: the Poses claim visible fiends at most (caps 2, caps2 0)' bot "$d" yes
 canned "$d"; sed -i "s/$(pose 133 0 0)/$(pose 133 0 32)/" "$d/bot.jsonl"; judged 0 PASS bot "$d" yes

@@ -253,6 +253,10 @@ gives 2 "a relay on this machine only" "${p[@]}" bot --server relay.example:4000
 gives 2 "set FFXU_TEST_WEB_MP_DIR" "${p[@]}" smoke --relay ws://127.0.0.1:4000/ffxmp
 gives 2 "no such option" "${p[@]}" bot --what 1
 gives 2 "--center is x,y,z" "${p[@]}" bot --server 127.0.0.1:4000 --center 1,2
+for model in 65536 1.5 -1 yuna; do
+    gives 2 "--model is" "${p[@]}" bot --server 127.0.0.1:4000 "--model=$model"
+    gives 2 "--model is" "${p[@]}" host --relay ws://127.0.0.1:4000/ffxmp "--model=$model"
+done
 
 line() { printf '{"type":"Relayed","from":%s,"channel":%s,"payload_hex":"01ff"%s}\n' "$1" "$2" "$3"; }
 who='{"type":"RoomJoined","members":[{"id":5,"name":"PairA"},{"id":6,"name":"WebBot"}]}'
