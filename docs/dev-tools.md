@@ -2814,15 +2814,29 @@ tools/tests/test_mp_cross.sh                 # their own tests: no Unity, relay 
 ```
 
 **The vector gate** runs the EditMode tests that read published vectors, and the Rust ones for the state hash. Each
-skips itself without its file; the gate prints passed, failed and skipped for every variable, and each skip with its
-reason. `--require-all` makes a skip a FAIL. Only `FFXU_TEST_FIENDS_RECORDING` is excused, because a recording holds a
-player's save. `mp_vectors.sh --help` lists the variables, and `--judge RESULTS.xml` reads an earlier run.
+skips itself without its file; the gate prints for every variable how many of its tests passed, failed and were skipped,
+and each skip with its reason. `mp_vectors.sh --help` lists the variables, and `--judge RESULTS.xml` reads an earlier run.
+
+With `--require-all` a skip is a FAIL, and so is a test that is gone, renamed or new. The table `reads` in the script says
+which tests each variable is for, as patterns, and how many each pattern has to find; every pattern is judged on its own,
+so other tests of the same variable do not hide a missing one. (`rust_tests` is the number of the Rust ones.) Whoever
+adds, renames or removes such a test changes the table too: `test_mp_cross.sh` compares it with the test sources, and
+fails for a test class that reads one of the variables and is not in it. One skip is excused, because a recording holds a
+player's save: that of the recording's own test (`MultiplayerFiendsTests`), and only when its reason is that
+`FFXU_TEST_FIENDS_RECORDING` is unset. With `--filter` the table stays the same, so `--require-all` then needs a filter
+that selects all of it.
+
+**Stopping them.** Ctrl-C, TERM and HUP end what either script started before it goes, and it exits 130, 143 or 129.
+`mp_vectors.sh` ends its relay, the editor and cargo, each by its PID: TERM, then KILL after 10 s. Only Unity's licence
+client stays, since the other editors on the machine share it. `mp_cross_smoke.sh --with-ffxu` passes a TERM on to
+`tools/mp-pair.sh` and waits while that ends the player on its box (up to a minute). A KILL of the script itself cannot
+be caught, and leaves them running.
 
 **The codec cross-check** (`MultiplayerCrossCodecTests`, part of the gate) sends what the mod's Lua writes in FFXU's
 own MoonSharp to the web client's codecs and back, and the other way round: Pose, marks, fiends, scenes, shared
-battles, Overdrives, duels, and the battle Start. It also asks both sides who may command whom. The rules that are
-known to differ are in its list `Known`: a new difference fails, and so does one that is gone, until it is taken out
-of the list.
+battles, Overdrives, duels, and the battle Start. It also asks both sides who may command whom, and which reels they
+read. The rules that are known to differ are in its list `Known`, by name: a new difference fails, and so does one that
+is gone, until its line is taken out of the list. Nothing else has to change with it.
 
 **`--with-ffxu`** is `tools/mp-pair.sh --bot` with the web client in the bot's place, so its PASS means the same.
 After it every relay of the player's is judged: one that the web client's own reader drops is a FAIL. `--web-host

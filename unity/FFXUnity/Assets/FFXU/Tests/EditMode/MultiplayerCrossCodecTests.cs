@@ -89,7 +89,7 @@ end
 local function team(...) return { records = { ... }, shared = run(32, 1), bag_ids = run(224, 2), bag_counts = run(112, 3) } end
 local words, order = {}, run(71, 9)
 for i = 1, 68 do words[i] = 0xFFFFFFFF - i * 0x01010101 % 0x100000000 end
-WORDS, ONE = words, assert(duels.encode_team(team(record(6, 0, 0))))
+ONE = assert(duels.encode_team(team(record(6, 0, 0))))
 THREE, LONGEST = assert(duels.encode_team(team(record(1, 2, 1), record(3, 1, 0), record(5, 16, 16)))),
   assert(duels.encode_team(team(record(0, 16, 16), record(2, 16, 16), record(4, 16, 16))))
 OURS = {
@@ -350,13 +350,25 @@ OURS = {
         /// Each would split or stall a battle they share, so FFXU keeps to itself there (lib/battle_proto.lua, proto.bars). A
         /// lane that makes one the same takes it out of this list; one that is not in it has to be the same.
         /// </summary>
-        private static readonly string[] Known =
+        private static readonly HashSet<string> Known = new HashSet<string>
         {
             "R1 the host commands for a silent player",
             "R2 a second menu point in one turn, taking turns",
             "R7 reels whose first spin did not run",
             "P4 a party seat that is nobody's",
         };
+
+        /// <summary>A Reel's payload with these twelve symbols, byte by byte. No writer of FFXU's makes it: one that refuses
+        /// what the reader is asked about would end the test before the question.</summary>
+        private static byte[] Reel(params byte[] symbols)
+        {
+            // battle 9, Wakka, his first reels; 1 s, 2 s; the random numbers
+            var w = new NetWriter(12).U32(9).U8(4).U32(1).Raw(symbols).U32(0x3F800000).U32(0x40000000);
+            for (uint i = 1; i <= 68; i++) w.U32(i * 0x01010101);
+            byte[] body = w.Body();
+            Assert.That((symbols.Length, body.Length), Is.EqualTo((12, 302)));
+            return body;
+        }
 
         [Test]
         public void TheRulesThatDifferAreTheKnownOnes()
@@ -372,12 +384,12 @@ OURS = {
                 ["seats"] = new JArray(seats), ["host"] = 7, ["me"] = 7, ["take_turns"] = turns,
                 ["asks"] = new JArray(asks.Select(a => new JArray(a.Actor, a.From))), ["points"] = new JArray(points.Select(p => new JArray(p.Item1, p.Item2))),
             };
-            // FFXU's own writer makes the Reel: it finds nothing wrong with it
-            var reel = Lua.DoString("return { battle = 9, chr = 4, seq = 1, symbols = { 255, 255, 255, 1, 2, 3, 4, 5, 6, 7, 8, 9 }, time = 1, start = 2, brnd = WORDS }");
+            // the same three spins, and the kind of reels that did not run is the last one or the first
+            byte[] spun = Reel(1, 2, 3, 4, 5, 6, 7, 8, 9, 255, 255, 255), unspun = Reel(255, 255, 255, 1, 2, 3, 4, 5, 6, 7, 8, 9);
             var answer = Web(new JObject
             {
                 ["samples"] = false,
-                ["cases"] = new JArray(Case("reel", "reel", Write("reel", reel, "a Reel"))),
+                ["cases"] = new JArray(Case("spun", "reel", spun), Case("unspun", "reel", unspun)),
                 ["rules"] = new JArray(Rules(dealt, false, plain), Rules(dealt, true, plain), Rules(dealt, true, second), Rules(duel, false, plain)),
             });
 
@@ -389,6 +401,8 @@ OURS = {
             string Points(uint[] seats, bool turns, (int, int)[] points) =>
                 Lua1(Seats(seats, turns) + "local t = {} " + string.Concat(points.Select(p => $"t[#t + 1] = s:point({p.Item1}, {p.Item2}) ")) + "return table.concat(t, ' ')");
             string WebMay(int rules, int ask) => (bool)answer["rules"][rules]["may"][ask] ? "true" : "false";
+            string Takes(byte[] payload) => Read("reel", payload, out _).IsNil() ? "dropped" : "read";
+            string WebTakes(int at) => answer["read"][at]["fields"].Type == JTokenType.Object ? "read" : "dropped";
             string WebPoints(int rules) => string.Join(" ", answer["rules"][rules]["whose"].Select(v => (string)v));
 
             var asked = new List<(string Name, string Ours, string Web)>
@@ -399,17 +413,19 @@ OURS = {
                 ("a guest for the host's character", May(dealt, false, asks[3]), WebMay(0, 3)),
                 ("the host for a fiend nobody has", May(dealt, false, asks[4]), WebMay(0, 4)),
                 ("a guest for a fiend nobody has", May(dealt, false, asks[5]), WebMay(0, 5)),
-                (Known[0], May(dealt, false, asks[6]), WebMay(0, 6)),
+                ("R1 the host commands for a silent player", May(dealt, false, asks[6]), WebMay(0, 6)),
                 ("a guest for any character, taking turns", May(dealt, true, asks[3]), WebMay(1, 3)),
                 ("a stranger, taking turns", May(dealt, true, asks[2]), WebMay(1, 2)),
                 ("whose turns they are", Points(dealt, false, plain), WebPoints(0)),
                 ("whose turns they are, taking turns", Points(dealt, true, plain), WebPoints(1)),
-                (Known[1], Points(dealt, true, second), WebPoints(2)),
-                (Known[2], "read", answer["read"][0]["fields"].Type == JTokenType.Object ? "read" : "dropped"),
+                ("R2 a second menu point in one turn, taking turns", Points(dealt, true, second), WebPoints(2)),
+                ("reels whose last spin did not run", Takes(spun), WebTakes(0)),
+                ("R7 reels whose first spin did not run", Takes(unspun), WebTakes(1)),
                 // (their turns are the owners' of the four seats that are asked for)
-                (Known[3], Lua1(Seats(duel, false) + "return s and 'taken' or why"), WebPoints(3) == "9 7 7 9" ? "taken" : WebPoints(3)),
+                ("P4 a party seat that is nobody's", Lua1(Seats(duel, false) + "return s and 'taken' or why"), WebPoints(3) == "9 7 7 9" ? "taken" : WebPoints(3)),
             };
             foreach (var (name, ours, web) in asked) TestContext.Out.WriteLine($"{(ours == web ? "same" : "DIFFERENT")}: {name}: FFXU {ours}, web {web}");
+            Assert.That(Known, Is.SubsetOf(asked.Select(a => a.Name)), "a name in Known that no question has");
             Assert.That(asked.Where(a => a.Ours != a.Web && !Known.Contains(a.Name)).Select(a => $"{a.Name}: FFXU {a.Ours}, web {a.Web}"), Is.Empty,
                 "a rule that was the same is another now");
             Assert.That(asked.Where(a => a.Ours == a.Web && Known.Contains(a.Name)).Select(a => a.Name), Is.Empty,

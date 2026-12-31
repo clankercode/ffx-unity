@@ -12,12 +12,13 @@
 #
 # The web client is AGPL: it runs as a program of its own (tools/tests/mp_cross_peer.mjs, Node 22 or later) from the
 # folder the variable names, and nothing of it is in this repository. The relay listens on a free port of 127.0.0.1 and
-# ends with the script; no other relay is ever dialled. Exit: 0 PASS, 1 FAIL, 2 wrong use. Logs: .scratch/mp-cross/.
+# ends with the script; no other relay is ever dialled. Ctrl-C, TERM and HUP end all that it started before it goes: with
+# --with-ffxu that can take a minute, since the player is asked to quit. Exit: 0 PASS, 1 FAIL, 2 wrong use. Logs: .scratch/mp-cross/.
 set -euo pipefail
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 # shellcheck source=../mp-pair.sh
 source "$here/../mp-pair.sh" # $root, free_port, wait_port, end_pid
-usage() { sed -n '2,15p' "$here/mp_cross_smoke.sh" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '2,16p' "$here/mp_cross_smoke.sh" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 die() { printf 'mp_cross_smoke: %s\n' "$*" >&2; exit 2; }
 
 mode=smoke
@@ -44,14 +45,35 @@ out=$root/.scratch/mp-cross/$(date +%Y%m%d-%H%M%S)-$$
 mkdir -p "$out"
 status=0
 
+# Whatever ends this script ends what it started, the last first. (By the shell's own list: a PID kept in a variable is not
+# there yet for a signal that comes right after the start.) tools/mp-pair.sh gets its TERM and then all the time it needs: it
+# ends its player on the box, and a KILL would leave that there. It is a TERM after Ctrl-C too: bash has what it starts in the
+# background ignore INT.
+stop() {
+    local pid
+    trap '' INT TERM HUP
+    for pid in $(jobs -p | tac); do
+        if [[ $mode == with-ffxu ]]; then kill -TERM "$pid" 2> /dev/null || true; wait "$pid" 2> /dev/null || true
+        else end_pid "$pid"; fi
+    done
+    rm -rf -- "$out/bin"
+}
+trap stop EXIT
+trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP
+
 if [[ $mode == with-ffxu ]]; then
     # tools/mp-pair.sh does the rest: it takes the relay and its bot from one folder, and here the bot is the web client
     mkdir "$out/bin"
     ln -s "$(cd -- "$(dirname -- "$server")" && pwd)/$(basename -- "$server")" "$out/bin/ffx-multiplayer-server"
     printf '#!/usr/bin/env bash\nexec %q %q bot "$@"\n' "$(command -v "$node")" "$here/mp_cross_peer.mjs" > "$out/bin/ffxmp-bot"
     chmod +x "$out/bin/ffxmp-bot"
-    FFXU_MP_BIN=$out/bin "$root/tools/mp-pair.sh" --bot "$@" 2>&1 | tee "$out/mp-pair.log" || status=$?
-    rm -rf -- "$out/bin"
+    exec {log}> >(exec tee -i "$out/mp-pair.log") # (-i: a Ctrl-C is not its end, or the last lines would be lost)
+    tee=$!
+    FFXU_MP_BIN=$out/bin "$root/tools/mp-pair.sh" --bot "$@" >&"$log" 2>&1 {log}>&- &
+    pair=$!
+    exec {log}>&-
+    wait "$pair" || status=$?
+    wait "$tee" || true # the log is whole
     run=$(sed -n 's/.*mp-pair --bot, logs in //p' "$out/mp-pair.log" | head -n 1)
     [[ -n $run ]] || exit "$status" # refused before it began
     "$node" "$here/mp_cross_peer.mjs" judge "$run/bot.jsonl" PairA | tee "$out/judge.txt" || status=1
@@ -59,10 +81,7 @@ if [[ $mode == with-ffxu ]]; then
     exit "$status"
 fi
 
-port=$(free_port) relay='' peer=''
-stop() { [[ -z $peer ]] || end_pid "$peer"; [[ -z $relay ]] || end_pid "$relay"; }
-trap stop EXIT
-trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP
+port=$(free_port)
 "$server" --bind "127.0.0.1:$port" --handover > "$out/relay.log" 2>&1 &
 relay=$!
 wait_port "$port" "$relay" || { echo "FAIL: the relay did not start ($out/relay.log)"; exit 1; }
@@ -73,7 +92,7 @@ case $mode in
         peer=$!
         wait "$peer" || status=1
         cat "$out/smoke.log" ;;
-    web-host) "$node" "$here/mp_cross_peer.mjs" host --relay "$url" "$@" > >(tee "$out/web-host.jsonl") 2>&1 &
+    web-host) "$node" "$here/mp_cross_peer.mjs" host --relay "$url" "$@" > >(exec tee -i "$out/web-host.jsonl") 2>&1 &
         peer=$!
         wait "$peer" || status=$? ;;
     relay-only) echo "mp_cross_smoke: tools/mp-pair.sh --bot --relay $url   (Ctrl-C ends the relay)"
