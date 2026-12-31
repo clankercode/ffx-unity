@@ -39,7 +39,7 @@ tables, multi-line strings or `[[arrays of tables]]`.
 id = "hello-ffxu"        # required: lowercase letters, digits, - and _ (64 at most), and the folder's name
 name = "Hello FFXU"      # required: shown on the Mods page
 version = "1.0.0"        # required: any text
-api = 1                  # required: the mod API it needs (this FFXU runs 71; a higher number is refused)
+api = 1                  # required: the mod API it needs (this FFXU runs 73; a higher number is refused)
 author = "FFXU"          # optional (API 40): who made it, shown as "by FFXU" on the mod's card
 authors = ["A", "B"]     # optional: several names (a list, as in ffx-rust's mod.toml; a plain string is refused)
 description = "..."      # optional: one-line description shown on the mod's card in Settings › Mods
@@ -3917,7 +3917,7 @@ host.
 game, unless the mod shares it with [API 64](#api-version-64). When it does not, the hashes differ, and the mod should
 `abort`.
 
-**Not here yet:** members who join a running battle. Duels came with [API 71](#duels).
+**Not here yet:** members who join a running battle. Duels came with [API 73](#api-version-73).
 
 ### Example
 
@@ -4820,7 +4820,8 @@ error for an event it does not know.
 
 **At `true`** the takeover is gone already, and a `hold` with it: `owner()` is nil, `choose` and `hold` answer
 `false, why`, and `take_over(true)` answers `false, "Not during a shared multiplayer battle."`. F4 goes on as the game's own
-auto-battle. Drop the turn you hold and close your windows. `autobattle_changed` and `autobattle_turn` still come.
+auto-battle, except in a [duel](#duels), which has none. Drop the turn you hold and close your windows.
+`autobattle_changed` and `autobattle_turn` still come.
 
 **At `false`** the mod that had the takeover has it again, and a turn that is open is announced again. A `hold` is not given
 back: call `hold(true)` again if you still want it. It does not come back to a mod that called `take_over(false)` meanwhile,
@@ -4911,41 +4912,6 @@ ffxu.on("key", function(name)
 end)
 ```
 
-### Duels
-
-Calls of [`ffxu.battle_sync`](#api-version-61) for the mod that holds the shared battle (lane mp-duel-engine). Three
-party members of one player fight three of another's. Both games play it from one Start: the challenger's makes it,
-sends it, waits for Ready and says Go, and is driven from it as the other game is. What the players agree on beforehand
-(challenge, draft, records) is the mod's. The rules are in [multiplayer-duels.md](multiplayer-duels.md).
-
-| Name | What it does |
-| --- | --- |
-| `bs.duel_supported()` | `true`, or `false, why`. Any mod may ask |
-| `bs.duel_party()` | `{ pool, front }`: `pool[character]` is true for everyone who can be picked, `front` the three in front (255: nobody) |
-| `bs.duel_extract_team(picks, bracket)` | this player's team as bytes, as a Records message carries it: stats cut to the bracket, gear, items, and the sphere grid's sums. Or `nil, why` |
-| `bs.duel_playable(team)` | whether a battle can be fought with a team's bytes: ask before showing another player's. `true`, or `false, why` |
-| `bs.duel_prepare_start{ battle =, rules =, challenger =, accepter =, block =, team_a = }` | the challenger's Start as bytes, or `nil, why`: this player is busy, or their save is not what `team_a` showed any more. Nothing starts yet |
-| `bs.start_duel(body, { challenger =, accepter =, block =, team_a = })` | plays that Start, in both games. `true`, or `false, why` when it is not the duel this player agreed to |
-| `bs.duel_dropped(from, reason)`, `bs.duel_left(player)` | a Dropped of its battle came, this game's own too; a member left the room. `true` when that ended the duel |
-| `bs.duel_forfeit()` | this player gives up: lost after Go, called off before |
-| `bs.duel_state()` | `{ id, active, team, a, b, result, winner }` of the duel, the last one's after it, or nil. `team` and `winner` are `"a"` (the challenger's) or `"b"`, `a` and `b` lists of characters |
-
-`challenger` and `accepter` are player ids, `block` the opponent block's bytes as this game made it from the draft and
-the records, `team_a` the challenger's team as its Records had it. `start_duel` holds the Start against them, so give
-what your player saw, never what came with the Start. `read_start` has the Start's own block as `opponent`. It says
-`playable = false` for a duel, since `apply_start` plays none.
-
-`start_duel` arms and seats by itself, and what was armed before is armed again afterwards. From there it is any shared
-battle, with the same events, `go`, `command` and `plain`. Call `go` when the relay brings the Go back, in the
-challenger's game too: whoever is out before it calls the duel off, whoever is out after it has lost. One more event:
-
-| `kind` | Fields | Meaning |
-| --- | --- | --- |
-| `duel` | `turn`, `result`, `winner`, `tell` | how it ended, once: `a_wins`, `b_wins`, `draw`, `a_forfeits`, `b_forfeits` or `called_off`. `tell`: the other game does not know it yet, so send a Dropped. (`ended` says `victory` to both players) |
-
-A duel costs and wins nothing: each player's own save is back as it was, whatever ended it. When the sharing ends in the
-middle of one (`abort`, a lost link, the mod stops), this player has left the duel, and nobody plays on alone.
-
 ## API version 72
 
 `api = 72` in `mod.toml` (lane mp-full-avatar-roster). Everything in earlier versions stays; a mod at `api = 71` sees none of
@@ -4987,6 +4953,53 @@ end)
 A `kind = "choice"` row of `ffxu.ui.settings` keeps its first 32 `choices`, and the mod's log says how many it left out. For a
 mod at `api = 71` or lower it goes on keeping 16, without a word.
 
+## API version 73
+
+`api = 73` in `mod.toml` (lane mp-duel-engine). Everything in earlier versions stays; a mod at `api = 72` sees none of the
+additions below.
+
+### Duels
+
+Calls of [`ffxu.battle_sync`](#api-version-61) for the mod that holds the shared battle. Three party
+members of one player fight three of another's. Both games play it from one Start: the challenger's makes it, sends it,
+waits for Ready and says Go, and is driven from it as the other game is. What the players agree on beforehand
+(challenge, draft, records) is the mod's. The rules are in [multiplayer-duels.md](multiplayer-duels.md).
+
+| Name | What it does |
+| --- | --- |
+| `bs.duel_supported()` | `true`, or `false, why`. Any mod may ask |
+| `bs.duel_party()` | `{ pool, front }`: `pool[character]` is true for everyone who can be picked, `front` the three in front (255: nobody) |
+| `bs.duel_extract_team(picks, bracket)` | this player's team as bytes, as a Records message carries it: stats cut to the bracket, gear, items, and the sphere grid's sums. Or `nil, why` |
+| `bs.duel_playable(team)` | whether a battle can be fought with a team's bytes: ask before showing another player's. `true`, or `false, why` |
+| `bs.duel_prepare_start{ battle =, rules =, challenger =, accepter =, block =, team_a = }` | the challenger's Start as bytes, or `nil, why`: this player is busy, or their save is not what `team_a` showed any more. Nothing starts yet |
+| `bs.start_duel(body, { challenger =, accepter =, block =, team_a = })` | plays that Start, in both games. `true`, or `false, why` when it is not the duel this player agreed to |
+| `bs.duel_dropped(from, reason)`, `bs.duel_left(player)` | a Dropped of its battle came, this game's own too; a member left the room. `true` when that ended the duel |
+| `bs.duel_forfeit()` | this player gives up: lost after Go, called off before |
+| `bs.duel_state()` | `{ id, active, team, a, b, result, winner }` of the duel, the last one's after it, or nil. `team` and `winner` are `"a"` (the challenger's) or `"b"`, `a` and `b` lists of characters |
+
+`challenger` and `accepter` are player ids, `block` the opponent block's bytes as this game made it from the draft and
+the records, `team_a` the challenger's team as its Records had it. `start_duel` holds the Start against them, so give
+what your player saw, never what came with the Start. `read_start` has the Start's own block as `opponent`. It says
+`playable = false` for a duel, since `apply_start` plays none.
+
+`start_duel` arms and seats by itself, and what was armed before is armed again afterwards. From there it is any shared
+battle, with the same events, `go`, `command` and `plain`. Call `go` when the relay brings the Go back, in the
+challenger's game too: whoever is out before it calls the duel off, whoever is out after it has lost. One more event:
+
+| `kind` | Fields | Meaning |
+| --- | --- | --- |
+| `duel` | `turn`, `result`, `winner`, `tell` | how it ended, once: `a_wins`, `b_wins`, `draw`, `a_forfeits`, `b_forfeits` or `called_off`. `tell`: the other game does not know it yet, so send a Dropped. It comes with the deciding blow, some seconds before `ended` (which says `victory` to both players) |
+
+**The first result stays.** Once a duel is decided nobody can lose it by leaving: `duel_forfeit` answers `false, "the duel is
+decided"`, `duel_dropped` and `duel_left` answer `false`, and a link that is lost then changes nothing.
+
+**No auto-battle plays in a duel**, since it would take the other team, who are party members, for friends. A mod's steps
+aside ([API 70](#api-version-70)), and the game's own (F4) goes off when the duel's battle starts and cannot be switched on
+until it is over. It stays off afterwards, until the player presses F4 again.
+
+A duel costs and wins nothing: each player's own save is back as it was, whatever ended it. When the sharing ends in the
+middle of one (`abort`, a lost link, the mod stops), this player has left the duel, and nobody plays on alone.
+
 ## Live reload
 
 A file watcher notes a change to any file in a mod's folder (the player's and the bundled one); a poll of each mod folder every 2 s stands behind it,
@@ -5027,7 +5040,7 @@ end)
 
 ## Checks
 
-- EditMode `ModBattleSyncDuelTests`, `SharedBattleDuelTests`, `StartCodecDuelTests` (API 71, lane mp-duel-engine): the
+- EditMode `ModBattleSyncDuelTests`, `SharedBattleDuelTests`, `StartCodecDuelTests` (API 73, lane mp-duel-engine): the
   challenger's way from its party to the verdict and the accepter's from the Start; what is refused; every way out, with the
   player's save back byte for byte; the Start's bytes.
 - EditMode `ModdingTests` (`ModdingApi72Tests.cs`), `ReserveIdleTests`, `RemoteFigureTests`, `WalkModelTests` and

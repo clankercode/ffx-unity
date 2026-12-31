@@ -237,10 +237,39 @@ namespace FFXU.Tests
             Assert.That(Ask("bs.duel_party()"), Is.EqualTo("nil " + SharedBattle.NoDuels));
             _services.NoGame = true;
             Assert.That(Ask("bs.duel_supported()"), Is.EqualTo("false " + SharedBattle.NoGame));
-            Clean();
-            MakeFolder();
-            Load(Sam, ModHost.DuelApi - 1);
-            Assert.That(Lua.DoString("return bs.start_duel == nil and bs.duel_state == nil").Boolean, Is.True);
+        }
+
+        /// <summary>The duels are API 73's: 71 and 72 are other lanes', so a mod that asks for those is told of no duels.</summary>
+        [TestCase(72, false)]
+        [TestCase(73, true)]
+        public void TheDuelsAreApi73s(int api, bool there)
+        {
+            Assert.That(ModHost.DuelApi, Is.EqualTo(73));
+            Assert.That(ModManifest.CurrentApi, Is.GreaterThanOrEqualTo(73));
+            Load(Sam, api);
+            foreach (string call in new[] { "duel_supported", "duel_party", "duel_extract_team", "duel_playable", "duel_prepare_start", "start_duel", "duel_dropped",
+                "duel_left", "duel_forfeit", "duel_state" })
+                Assert.That(Lua.DoString("return type(bs." + call + ")").String, Is.EqualTo(there ? "function" : "nil"), call);
+            Lua.Globals["BODY"] = NetBytes.Text(StartCodec.Write(DuelSamples.Start(), out _));
+            Assert.That(Lua.DoString("return bs.read_start(BODY).opponent == " + (there ? "BLOCK" : "nil")).Boolean, Is.True, "read_start");
+            Runs();
+        }
+
+        /// <summary>A mod that gives up a duel its player has won already is told that it is decided.</summary>
+        [Test]
+        public void AWonDuelCannotBeGivenUp()
+        {
+            Load(Sam);
+            Lua.DoString("assert(bs.start_duel(assert(bs.duel_prepare_start(" + Plan + ")), " + Agreed + "))");
+            Fights();
+            Lua.DoString("told()");
+            Game.DuelDecides(PvpResult.AWins);
+            Assert.That(Ask("bs.duel_forfeit()"), Is.EqualTo("false the duel is decided"));
+            Assert.That(Lua.DoString("return told()").String, Is.EqualTo("a_wins a false"));
+            Assert.That(Ask("bs.duel_left(9)"), Is.EqualTo("false nil"));
+            Game.DuelEnds();
+            Home();
+            Assert.That(Lua.DoString("return told()").String.Split(','), Is.EquivalentTo(new[] { "ended", "restored" }));
         }
     }
 }

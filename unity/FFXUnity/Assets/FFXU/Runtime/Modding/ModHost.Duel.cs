@@ -1,4 +1,4 @@
-// FFXU (lane mp-duel-engine): duels for a mod: calls of ffxu.battle_sync, beside those of API 61 (ModHost.Api61.cs), for the mod
+// FFXU (lane mp-duel-engine): mod API 73, duels: calls of ffxu.battle_sync, beside those of API 61 (ModHost.Api61.cs), for the mod
 // that holds the shared battle. The mod has the way from a challenge to the Start (the multiplayer mod's lib/duels.lua) and the
 // messages; what is dangerous stays here: the player's save, the Start's save block and its random numbers.
 //
@@ -24,9 +24,8 @@ namespace FFXU.Modding
 {
     public sealed partial class ModHost
     {
-        /// <summary>The API from which a mod has the calls. No number of their own yet: the lane that wires the multiplayer mod to them
-        /// (2D-Flow) gives them one with <see cref="ModManifest.CurrentApi"/>.</summary>
-        internal const int DuelApi = 71;
+        /// <summary>The API from which a mod has the calls.</summary>
+        internal const int DuelApi = 73;
         private const string DuelNotOwnSave = "the live save is another player's";
 
         /// <summary>Adds the duel's calls to the <c>ffxu.battle_sync</c> table before it is sealed.</summary>

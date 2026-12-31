@@ -46,7 +46,8 @@ namespace FFXU.Modding
         // 71 B618 (mp-avatars-and-model-override: ffxu.field.override_leader_model, the story's people as members and figures;
         // owner, override and costumes in leader_model() for every mod from API 38 on).
         // 72 mp-full-avatar-roster (Yunalesca, Cid, Maester Kinoc and Botta as members and figures; 32 choices in a settings row).
-        public const int CurrentApi = 72;
+        // 73 mp-duel-engine (ffxu.battle_sync's duels: start_duel, the duel_* calls, the duel event, opponent in read_start).
+        public const int CurrentApi = 73;
         public const string FileName = "mod.toml", DefaultEntry = "main.lua";
         private static readonly Regex IdPattern = new Regex("^[a-z0-9][a-z0-9_-]{0,63}$", RegexOptions.CultureInvariant);
 
