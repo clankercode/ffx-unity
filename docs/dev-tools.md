@@ -2795,6 +2795,54 @@ is a FAIL. This can take a minute. The mod's copies are removed, on the box and 
 **A busy box.** While a player waits for a slot, memory or the x-boss hold, the output says `PairA waits on <box>: ...`;
 if the time runs out like that, the FAIL says so too.
 
+## Multiplayer against the other clients: `tools/tests/mp_vectors.sh`, `mp_cross_smoke.sh`
+
+Two commands that hold FFXU's multiplayer to the desktop mod, the relay and the web client. The other projects stay
+where they are: variables or options name their folders, and nothing of them is copied here. The web client is AGPL,
+so it only runs as a program of its own (`tools/tests/mp_cross_peer.mjs`, Node 22 or later). Every relay is on
+127.0.0.1.
+
+```
+export FFXU_TEST_RELAY_BIN=FILE     # ffx-multiplayer-server
+export FFXU_TEST_WEB_MP_DIR=DIR     # the web client's ffx-mp folder, the one with session.mjs
+tools/tests/mp_vectors.sh --desktop-docs DIR --relay-docs DIR --mapmark FILE --require-all
+tools/tests/mp_cross_smoke.sh                # two web peers: room, Poses, marks, chat, a duel up to both Readies
+tools/tests/mp_cross_smoke.sh --with-ffxu    # one live FFXU, and the web client in its room (options as for mp-pair.sh)
+tools/tests/mp_cross_smoke.sh --web-host     # the web client makes a room (`code=ABCD`) and waits for an FFXU player
+tools/tests/mp_cross_smoke.sh --relay-only   # only the relay, for `tools/mp-pair.sh --relay URL`
+tools/tests/test_mp_cross.sh                 # their own tests: no Unity, relay or web client needed
+```
+
+**The vector gate** runs the EditMode tests that read published vectors, and the Rust ones for the state hash. Each
+skips itself without its file; the gate prints for every variable how many of its tests passed, failed and were skipped,
+and each skip with its reason. `mp_vectors.sh --help` lists the variables, and `--judge RESULTS.xml` reads an earlier run.
+
+With `--require-all` a skip is a FAIL, and so is a test that is gone, renamed or new. The table `reads` in the script says
+which tests each variable is for, as patterns, and how many each pattern has to find; every pattern is judged on its own,
+so other tests of the same variable do not hide a missing one. (`rust_tests` is the number of the Rust ones.) Whoever
+adds, renames or removes such a test changes the table too: `test_mp_cross.sh` compares it with the test sources, and
+fails for a test class that reads one of the variables and is not in it. One skip is excused, because a recording holds a
+player's save: that of the recording's own test (`MultiplayerFiendsTests`), and only when its reason is that
+`FFXU_TEST_FIENDS_RECORDING` is unset. With `--filter` the table stays the same, so `--require-all` then needs a filter
+that selects all of it.
+
+**Stopping them.** Ctrl-C, TERM and HUP end what either script started before it goes, and it exits 130, 143 or 129.
+`mp_vectors.sh` ends its relay, the editor and cargo, each by its PID: TERM, then KILL after 10 s. Only Unity's licence
+client stays, since the other editors on the machine share it. `mp_cross_smoke.sh --with-ffxu` passes a TERM on to
+`tools/mp-pair.sh` and waits while that ends the player on its box (up to a minute). A KILL of the script itself cannot
+be caught, and leaves them running.
+
+**The codec cross-check** (`MultiplayerCrossCodecTests`, part of the gate) sends what the mod's Lua writes in FFXU's
+own MoonSharp to the web client's codecs and back, and the other way round: Pose, marks, fiends, scenes, shared
+battles, Overdrives, duels, and the battle Start. It also asks both sides who may command whom, and which reels they
+read. The rules that are known to differ are in its list `Known`, by name: a new difference fails, and so does one that
+is gone, until its line is taken out of the list. Nothing else has to change with it.
+
+**`--with-ffxu`** is `tools/mp-pair.sh --bot` with the web client in the bot's place, so its PASS means the same.
+After it every relay of the player's is judged: one that the web client's own reader drops is a FAIL. `--web-host
+--duel accept` (the default) answers a challenge, picks, sends records and says Ready; `--duel challenge` challenges
+whoever joins.
+
 ## Atel scripts viewer & live debugger
 
 The Atel script viewer and live debugger (`~` › **Atel scripts**, dev builds only; lanes B68 & B73, `unity/FFXUnity/Assets/FFXU/Runtime/Debug/AtelView/README.md`) shows the running room's (or battle's) Atel script, live VM workers, story-progress / storage-0 write watches, and opcode-`0x40` instruction breakpoints:

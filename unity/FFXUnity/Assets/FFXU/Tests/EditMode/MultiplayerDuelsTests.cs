@@ -36,7 +36,7 @@ namespace FFXU.Tests
         private static string Bundled => Path.Combine(Application.streamingAssetsPath, "mods");
 
         /// <summary>A mod host with the mod's libraries in the mod's sandbox, and <paramref name="main"/> in place of its main.lua.</summary>
-        private static ModHost Sandbox(string dir, string main)
+        internal static ModHost Sandbox(string dir, string main)
         {
             string folder = Path.Combine(dir, "mods", Id);
             Directory.CreateDirectory(Path.Combine(folder, "lib"));
