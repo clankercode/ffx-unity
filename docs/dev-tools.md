@@ -2463,7 +2463,10 @@ before the check fails. The walk choices are Yuna, Auron, Rikku (FFX-2 thief wit
   stick dead zone keeps the leader standing) and `--walk-rest=S` stands S seconds after each direction,
   so one run gives idle, walk or run clips from the front and back. The room jump is asked again for up to 10 s while
   the game turns it down (a room still settling), and again (up to 4 times) when a queued jump has not left the room
-  8 s later (the airship cabin's script sometimes drops it).
+  8 s later (the airship cabin's script sometimes drops it). It turns random battles off first (B616).
+  `--walk-cam=train` (B616) follows her from the side, low, with the floor behind her in the picture, and takes
+  `wall-up|right|down|left.png` at the end of each stand (`side`, `behind`, `front` as in `hair`):
+  `--devsave=107 --mods --walk-jump=258,2 --walk-cam=train --walk-rest=2.5` is the sloped floor of `omeg00`.
 - `hair` (lane B534; e.g. developer save 54 with `--walk-jump=242,0`, Macalania woods, and `--camera=third`): for
   each choice in `--walk-choices=A,B` (default `yuna,story`) and game speed in `--walk-speeds=` (default `0.5,1,2`),
   walks 3 s and stands 1.5 s at 60 fps, then logs over the hanging hair strands per drawn frame the game time step, tip
