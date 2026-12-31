@@ -271,6 +271,23 @@ pub unsafe extern "C" fn ffxu_classic_motion_clip(name: *const c_char, motion: u
     })
 }
 
+/// Motion `motion` of character `owner` on the bones of `model`, which borrows its motions (`n175` stands in
+/// `k004`'s `0x1001`): the bytes of [`ffxu_classic_motion_clip`], a pose for each bone of `model` in its own
+/// order. 0 and an empty buffer also when `model` borrows nothing of `owner`'s.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_classic_motion_clip_for(
+    model: *const c_char,
+    owner: *const c_char,
+    motion: u32,
+    out: *mut Buf,
+) -> i32 {
+    boundary(0, || unsafe {
+        let (Ok(model), Ok(owner)) = (string(model), string(owner)) else { return archive_bytes(out, Vec::new()) };
+        let clip = u16::try_from(motion).ok().and_then(|m| classic().motion_clip_for(model, owner, m));
+        archive_bytes(out, clip.unwrap_or_default())
+    })
+}
+
 /// Lane B252: model `name`'s battle idle motion number (`c001` gives `0x109e`, `s002` `0x1001`) from its
 /// `.chr` ([`ffx_import::chars::battle_idle_in`]); -1 when the archive is closed, the name unknown, or the
 /// model names no idle of its own.
@@ -968,6 +985,16 @@ mod tests {
             assert!(frames > 4 && bones > 30 && (fps - 30.0).abs() < 1.0);
             assert_eq!(raw.len(), 12 + frames * bones * 10 * 4);
         }
+        // a shared skeleton's motion on a model that borrows it: Botta's 70 bones in k004's stand, which has 68
+        let bones_of = |model: &std::ffi::CStr, owner: &std::ffi::CStr, motion| {
+            let mut buf = Buf::default();
+            let ok = unsafe { ffxu_classic_motion_clip_for(model.as_ptr(), owner.as_ptr(), motion, &raw mut buf) };
+            assert_eq!(ok, i32::from(buf.len > 0), "{model:?} {owner:?} {motion:#x}");
+            (ok == 1).then(|| unsafe { std::slice::from_raw_parts(buf.ptr, buf.len as usize) }[4..8].to_vec())
+        };
+        assert_eq!(bones_of(c"n175", c"k004", 0x1001), Some(70u32.to_le_bytes().to_vec()));
+        assert_eq!(bones_of(c"n175", c"k505", 0x1004), None);
+        assert_eq!(bones_of(c"n175", c"k004", 0x1_1001), None);
         // Lane B252: every party model's battle idle read from its .chr is the one B145 found live
         for (name, motion) in [
             (c"c001", 0x109e),
@@ -1037,6 +1064,12 @@ mod tests {
             assert_eq!(ffxu_classic_motion_clip(c"c001".as_ptr(), u32::MAX, &raw mut buf), 0);
             assert_eq!(ffxu_classic_motion_clip(c"".as_ptr(), 0x1000, &raw mut buf), 0);
             assert_eq!(ffxu_classic_motion_clip(c"no-such-model".as_ptr(), 0x1000, &raw mut buf), 0);
+            assert_eq!(ffxu_classic_motion_clip_for(std::ptr::null(), c"k004".as_ptr(), 0x1001, &raw mut buf), 0);
+            assert_eq!(ffxu_classic_motion_clip_for(c"n175".as_ptr(), std::ptr::null(), 0x1001, &raw mut buf), 0);
+            assert_eq!(buf.len, 0);
+            assert_eq!(ffxu_classic_motion_clip_for(c"n175".as_ptr(), c"k004".as_ptr(), 0x1001, null_mut()), 0);
+            assert_eq!(ffxu_classic_motion_clip_for(c"n175".as_ptr(), c"k004".as_ptr(), u32::MAX, &raw mut buf), 0);
+            assert_eq!(ffxu_classic_motion_clip_for(c"".as_ptr(), c"".as_ptr(), 0x1001, &raw mut buf), 0);
             assert_eq!(ffxu_classic_battle_idle(std::ptr::null()), -1);
             assert_eq!(ffxu_classic_battle_idle(c"".as_ptr()), -1);
             assert_eq!(ffxu_classic_battle_idle(c"no-such-model".as_ptr()), -1);
