@@ -150,7 +150,6 @@ namespace FFXU.Tests
             Assert.That(data[0].z, Is.EqualTo(1), "the small ring's own line, from the dot's edge on");
         }
 
-        /// <summary>A coral dot is a creature's in the legend; on the dark bar only a rim around it shows the ping's dark outline.</summary>
         /// <summary>Lane B617: the player's arrow is drawn over a ping it stands on, so that ping's ring comes out from under it.</summary>
         [TestCase(1f)]
         [TestCase(1.28f)]
@@ -158,9 +157,8 @@ namespace FFXU.Tests
         {
             float arrow = MapMarkers.Radius(MarkerKind.Player) * size * MapMarkers.Reach(MarkerKind.Player);
             float dot = MapMarkers.Radius(MarkerKind.Ping) * size;
-            const float widest = 2.05f; // MapMarkers.shader, shape 6
-            Assert.That(MapMarkers.PingRing(dot) * widest, Is.LessThan(arrow), "its usual ring would be hidden");
-            Assert.That(MapMarkers.PingRing(dot, 0, arrow) * widest, Is.GreaterThan(arrow * 1.1f));
+            Assert.That(MapMarkers.PingRing(dot) * WidestRing, Is.LessThan(arrow), "its usual ring would be hidden");
+            Assert.That(MapMarkers.PingRing(dot, 0, arrow) * WidestRing, Is.GreaterThan(arrow * 1.1f));
             Assert.That(MapMarkers.PingRing(dot, arrow + 1, arrow), Is.EqualTo(MapMarkers.PingRing(dot)), "beside the arrow it is as small as ever");
         }
 
@@ -174,6 +172,156 @@ namespace FFXU.Tests
             Assert.That(MapMarkers.Standing(Mark(MarkerKind.Waypoint), at, 9, true), Is.EqualTo(at), "on the rim the pointer says where");
         }
 
+        // ---- a ping under a player's arrow (lane B617) -------------------------------------------------------------
+
+        /// <summary>The minimap's own marker pass (<c>MapView.Mark</c>) over the markers given here, one pixel a unit
+        /// from its middle, and the quads it drew, the lowest first.</summary>
+        private sealed class Minimap : IMapMarkerSource, IDisposable
+        {
+            public const float Unit = 1.28f; // pixels a UI unit, as in the report
+            private const System.Reflection.BindingFlags Any = System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic
+                | System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Static;
+            private readonly MapView _previous = MapView.Instance;
+            private readonly GameObject _go = new GameObject("Marks on the minimap test");
+            private readonly MapRenderer _renderer = new MapRenderer();
+            private readonly MapView _view;
+            private MapMarker[] _markers = Array.Empty<MapMarker>();
+
+            public Minimap()
+            {
+                _view = _go.AddComponent<MapView>();
+                typeof(MapView).GetField("_renderer", Any).SetValue(_view, _renderer);
+                MapMarkers.Register(this);
+            }
+
+            public void Collect(MapMarkerList markers) { foreach (var m in _markers) markers.Add(m); }
+
+            public List<(int Shape, float Radius, Vector2 At, Color32 Colour)> Draw(params MapMarker[] markers)
+            {
+                _markers = markers;
+                var frame = new MapFrame
+                { Pose = new MapPose(Vector3.zero, 0, 90, MapPose.DistanceForRadius(112, 30), 30), Width = 224, Height = 224, Extent = 900 };
+                _view.Mark(GameStateView.ActorFrameList.Empty, frame, new MapSettings(), Unit, 0);
+                var mesh = _renderer.Markers;
+                mesh.Upload();
+                var data = new List<Vector4>();
+                mesh.Mesh.GetUVs(1, data);
+                var corners = mesh.Mesh.vertices;
+                var colours = mesh.Mesh.colors32;
+                var quads = new List<(int, float, Vector2, Color32)>();
+                for (int v = 0; v < mesh.Count * 4; v += 4)
+                    quads.Add(((int)data[v].x, data[v].y, (corners[v] + corners[v + 2]) * .5f, colours[v]));
+                return quads;
+            }
+
+            public void Dispose()
+            {
+                MapMarkers.Unregister(this);
+                _renderer.Dispose();
+                // Awake may have made this the instance, and OnDestroy does not run on every edit-mode teardown
+                typeof(MapView).GetProperty("Instance", Any).SetValue(null, _previous);
+                UnityEngine.Object.DestroyImmediate(_go);
+            }
+        }
+
+        private static MapMarker Mark(MarkerKind look, float facing, float x) => new MapMarker
+        {
+            Icon = MarkerKind.Mod, Look = look, Facing = facing, Size = 1, Colour = MapMarkers.ModColour(look), Layer = 3, Pinned = true,
+            OverFog = true, Pulses = look == MarkerKind.Ping, Position = new Vector3(x, 0, 0)
+        };
+
+        /// <summary>Where the one quad of that shape and icon is in what was drawn.</summary>
+        private static int Find(List<(int Shape, float Radius, Vector2 At, Color32 Colour)> drawn, int shape, MarkerKind look)
+        {
+            var c = MapMarkers.ModColour(look);
+            bool Same((int Shape, float Radius, Vector2 At, Color32 Colour) q) =>
+                q.Shape == shape && (q.Colour.r, q.Colour.g, q.Colour.b) == (c.r, c.g, c.b);
+            Assert.That(drawn.FindAll(Same).Count, Is.EqualTo(1), $"one {look} of shape {shape}");
+            return drawn.FindIndex(Same);
+        }
+
+        private const float WidestRing = 2.05f; // MapMarkers.shader, shape 6: the ring's last radius, in its own radii
+
+        /// <summary>A teammate pings where they stand, so everybody else sees it under the teammate's own
+        /// arrow.</summary>
+        [TestCase(1.5f, 60f, TestName = "ATeammatesPingIsSeenByItsRing_UnderTheirArrow")]
+        [TestCase(float.NaN, 60f, TestName = "ATeammatesPingIsSeenByItsRing_UnderTheirRingWithoutAHeading")]
+        [TestCase(1.5f, 500f, TestName = "ATeammatesPingIsSeenByItsRing_UnderTheirArrowOnTheRim")]
+        public void ATeammatesPingIsSeenByItsRing(float heading, float x)
+        {
+            using var map = new Minimap();
+            var them = Mark(MarkerKind.OtherPlayer, heading, x);
+            foreach (bool pingFirst in new[] { false, true })
+            {
+                var ping = Mark(MarkerKind.Ping, float.NaN, x);
+                var me = MapMarker.Of(MarkerKind.Player, Vector3.zero);
+                var drawn = pingFirst ? map.Draw(me, ping, them) : map.Draw(me, them, ping);
+                var arrow = drawn[Find(drawn, MapMarkers.ShapeOf(them), MarkerKind.OtherPlayer)];
+                var ring = drawn[Find(drawn, MapMarkers.PulseShape, MarkerKind.Ping)];
+                var dot = drawn[Find(drawn, MapMarkers.Shape(MarkerKind.Ping), MarkerKind.Ping)];
+                float reach = arrow.Radius * MapMarkers.ReachOf(them), off = Vector2.Distance(arrow.At, ring.At);
+                Assert.That(off, Is.LessThan(reach / 2), "the arrow is over the ping");
+                Assert.That(off + ring.Radius * WidestRing, Is.GreaterThan(reach * 1.1f), $"out from under it, the ping first: {pingFirst}");
+                Assert.That(ring.Radius, Is.EqualTo(MapMarkers.PingRing(dot.Radius, off, reach)).Within(.01f), "by the rule of our own arrow");
+            }
+        }
+
+        [Test]
+        public void APingBesideATeammateKeepsItsSmallRing()
+        {
+            using var map = new Minimap();
+            var drawn = map.Draw(MapMarker.Of(MarkerKind.Player, Vector3.zero), Mark(MarkerKind.OtherPlayer, 1, 60), Mark(MarkerKind.Ping, float.NaN, 72));
+            float dot = drawn[Find(drawn, MapMarkers.Shape(MarkerKind.Ping), MarkerKind.Ping)].Radius;
+            Assert.That(drawn[Find(drawn, MapMarkers.PulseShape, MarkerKind.Ping)].Radius, Is.EqualTo(MapMarkers.PingRing(dot)).Within(.001f));
+        }
+
+        /// <summary>The marks come in another order when they are drawn again after a battle, or when the teammate
+        /// appears late.</summary>
+        [Test]
+        public void ATeammatesArrowIsOverTheirPingWhicheverWasAddedFirst()
+        {
+            using var map = new Minimap();
+            var me = MapMarker.Of(MarkerKind.Player, Vector3.zero);
+            var them = Mark(MarkerKind.OtherPlayer, 1.5f, 60);
+            var ping = Mark(MarkerKind.Ping, float.NaN, 60);
+            var arrowFirst = map.Draw(me, them, ping);
+            var pingFirst = map.Draw(me, ping, them);
+            foreach (var drawn in new[] { arrowFirst, pingFirst })
+            {
+                int ring = Find(drawn, MapMarkers.PulseShape, MarkerKind.Ping), dot = Find(drawn, MapMarkers.Shape(MarkerKind.Ping), MarkerKind.Ping);
+                int arrow = Find(drawn, MapMarkers.Shape(MarkerKind.OtherPlayer), MarkerKind.OtherPlayer);
+                Assert.That(new[] { ring, dot, arrow }, Is.Ordered.Ascending, $"ring, dot, arrow; the ping first: {drawn == pingFirst}");
+                Assert.That(arrow, Is.LessThan(drawn.Count - 1), "and our own arrow over them all");
+                Assert.That(drawn[drawn.Count - 1].Colour, Is.EqualTo(me.Colour));
+            }
+            Assert.That(pingFirst, Is.EqualTo(arrowFirst), "the same picture");
+        }
+
+        /// <summary>Close to our own arrow a teammate's is drawn at 70%: the ring fits the arrow as it is drawn, and
+        /// the larger of the two when both lie on the ping.</summary>
+        [TestCase(25f, false)]
+        [TestCase(0f, true)]
+        public void ATeammatesPingCloseToUsHasTheRingOfTheArrowOverIt(float x, bool underOurs)
+        {
+            using var map = new Minimap();
+            var me = MapMarker.Of(MarkerKind.Player, Vector3.zero);
+            var them = Mark(MarkerKind.OtherPlayer, 1.5f, x);
+            var ping = Mark(MarkerKind.Ping, float.NaN, x);
+            foreach (bool pingFirst in new[] { false, true })
+            {
+                var drawn = pingFirst ? map.Draw(me, ping, them) : map.Draw(me, them, ping);
+                float arrow = drawn[Find(drawn, MapMarkers.Shape(MarkerKind.OtherPlayer), MarkerKind.OtherPlayer)].Radius;
+                Assert.That(arrow, Is.EqualTo(MapMarkers.Radius(MarkerKind.OtherPlayer) * Minimap.Unit * .7f).Within(.001f), "smaller beside us");
+                float reach = underOurs ? MapMarkers.Radius(MarkerKind.Player) * Minimap.Unit * MapMarkers.Reach(MarkerKind.Player)
+                    : arrow * MapMarkers.Reach(MarkerKind.OtherPlayer);
+                float dot = drawn[Find(drawn, MapMarkers.Shape(MarkerKind.Ping), MarkerKind.Ping)].Radius;
+                float ring = drawn[Find(drawn, MapMarkers.PulseShape, MarkerKind.Ping)].Radius;
+                Assert.That(ring, Is.EqualTo(MapMarkers.PingRing(dot, 0, reach)).Within(.01f), $"the ping first: {pingFirst}");
+                Assert.That(ring * WidestRing, Is.GreaterThan(reach * 1.1f));
+            }
+        }
+
+        /// <summary>A coral dot is a creature's in the legend; on the dark bar only a rim around it shows the ping's dark outline.</summary>
         [Test]
         public void ThePingsLegendIconIsNotACreaturesDot()
         {

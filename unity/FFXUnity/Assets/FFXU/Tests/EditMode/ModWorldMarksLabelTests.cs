@@ -277,6 +277,48 @@ namespace FFXU.Tests
             Assert.That(At(2).yMax, Is.EqualTo(At(0).yMax).Within(.2f), "one that is clear of them is not moved");
         }
 
+        /// <summary>Lane B617: a label that would only be raised into the HUD is not drawn; the one it stood on stays,
+        /// and it comes back over its own point when that one goes.</summary>
+        [Test]
+        public void ALabelRaisedIntoTheHudIsNotDrawn()
+        {
+            using var panel = new BattleMenuListFitTests.LayoutHost();
+            var host = new ModHost(null, new ModState(), null, () => 0);
+            using var view = new ModWorldLabelsView(host);
+            var waypoint = Label("Your waypoint");
+            host.WorldLabels.Add(waypoint); host.WorldLabels.Add(Label("Your ping")); host.WorldLabels.Add(Label("Lulu", x: .2f));
+            var size = new Vector2(1280, 720);
+            var hud = Nothing;
+            void Frame() { panel.LayoutAt(1280, 720, 1); view.Draw(1, 1, p => p, size, hud, hud.Length); }
+            Rect At(int i)
+            {
+                var root = view.LayerForTest[i];
+                return new Rect(root.style.translate.value.x.value, root.style.translate.value.y.value, root.layout.width, root.layout.height);
+            }
+            view.Draw(1, 1, p => p, size, hud, 0);
+            panel.Root.Add(view.LayerForTest);
+            Frame(); Frame(); Frame();
+            Assert.That(view.TextsForTest(), Is.EqualTo(new[] { "Your waypoint", "Your ping", "Lulu" }));
+            Rect low = At(0), raised = At(1);
+            Assert.That(raised.yMax, Is.LessThan(low.yMin), "raised over the first");
+
+            // a part of the HUD that the raised label lies half in, well clear of the first one
+            hud = new[] { new HudKeepOut(new Rect(raised.x - 20, raised.yMin - 60, raised.width + 40, 60 + raised.height * .5f), HudAvoidDir.Down) };
+            Assert.That(low.yMin - hud[0].Bounds.yMax, Is.GreaterThan(ModWorldLabelRules.HudHysteresis));
+            for (int frame = 0; frame < 10; frame++)
+            {
+                Frame();
+                Assert.That(view.TextsForTest(), Is.EqualTo(new[] { "Your waypoint", "Lulu" }), $"frame {frame}");
+                Assert.That(view.ShownLabels, Is.EqualTo(2));
+                Assert.That(view.LayerForTest[1].style.visibility.value, Is.EqualTo(Visibility.Hidden));
+                Assert.That(At(0), Is.EqualTo(low), "the first does not move");
+            }
+
+            host.WorldLabels.Remove(waypoint);
+            Frame();
+            Assert.That(view.TextsForTest(), Is.EqualTo(new[] { "Your ping", "Lulu" }), "nothing raises it now");
+        }
+
         /// <summary>A label moves nearly every frame: its element says so, or each move lays its vertices out again.</summary>
         [Test]
         public void ALabelsElementIsMadeToMove()
