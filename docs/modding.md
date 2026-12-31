@@ -405,7 +405,7 @@ is empty. `ffxu.state.enemies` (API 2) lists the same tables, enemies only.
 | `index` | the battle's index: 0..17 the party (Tidus 0; aeons included), 20.. the enemies |
 | `name` | as the battle shows it (fiends that share a name get A, B, C: "Sinscale A") |
 | `letter` | that letter alone (`"A"`, `"B"`, ...), or `""` |
-| `enemy`, `revealed` | an enemy; its HP shown by Sensor or Scan (party members are always revealed) |
+| `enemy`, `revealed` | an enemy; its HP shown by Sensor or Scan (party members are always revealed). In a duel the other team's characters are enemies too: indices below 20, always revealed, no `monster_id` |
 | `targetable` | while a target is being picked: the open command can aim at it (the game's live target list); otherwise alive only once the battle is already active (false during the opening), so it is not a general aimable flag |
 | `hp`, `max_hp`, `mp`, `max_mp` | the live values; nil for an enemy not revealed |
 | `ctb`, `dead`, `haste`, `slow` | its turn counter and statuses |
@@ -422,7 +422,7 @@ is empty. `ffxu.state.enemies` (API 2) lists the same tables, enemies only.
 
 | Event | Arguments | When |
 | --- | --- | --- |
-| `battle_end` | seconds, `"won"`, `"fled"` or `"lost"` | API 2's event adds the result (API 1 handlers still get seconds alone): won when the results showed or every enemy seen fell (dead, at 0 HP, or gone from the battle before it ended), lost when the whole party fell, else fled |
+| `battle_end` | seconds, `"won"`, `"fled"` or `"lost"` | API 2's event adds the result (API 1 handlers still get seconds alone): won when the results showed or every enemy seen fell (dead, at 0 HP, or gone from the battle before it ended), lost when the whole party fell, else fled. A duel's is the player's own: won or lost, and fled for a draw or one called off |
 | `turn` | battler index, name | a battler's turn begins (its command window, or its action) |
 | `damage` | battler index, amount, kind | a damage number appears: `"hp"`, `"heal"`, `"mp"`, `"miss"`, `"immune"`, `"overkill"` (once per number shown; none for a number the last battle left listed, and none in a battle's first 30 game updates, which is one second of the game's at every speed) |
 | `room_enter` | map id, entrance, place name | a room has loaded (with `map_loaded`) |

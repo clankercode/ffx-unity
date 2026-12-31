@@ -118,7 +118,9 @@ namespace FFXU.Runtime.UI.Battle
         /// What stands behind a party member, and behind a fiend until its own colours are known (linear values). A
         /// fiend's backdrop then turns away from its colours (<see cref="Contrast"/>): a purple one on purple is lost.
         /// </summary>
-        private static readonly Color PartyBack = new(.016f, .060f, .078f, 1), FoeBack = new(.012f, .011f, .014f, 1);
+        private static readonly Color PartyBack = new(.016f, .060f, .078f, 1), FoeBack = new(.012f, .011f, .014f, 1),
+            // behind a duel's opponents: the turn row's own foe colour (.ctb-foe .ctb-disc, #2b1128), linear
+            RivalBack = new(.024f, .0056f, .021f, 1);
         private readonly Cell[] _cells = new Cell[Cells];
         private readonly List<DrawList> _lists = new();
         private readonly List<Material> _materials = new();
@@ -417,7 +419,15 @@ namespace FFXU.Runtime.UI.Battle
         }
         internal RectInt Slot(int cell) => new RectInt(_cells[cell].At.x, _cells[cell].At.y, _big, _big);
         /// <summary>For the checks: what stands behind a slot's battler (linear).</summary>
-        internal Color Backdrop(int cell) => _cells[cell].Battler >= BattleHudView.FirstMonster ? _cells[cell].Back : PartyBack;
+        internal Color Backdrop(int cell) => BackOf(_cells[cell].Battler, _cells[cell].Back);
+
+        /// <summary>
+        /// What stands behind <paramref name="battler"/> (linear): a fiend's own colour, <paramref name="toned"/> for its
+        /// contrast; one colour for the player's side, and one for the opponents in a duel. Those are people, framed and lit
+        /// as the party is.
+        /// </summary>
+        internal static Color BackOf(int battler, Color toned) =>
+            battler >= BattleHudView.FirstMonster ? toned : BattleSides.IsFoeOfViewer(battler) ? RivalBack : PartyBack;
         /// <summary>For the checks: fiends' slots in use whose backdrop has not yet settled on its contrast.</summary>
         internal int Toning
         {
@@ -806,8 +816,8 @@ namespace FFXU.Runtime.UI.Battle
             _canvasMsaa = Mathf.Max(1, _canvas.antiAliasing);
         }
 
-        /// <summary>Where the party and the fiends stand (the middle of each side's standing battlers).</summary>
-        private void Sides(Snapshot s, BattleView v)
+        /// <summary>Where the player's side and its foes stand (the middle of each side's standing battlers).</summary>
+        internal void Sides(Snapshot s, BattleView v)
         {
             _partyAt = _foesAt = Vector3.zero; _partyCount = _foeCount = 0;
             for (int i = 0; i < v.BattlerCount; i++)
@@ -817,7 +827,7 @@ namespace FFXU.Runtime.UI.Battle
                 foreach (var other in s.Actors)
                 {
                     if (other.Slot != o.Slot || !PortraitVisible(o, other, s.Effects.Magic)) continue;
-                    if (o.Monster) { _foesAt += GameStateView.FieldPoint(other.Position); _foeCount++; }
+                    if (o.IsFoe) { _foesAt += GameStateView.FieldPoint(other.Position); _foeCount++; }
                     else { _partyAt += GameStateView.FieldPoint(other.Position); _partyCount++; }
                     break;
                 }
@@ -1275,7 +1285,7 @@ namespace FFXU.Runtime.UI.Battle
             cmd.EnableScissorRect(slotRect);
             if (isMonster) Tone(cmd, ref c, cell, now);
             SetStudioLight(cmd, isMonster ? c.Lift : 1f);
-            cmd.ClearRenderTarget(true, true, PortraitOutlineMask.BackdropClearColor(isMonster ? c.Back : PartyBack));
+            cmd.ClearRenderTarget(true, true, PortraitOutlineMask.BackdropClearColor(Backdrop(cell)));
             var globals = OffscreenCameraGlobals.Perspective(view, projection, eye, near, far,
                 _canvas!.width, _canvas.height, _canvasMsaa);
             OffscreenCameraGlobals.Apply(cmd, in globals, SystemInfo.graphicsUVStartsAtTop);
@@ -2163,10 +2173,11 @@ namespace FFXU.Runtime.UI.Battle
         }
 
         /// <summary>Its opponents' side (so it is seen from the front), turned a little to one side, from a little above.</summary>
-        private Vector3 Facing(BattlerInfo b, Vector3 root)
+        internal Vector3 Facing(BattlerInfo b, Vector3 root)
         {
-            int others = b.Monster ? _partyCount : _foeCount;
-            Vector3 flat = others > 0 ? (b.Monster ? _partyAt : _foesAt) / others - root : Ui.Camera != null ? Ui.Camera.transform.position - root : Vector3.forward;
+            bool foe = b.IsFoe;
+            int others = foe ? _partyCount : _foeCount;
+            Vector3 flat = others > 0 ? (foe ? _partyAt : _foesAt) / others - root : Ui.Camera != null ? Ui.Camera.transform.position - root : Vector3.forward;
             return FromSide(flat);
         }
 
