@@ -4041,7 +4041,8 @@ its place. Rows of `ffxu.map_markers.list()` also have `heading`, `over_fog` and
 
 - A mod may hold 32 labels over every room; one more gives `false, why`, and so does a label without `room` while no room is
   known. All of a mod's labels go when it stops.
-- A label gets smaller with the distance, down to a readable size. Walls do not hide it.
+- A label gets smaller with the distance, down to a readable size. Walls do not hide it. Labels that would lie on one
+  another (two of one spot) stand over one another, the older one lowest.
 - Labels are hidden in battles and their results, under menus, the room map, movies and save screens, and while a room
   loads; in a cutscene or a talk they fade out, and when a room fades in from black they come up with the picture. They are drawn under the game's own windows, take no clicks, and one that
   would lie over the minimap, another part of the HUD, a mod's HUD group or its anchored window is not drawn until it is clear.

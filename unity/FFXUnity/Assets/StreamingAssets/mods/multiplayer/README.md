@@ -68,7 +68,7 @@ What is sent, in a room this version plays in and while the link is up:
 ## Marks: arrows, pings and waypoints
 
 - **Arrows**: everybody drawn as a figure in your room is an arrow on the minimap too, in their colour.
-- **Ping** (`,`): marks the spot 30 units ahead of you for 8 seconds. One every 2 seconds.
+- **Ping** (`,`): marks the spot you stand on for 8 seconds. One every 2 seconds.
 - **Waypoint** (`;`): stands where you stand until you press the key within 20 units of it. Who joins later sees it too.
 - When another mod has those keys, `9` and `0` are asked for; a toast names the keys in the first room you join.
 - Channel 6, 23 bytes a mark. It carries no text: the label is the member's name. Of the others' pings one a member in

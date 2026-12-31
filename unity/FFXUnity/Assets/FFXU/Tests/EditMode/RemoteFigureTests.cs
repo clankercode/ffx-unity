@@ -443,6 +443,25 @@ public sealed class RemoteFigureTests
         Assert.That(RemoteFigureStage.Covered(new Rect(980f, 100f, 60f, 20f), hud), Is.True);
     }
 
+    /// <summary>Lane B617, report 2026-12-31: a figure close to the camera had its name over 200 pixels above its hair, the
+    /// world unit left free for the step's bob. It hangs a few panel units over the hair, however near the figure is.</summary>
+    [TestCase(8f)]
+    [TestCase(20f)]
+    [TestCase(57f)]
+    [TestCase(400f)]
+    public void ATagHangsCloseOverTheHairHoweverNearTheFigureIs(float depth)
+    {
+        const float h = 1356f / (0.68f * 1356f / 720f); // the report's window in panel units
+        float unit = h / 2f / Mathf.Tan(0.5418937f / 2f) / depth; // a world unit there
+        var hair = new Vector2(500f, 300f);
+        var lifted = hair + new Vector2(-0.1f, -1f) * unit;
+        var over = RemoteFigureStage.TagOver(hair, lifted);
+        Assert.That(hair.y - over.y, Is.InRange(0f, RemoteFigureStage.TagGapMost + 1e-3f));
+        Assert.That(hair.y - over.y, Is.GreaterThan(Mathf.Min(unit, RemoteFigureStage.TagGapMost) * 0.99f), "and never on it");
+        if (unit <= RemoteFigureStage.TagGapMost) Assert.That(over, Is.EqualTo(lifted), "far away as before");
+        else Assert.That((over.x - hair.x) / (over.y - hair.y), Is.EqualTo(0.1f).Within(1e-3f), "on the line up from the head");
+    }
+
     // ---- the tags of figures standing together -------------------------------------------------------------------------
 
     private static RemoteFigureTag Tag(float x, float y, float width, float depth) =>

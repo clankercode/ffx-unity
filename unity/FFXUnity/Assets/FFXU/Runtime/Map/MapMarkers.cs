@@ -240,11 +240,21 @@ namespace FFXU.Runtime.RoomMap
         /// as the radius <see cref="PulseShape"/> takes (that shape's widest ring is 2.05 radii, half its line more).</summary>
         internal static float PingRing(float dot) => (dot * 1.26f + 1) * 1.5f / 2.25f;
 
-        /// <summary>Adds that ring around a ping whose dot is <paramref name="dot"/> pixels in radius, half as strong as the dot.</summary>
-        internal static void AddPingRing(MarkerMesh mesh, Vector2 at, float dot, Color32 colour, float alpha, float phase)
+        /// <summary>The same for a ping <paramref name="distance"/> pixels from the player's own arrow, which reaches
+        /// <paramref name="arrow"/> pixels and is drawn over it: under the arrow the ring is large enough to come out from under it,
+        /// and shrinks to its usual size as the player walks off (lane B617).</summary>
+        internal static float PingRing(float dot, float distance, float arrow)
+        {
+            float usual = PingRing(dot);
+            // that shape's widest ring is 2.05 radii: a good third past the arrow's point
+            return Mathf.Lerp(Mathf.Max(usual, arrow * 1.35f / 2.05f), usual, distance / Mathf.Max(arrow, 1e-3f));
+        }
+
+        /// <summary>Adds a ping's ring of that radius (<see cref="PingRing(float)"/>), half as strong as the dot.</summary>
+        internal static void AddPingRing(MarkerMesh mesh, Vector2 at, float ring, Color32 colour, float alpha, float phase)
         {
             colour.a = (byte)(255 * alpha * .5f);
-            mesh.Add(at, Vector2.up, PulseShape, PingRing(dot), colour, 1, phase);
+            mesh.Add(at, Vector2.up, PulseShape, ring, colour, 1, phase);
         }
 
         /// <summary>Where in its spread (0..1) a mod ping's ring is: stepped at 30 a second, so the map's picture, which is drawn again
@@ -264,6 +274,11 @@ namespace FFXU.Runtime.RoomMap
 
         /// <summary>How far the waypoint pin's tip is below its middle, in radii (MapMarkers.shader): the tip stands on the spot.</summary>
         internal const float PinTip = 1.15f;
+
+        /// <summary>Where the middle of a marker's shape goes for its spot <paramref name="at"/> on the picture (y up): on the spot, but
+        /// for a waypoint's pin, which stands with its tip there. On the rim the pointer beside it says where.</summary>
+        internal static Vector2 Standing(in MapMarker m, Vector2 at, float radius, bool onRim) =>
+            LookOf(m) == MarkerKind.Waypoint && !onRim ? new Vector2(at.x, at.y + radius * PinTip) : at;
 
         /// <summary>
         /// The way a marker that faces <paramref name="facing"/> (the game's yaw, radians) points on the picture, a unit vector with y up:

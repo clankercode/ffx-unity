@@ -140,7 +140,7 @@ namespace FFXU.Tests
             float dot = MapMarkers.Radius(MarkerKind.Ping) * size;
             using var mesh = new MarkerMesh();
             mesh.Clear();
-            MapMarkers.AddPingRing(mesh, Vector2.zero, dot, MapMarkers.ModColour(MarkerKind.Ping), 1, .5f);
+            MapMarkers.AddPingRing(mesh, Vector2.zero, MapMarkers.PingRing(dot), MapMarkers.ModColour(MarkerKind.Ping), 1, .5f);
             mesh.Upload();
             var data = new List<Vector4>();
             mesh.Mesh.GetUVs(1, data);
@@ -151,6 +151,29 @@ namespace FFXU.Tests
         }
 
         /// <summary>A coral dot is a creature's in the legend; on the dark bar only a rim around it shows the ping's dark outline.</summary>
+        /// <summary>Lane B617: the player's arrow is drawn over a ping it stands on, so that ping's ring comes out from under it.</summary>
+        [TestCase(1f)]
+        [TestCase(1.28f)]
+        public void APingUnderTheOwnArrowIsSeenByItsRing(float size)
+        {
+            float arrow = MapMarkers.Radius(MarkerKind.Player) * size * MapMarkers.Reach(MarkerKind.Player);
+            float dot = MapMarkers.Radius(MarkerKind.Ping) * size;
+            const float widest = 2.05f; // MapMarkers.shader, shape 6
+            Assert.That(MapMarkers.PingRing(dot) * widest, Is.LessThan(arrow), "its usual ring would be hidden");
+            Assert.That(MapMarkers.PingRing(dot, 0, arrow) * widest, Is.GreaterThan(arrow * 1.1f));
+            Assert.That(MapMarkers.PingRing(dot, arrow + 1, arrow), Is.EqualTo(MapMarkers.PingRing(dot)), "beside the arrow it is as small as ever");
+        }
+
+        [Test]
+        public void OnlyAWaypointsPinStandsOverItsSpot()
+        {
+            var at = new Vector2(30, -12);
+            foreach (var look in new[] { MarkerKind.OtherPlayer, MarkerKind.Ping, MarkerKind.Mod })
+                Assert.That(MapMarkers.Standing(Mark(look), at, 9, false), Is.EqualTo(at), look.ToString());
+            Assert.That(Vector2.Distance(MapMarkers.Standing(Mark(MarkerKind.Waypoint), at, 9, false), at + new Vector2(0, 9 * MapMarkers.PinTip)), Is.LessThan(1e-4f), "its tip on the spot");
+            Assert.That(MapMarkers.Standing(Mark(MarkerKind.Waypoint), at, 9, true), Is.EqualTo(at), "on the rim the pointer says where");
+        }
+
         [Test]
         public void ThePingsLegendIconIsNotACreaturesDot()
         {

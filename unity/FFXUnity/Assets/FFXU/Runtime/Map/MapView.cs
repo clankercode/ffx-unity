@@ -1461,7 +1461,7 @@ namespace FFXU.Runtime.RoomMap
                     if (pinned) how |= MapMarkers.OnRim;
                 }
                 // lane B602: a waypoint's pin stands with its tip on the spot (on the rim the pointer says where)
-                if (MapMarkers.LookOf(m) == MarkerKind.Waypoint && (how & MapMarkers.OnRim) == 0) at.y += r * MapMarkers.PinTip;
+                at = MapMarkers.Standing(m, at, r, (how & MapMarkers.OnRim) != 0);
                 if (m.Layer != 1 && !MapMarkers.StandsStill(m)) how |= MapMarkers.Thing;
                 if (MapMarkers.IsGround(m.Icon)) how |= MapMarkers.Ground;
                 if (m.Icon == MarkerKind.Player && _playerMarker < 0) _playerMarker = i;
@@ -1492,8 +1492,11 @@ namespace FFXU.Runtime.RoomMap
                     _radius[i] *= peer; _extent[i] *= peer;
                 }
                 if (!m.Pulses) continue;
-                float dot = _radius[i] * ((_how[i] & MapMarkers.OnRim) != 0 ? .82f : 1);
-                MapMarkers.AddPingRing(mesh, _at[i], dot, m.Colour, _alpha[i], pingPhase);
+                bool onRim = (_how[i] & MapMarkers.OnRim) != 0;
+                float ring = own && !onRim
+                    ? MapMarkers.PingRing(_radius[i], Vector2.Distance(_at[i], _at[_playerMarker]), _extent[_playerMarker])
+                    : MapMarkers.PingRing(_radius[i] * (onRim ? .82f : 1));
+                MapMarkers.AddPingRing(mesh, _at[i], ring, m.Colour, _alpha[i], pingPhase);
             }
             for (int layer = 0; layer <= 4; layer++)
                 for (int i = 0; i < _list.Count; i++)

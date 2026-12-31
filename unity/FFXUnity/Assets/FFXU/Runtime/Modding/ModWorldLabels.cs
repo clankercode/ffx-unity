@@ -103,6 +103,8 @@ namespace FFXU.Modding
         public const float SmallestScale = .6f;
         /// <summary>How far over its point a label's lower edge is, in panel units at full size.</summary>
         public const float Lift = 6;
+        /// <summary>Free panel units between two labels that stand over one another.</summary>
+        public const float StackGap = 2;
         /// <summary>How much further from the HUD a hidden label must be to come back than a shown one to stay.</summary>
         public const float HudHysteresis = 4;
         /// <summary>A cutscene fades the labels out, and control given back fades them in, over this many seconds.</summary>
@@ -148,10 +150,31 @@ namespace FFXU.Modding
             if (!(viewport.z > 0) || !(viewport.x >= 0 && viewport.x <= 1 && viewport.y >= 0 && viewport.y <= 1)) return false;
             float w = size.x * scale, h = size.y * scale;
             at = new Rect(viewport.x * layer.x - w * .5f, (1 - viewport.y) * layer.y - Lift * scale - h, w, h);
+            return ClearOfHud(at, keepOuts, count, clear);
+        }
+
+        /// <summary>Whether a label at <paramref name="at"/> is at least <paramref name="clear"/> from every part of the HUD.</summary>
+        internal static bool ClearOfHud(Rect at, HudKeepOut[] keepOuts, int count, float clear)
+        {
             var kept = new Rect(at.x - clear, at.y - clear, at.width + clear * 2, at.height + clear * 2);
             for (int i = 0; i < count; i++)
                 if (keepOuts[i].IsValid && keepOuts[i].Bounds.Overlaps(kept)) return false;
             return true;
+        }
+
+        /// <summary>
+        /// Lane B617: <paramref name="at"/>, raised over the labels drawn before it that it would lie on (a ping on a waypoint is on the
+        /// same spot). Only ever straight up, so it stays over its own point and passes each of them once.
+        /// </summary>
+        internal static Rect Stacked(Rect at, List<Rect> drawn)
+        {
+            for (int i = 0; i < drawn.Count; i++)
+            {
+                if (!at.Overlaps(drawn[i])) continue;
+                at.y = drawn[i].yMin - StackGap - at.height;
+                i = -1; // higher up it may lie on one it was clear of
+            }
+            return at;
         }
     }
 }

@@ -109,6 +109,19 @@ namespace FFXU.Tests
             Assert.That(half.center.x, Is.EqualTo(500).Within(.01f));
         }
 
+        /// <summary>Lane B617: the label's place in the window's pixels does not depend on the UI scale (the report ran at 0.68).</summary>
+        [TestCase(.68f)]
+        [TestCase(.8f)]
+        [TestCase(1.3f)]
+        public void ALabelIsOverTheSamePixelAtEveryUiScale(float panel)
+        {
+            var window = new Vector2(2629, 1356);
+            float unit = panel * window.y / 720;
+            Assert.That(ModWorldLabelRules.TryPlace(new Vector3(.398f, .496f, 91), new Vector2(80, 20), 1, window / unit, Nothing, 0, out var at), Is.True);
+            Assert.That(at.center.x * unit, Is.EqualTo(.398f * window.x).Within(.1f));
+            Assert.That((at.yMax + ModWorldLabelRules.Lift) * unit, Is.EqualTo((1 - .496f) * window.y).Within(.1f));
+        }
+
         [TestCase(.5f, .5f, -1f, TestName = "BehindTheCamera")]
         [TestCase(-.01f, .5f, 100f, TestName = "OffTheLeft")]
         [TestCase(1.01f, .5f, 100f, TestName = "OffTheRight")]
@@ -236,6 +249,32 @@ namespace FFXU.Tests
             host.WorldLabels.Remove(first);
             Frame();
             Assert.That(view.TextsForTest(), Is.EqualTo(new[] { "Wakka 99" }), "it keeps its element when one before it goes");
+        }
+
+        /// <summary>Lane B617: a ping on one's own waypoint: both labels stand over the spot and can be read, the later one on top.</summary>
+        [TestCase(.5f)]
+        [TestCase(.505f)]
+        public void LabelsOfOneSpotStandOverOneAnother(float x)
+        {
+            using var panel = new BattleMenuListFitTests.LayoutHost();
+            var host = new ModHost(null, new ModState(), null, () => 0);
+            using var view = new ModWorldLabelsView(host);
+            host.WorldLabels.Add(Label("Your waypoint")); host.WorldLabels.Add(Label("Your ping", x: x)); host.WorldLabels.Add(Label("Lulu", x: .2f));
+            var size = new Vector2(1280, 720);
+            view.Draw(1, 1, p => p, size, Nothing, 0);
+            panel.Root.Add(view.LayerForTest);
+            for (int i = 0; i < 3; i++) { panel.LayoutAt(1280, 720, 1); view.Draw(1, 1, p => p, size, Nothing, 0); }
+            Rect At(int i)
+            {
+                var root = view.LayerForTest[i];
+                return new Rect(root.style.translate.value.x.value, root.style.translate.value.y.value, root.layout.width, root.layout.height);
+            }
+            Assert.That(view.ShownLabels, Is.EqualTo(3));
+            Assert.That(At(0).yMax, Is.EqualTo(360 - ModWorldLabelRules.Lift).Within(.2f), "the first stays just over the spot");
+            Assert.That(At(1).Overlaps(At(0)), Is.False, At(0) + " " + At(1));
+            Assert.That(At(1).center.x, Is.EqualTo(x * size.x).Within(.2f), "over its own point, never beside it");
+            Assert.That(At(0).yMin - At(1).yMax, Is.InRange(0f, 4f), "right on top of the first");
+            Assert.That(At(2).yMax, Is.EqualTo(At(0).yMax).Within(.2f), "one that is clear of them is not moved");
         }
 
         /// <summary>A label moves nearly every frame: its element says so, or each move lays its vertices out again.</summary>
