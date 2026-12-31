@@ -2432,8 +2432,8 @@ and checks:
   one. Numbers and rows are written for a battle's first 60 updates, then every 4th while a number is on screen, and
   the last in-battle numbers are repeated at `battle_end`. Off, no string is built.
 
-`--selftest-walk-model=walk|cutscene|wall|hair|event|census|sphere|rooms --devsave=N --mods --assume-focus [--walk-shots=DIR] [--walk-cost=S]
-[--walk-jump=MAP,ENTRANCE]` (lane B483) copies the bundled `walk-model` mod (mod API 38) with `enabled = true` into the
+`--selftest-walk-model=walk|cutscene|wall|hair|event|census|sphere|rooms|people --devsave=N --mods --assume-focus [--walk-shots=DIR] [--walk-cost=S]
+[--walk-jump=MAP,ENTRANCE]` (lane B483) copies the bundled `walk-model` mod with `enabled = true` into the
 run's own `<data>/selftest-walk-*` folders and picks its *Walking as* row the way Settings › Mods does. Pictures go to
 `<data>/walk-shots` unless `--walk-shots` says otherwise. Each choice logs what drives each of the walker's cloth surfaces
 (`cloth: [sub N …]`), and a picture that reads back black (mean luma < 5) is retaken every 15 frames for up to 5 s
@@ -2531,12 +2531,24 @@ before the check fails. The walk choices are Yuna, Auron, Rikku (FFX-2 thief wit
   That walk cannot be driven today (2026-12-20: 15 click walks and 15 stick pushes, no room change in 60 s, the
   same without the walker; the exit's event-line trigger is one-way, B579), so the example ends `walk-exit 204:
   room 327 did not change in 60 s` and fails; the warp `--walk-rooms="204,0"` is the evidence until it can.
+- `people` (lane mp-full-avatar-roster; a save with control in an open room, e.g. 7): each of `--walk-choices=A,B` (default
+  `yunalesca,cid,kinoc,botta,jecht,braska`) as the leader and, 9 units beside them, as another player's figure that gets
+  the leader's own way as poses, standing, walking and running in Classic and in Remastered. Three pictures a move from the
+  front quarter, `LOOK-CHOICE-MOVE-N.png`, and a log line for each body: its lowest and highest point over its ground and
+  how deep a point is under the floor below it, measured on the drawn mesh as posed. Fails on a body that is not drawn, is
+  more than 1.8 units under the floor (2.6 for Braska), floats over 3.5, or is under 13 or over 32 high, and on a walk that
+  runs or a run that walks. Measured on save 7's beach: 1.62 at most (Yunalesca's figure, walking), and Braska 2.13. His wide
+  hem goes 2.1 into the slope where he stands, though it is over the ground at his feet; and as the Classic leader, walking
+  and running in Tidus's motion, it hangs 1.9 to 2.1 under the ground at his feet, which is the pose and not the slope. A
+  twisted body can pass all that: look at the pictures.
 
 Lane B514 also changed what the walker does, with switches for before pictures:
 - **Own moves.** A walker of another character plays that character's own field set (idle, walk, run and the turns,
   `WalkModel.MoveSets`, read from each model's move table), mapped from the leader's move with the leader's timing:
   Yuna takes her Via Purifico set. A character without a set keeps the leader's retargeted motion.
-  `--no-walk-own-moves` keeps the leader's motion for every walker.
+  `--no-walk-own-moves` keeps the leader's motion for every walker. Classic always keeps it; there the bones only the
+  walker has (Yunalesca's hair) take their own battle idle or stand for the people of the story whose motions are a shared
+  skeleton's (`WalkModel.OwnRestInClassic`).
 - **Cloth braked against the body.** A draped cloth link's damper brakes it against the motion of the point it hangs
   from, with a small air drag (`ClothChains.AirDrag`), not against its whole world speed; a running or wall-blocked body
   no longer flings the train out flat. `--no-body-damping` brakes against the air as before (the wall before picture).
@@ -2760,14 +2772,17 @@ tools/tests/mp_pair_tests.sh        # its own tests: no player, box or relay nee
 
 **What runs.** Players start hidden through `tools/xleft.sh`, each with its own data folder, `--allow-network-mods` and
 `--net-relay`. The mod is off by default, so each player gets a copy, switched on, with a driver at its end that calls
-what the window's buttons call (nobody clicks). `lib/pair.lua` in the copy counts the poses each figure takes.
+what the window's buttons call (nobody clicks). `lib/pair.lua` in the copy counts the poses each figure takes, and the
+driver those that the mod reads of each member it has where the player is.
 
 **PASS (exit 0)** means that all of these were seen; **FAIL (exit 1)** names the first that was not, and why the run
 ended (a process that went, the mod's own error, the time):
 
 - each player is in the field, connected, and in the room;
 - `--bot`: the bot joined; at least three of the player's Poses reached it, all of them whole, naming the player's room,
-  with `caps` 0 and nothing in `caps2` but 0x20 (visible fiends); the player has the bot in its room and shows its figure;
+  with `caps` 0 and nothing in `caps2` but 0x20 (visible fiends); the player has the bot in its room, sees it where it
+  stands and reads its Poses. A figure is asked for only of a bot whose Poses name a model. `ffxmp-bot`'s name none, which
+  is "Ring only" to every client, so nobody is drawn for it and none is asked for;
 - `--two`: both are in the same room, each has the other in it, and each shows the other's figure;
 - `--coop` and `--fiends`: both may share battles, both played PairA's battle to its end, and every hash that they compared
   was equal.
@@ -2777,7 +2792,8 @@ look at the picture: use `--shot` for that. While the mod has no figures, that s
 `PASS (without figures: ...)`.
 
 With `--two` both players start on the same save, so they stand on the same spot and nobody walks: a figure of the same
-character is hidden in the player's own body, and only its name tag tells in the picture. Walking is seen with `--bot`.
+character is hidden in the player's own body, and only its name tag tells in the picture. A figure that walks is seen with
+the web client as the bot (`mp_cross_smoke.sh --with-ffxu`, below).
 
 **The shared battle** is begun by PairA's mod (`ffxu.battle_sync.begin`): a random battle of the nearest room that has any.
 Confirm is pressed in both games every 2 s, which picks the first command there is and ends the screens after the battle.
@@ -2841,7 +2857,8 @@ battles, Overdrives, duels, and the battle Start. It also asks both sides who ma
 read. The rules that are known to differ are in its list `Known`, by name: a new difference fails, and so does one that
 is gone, until its line is taken out of the list. Nothing else has to change with it.
 
-**`--with-ffxu`** is `tools/mp-pair.sh --bot` with the web client in the bot's place, so its PASS means the same.
+**`--with-ffxu`** is `tools/mp-pair.sh --bot` with the web client in the bot's place, so its PASS means the same, and more:
+the web peer walks as Yuna (`--model 2` of `mp_cross_peer.mjs`), so the player has to show its figure too.
 After it every relay of the player's is judged: one that the web client's own reader drops is a FAIL. `--web-host
 --duel accept` (the default) answers a challenge, picks, sends records and says Ready; `--duel challenge` challenges
 whoever joins.

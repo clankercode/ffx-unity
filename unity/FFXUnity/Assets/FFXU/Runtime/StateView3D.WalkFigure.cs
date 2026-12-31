@@ -21,6 +21,8 @@ namespace FFXU.Runtime
         /// <summary>What was shown last frame: 0 the leader's retargeted motion, else the own motion number (-1: nothing).</summary>
         public int Source = -1;
         public string SourceModel = "";
+        /// <summary>The move <see cref="Source"/> was shown for, where the caller says it (<see cref="Show"/>).</summary>
+        public WalkModel.Move SourceMove;
         public bool HasLast, Fading;
         public double FadeStart;
         public float FadeSeconds;
@@ -80,11 +82,13 @@ namespace FFXU.Runtime
 
         /// <summary>
         /// What is shown this frame. A change of source fades from the last shown pose over
-        /// <paramref name="fadeSeconds"/> of game time; a cut or a first frame snaps.
+        /// <paramref name="fadeSeconds"/> of game time; a cut or a first frame snaps. <paramref name="move"/>: for a clip timed
+        /// by the leader's motion, whose move that is. Another move is a change too: who has no run plays the one clip for both
+        /// (Yunalesca), and the leader's run does not begin where the walk was.
         /// </summary>
-        public void Show(int source, string sourceModel, bool cut, double drawnTime, float fadeSeconds)
+        public void Show(int source, string sourceModel, bool cut, double drawnTime, float fadeSeconds, WalkModel.Move move = WalkModel.Move.None)
         {
-            bool changed = source != Source || !string.Equals(sourceModel, SourceModel, System.StringComparison.Ordinal);
+            bool changed = source != Source || move != SourceMove || !string.Equals(sourceModel, SourceModel, System.StringComparison.Ordinal);
             if (changed)
             {
                 if (HasLast && !cut && Source >= 0)
@@ -99,6 +103,7 @@ namespace FFXU.Runtime
                 else Fading = false;
                 Source = source;
                 SourceModel = sourceModel;
+                SourceMove = move;
             }
             else if (cut) Fading = false;
         }

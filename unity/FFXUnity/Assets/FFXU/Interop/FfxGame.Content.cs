@@ -51,6 +51,22 @@ namespace FFXU.Interop
             catch (EntryPointNotFoundException) { _motionClipMissing = true; return Array.Empty<byte>(); }
         }
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        private static extern int ffxu_classic_motion_clip_for([MarshalAs(UnmanagedType.LPUTF8Str)] string model,
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string owner, uint motion, out NativeMethods.Buffer bytes);
+        private static bool _motionClipForMissing;
+        /// <summary>
+        /// <see cref="ClassicMotionClip"/> of <paramref name="owner"/> for the bones of <paramref name="model"/>, which borrows
+        /// its motions (<c>n175</c> those of <c>k004</c>): a pose for each bone of the model in its own order, as its
+        /// <c>.chr</c> says which channel moves which. Empty also when the model borrows nothing of the owner's, and with an
+        /// older library: the owner's own order would twist a model that numbers its bones otherwise.
+        /// </summary>
+        public static byte[] ClassicMotionClipFor(string model, string owner, int motion)
+        {
+            if (_motionClipForMissing || motion < 0 || string.IsNullOrEmpty(model) || string.IsNullOrEmpty(owner)) return Array.Empty<byte>();
+            try { return Bytes(ffxu_classic_motion_clip_for(model, owner, (uint)motion, out var bytes), bytes); }
+            catch (EntryPointNotFoundException) { _motionClipForMissing = true; return Array.Empty<byte>(); }
+        }
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         private static extern int ffxu_classic_has_x2_archive();
         private static bool _hasX2ArchiveMissing;
         /// <summary>

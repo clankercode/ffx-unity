@@ -1,4 +1,4 @@
--- FFXU's own Lua mod (API 71): multiplayer over an ffx-multiplayer relay: the lobby, presence, pings and waypoints, and chat.
+-- FFXU's own Lua mod (API 72): multiplayer over an ffx-multiplayer relay: the lobby, presence, pings and waypoints, and chat.
 -- This file joins the parts: the link (ffxu.net), the messages (lib/proto), the room (lib/room, lib/handover,
 -- lib/ffxu_announce), where the players are (lib/pose), their figures (lib/avatars), the names of their places (lib/place),
 -- the marks on the map (lib/marks), the shared battles (lib/battle and what it asks for) and the window (lib/lobby). Nothing connects before the player presses Connect.
@@ -980,8 +980,12 @@ local function presence(now, work, most_work)
   whereabouts:tick(now, at, n)
   if not claimed then claim() end
   local key = avatars:ours(lobby.avatar)
-  if key ~= avatars.worn and key ~= 0 then avatars:wear(key) end
-  sender:tick(now, ffxu.state, lobby:typing(now) or chat_ui.writing and chat_ui:typing(now), key)
+  if key ~= avatars.worn then
+    if lobby.avatar == Avatars.RING then avatars:wear(nil) -- (nobody sees a figure of us: we look as we do alone)
+    elseif key and key ~= 0 then avatars:wear(key) end
+  end
+  -- (0 would take our figure from the others: Auto waits until it is known whom it gives us)
+  if key then sender:tick(now, ffxu.state, lobby:typing(now) or chat_ui.writing and chat_ui:typing(now), key) end
   return work
 end
 

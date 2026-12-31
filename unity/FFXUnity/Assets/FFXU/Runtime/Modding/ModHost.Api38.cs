@@ -100,7 +100,7 @@ namespace FFXU.Modding
             m.Budget.Charge(4);
             string fn = FieldFn + ".set_leader_model";
             var (id, outfit) = LeaderArguments(a, fn);
-            if (WalkModel.TrySet(id, outfit, m.Id, out string error, partyOnly: m.Manifest.Api < 71)) return DynValue.True;
+            if (WalkModel.TrySet(id, outfit, m.Id, out string error, KnownMembers(m))) return DynValue.True;
             return DynValue.NewTuple(DynValue.False, DynValue.NewString($"{fn}: {error}"));
         }
 
@@ -118,15 +118,15 @@ namespace FFXU.Modding
 
         /// <summary>
         /// Read-only rows <c>{ id, name, outfits = { { id, name, needs_x2 } } }</c> of the members a mod may choose,
-        /// in the party's order (Tidus first: the story's leader). From API 71 on the people of the story come after them,
-        /// and every row has the <c>model_id</c> the multiplayer mods know the character by.
+        /// in the party's order (Tidus first: the story's leader). From API 71 on people of the story come after them
+        /// (<see cref="KnownMembers"/>), and every row has the <c>model_id</c> the multiplayer mods know the character by.
         /// </summary>
         private DynValue LeaderMembersCall(Mod m)
         {
             m.Budget.Charge(8);
             var all = new Table(m.Script);
             bool people = m.Manifest.Api >= 71;
-            for (int i = 0; i < (people ? WalkModel.Members.Length : WalkModel.PartyMembers); i++)
+            for (int i = 0, known = KnownMembers(m); i < known; i++)
             {
                 var member = WalkModel.Members[i];
                 var row = new Table(m.Script);

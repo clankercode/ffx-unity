@@ -169,6 +169,39 @@ public sealed class WalkModelFigurePoseTests
         }
     }
 
+    /// <summary>Yunalesca has one clip for the leader's walk and run. His run begins at a time of its own, so her pose jumps in the
+    /// clip there: it is faded like a change of clip. A figure whose clip simply goes on (no move given) is not.</summary>
+    [Test]
+    public void AnotherMoveInTheSameClipFadesToo()
+    {
+        var a = new GameObject("walk-is-run");
+        try
+        {
+            var pose = ReserveIdleTests.OwnTrackRig(a, out var drv, out _, out _, out _);
+            var st = new WalkFigurePose();
+            var inst = new ClassicLibrary.Instance(a);
+            var clip = Moving(40f);
+            void Frame(double t, WalkModel.Move move, bool cut = false)
+            {
+                st.Bind(inst, drv.BoneCount);
+                st.Show(0x100d, "n248", cut, t, 0.2f, move);
+                pose.Evaluate(clip, 0f, drv);
+                st.Finish(drv, t);
+            }
+            Frame(0.0, WalkModel.Move.Walk);
+            Frame(0.1, WalkModel.Move.Walk);
+            Assert.That(st.Fading, Is.False, "the walk goes on");
+            Frame(0.2, WalkModel.Move.Run);
+            Assert.That(st.Fading, Is.True, "the run begins");
+            Frame(0.3, WalkModel.Move.Run);
+            Frame(0.5, WalkModel.Move.Run);
+            Assert.That(st.Fading, Is.False, "and is there");
+            Frame(0.6, WalkModel.Move.Walk, cut: true);
+            Assert.That(st.Fading, Is.False, "a cut snaps");
+        }
+        finally { UnityEngine.Object.DestroyImmediate(a); }
+    }
+
     [Test]
     public void AnotherInstanceOrADropStartsWithoutAFade()
     {

@@ -14,6 +14,8 @@ namespace FFXU.Modding
     public sealed partial class ModHost
     {
         public const int MaxHudGroups = 24, MaxHudBars = 32, MaxHudPlates = 32, MaxHudTexts = 64, MaxHudFloats = 64, MaxHudFloatsPerMod = 16, MaxModSettings = 32;
+        /// <summary>The most choices a <c>ffxu.ui.settings</c> row keeps, and below API 72, where the rest go without a word.</summary>
+        public const int MaxChoices = 32, MaxChoicesBefore72 = 16;
 
         public sealed partial class Mod
         {
@@ -625,7 +627,10 @@ namespace FFXU.Modding
                     if (ch.Type != DataType.Table || ch.Table.Length == 0)
                         throw new ScriptRuntimeException($"ffxu.ui.settings: choice '{key}' needs a choices table");
                     var lbls = rt.Get("labels");
-                    for (int k = 1; k <= ch.Table.Length && k <= 16; k++)
+                    int most = m.Manifest.Api >= 72 ? MaxChoices : MaxChoicesBefore72, kept = Math.Min(ch.Table.Length, most);
+                    if (kept < ch.Table.Length && m.Manifest.Api >= 72)
+                        _services.Log(m.Id, $"ffxu.ui.settings: choice '{key}': " + CutNote(ch.Table.Length - kept, "choice", "a row keeps its first " + most), true);
+                    for (int k = 1; k <= kept; k++)
                     {
                         string v = Clip(OneLine(ch.Table.Get(k).ToPrintString()), 48);
                         def.Choices.Add(v);
