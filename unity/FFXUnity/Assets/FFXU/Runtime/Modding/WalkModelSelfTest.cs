@@ -526,6 +526,8 @@ namespace FFXU.Modding
                 SelfTestInput.TapIfIdle(host, 0x3d, 3);
                 for (double until = Time.realtimeSinceStartupAsDouble + .6; Time.realtimeSinceStartupAsDouble < until;) yield return null;
             }
+            if (host.View.Current is { } on && on.Boosters.Encounters != 0)
+                Debug.LogWarning($"ffx selftest walk-model: wall: F3 did not turn random battles off in 8 tries (encounter booster {on.Boosters.Encounters}); a battle may end the walk");
             // --walk-cam as in hair mode, and "train": from the side, low, with the floor in the picture
             string cam = (GameSettings.Arg("walk-cam") ?? "").ToLowerInvariant();
             Vector3 camFwd = Vector3.zero;
@@ -588,6 +590,7 @@ namespace FFXU.Modding
                     Application.targetFrameRate = prevCap;
                     QualitySettings.vSyncCount = prevVsync;
                 }
+                if (cam.Length > 0 && StateView3D.Instance is { } cw) { cw.CloseUp = null; cw.CloseUpFov = 30f; }
             }
             if (clip != null)
             {
