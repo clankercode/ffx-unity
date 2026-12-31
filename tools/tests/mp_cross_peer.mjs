@@ -481,7 +481,7 @@ function codecs(lib) {
       },
       write: p => p.key ? null : C.encodePose(p, { model: p.model, gait: p.gait, capabilities: p.caps, capabilities2: p.caps2 }),
       samples: [
-        { tick: 1, room: 133, x: 1.5, y: -2.25, z: 99999, facing: -3.140625, speed: 120.5, anim: 3, state: 5, model: 0x2001, gait: 60, caps: 0x46, caps2: 0x48 },
+        { tick: 1, room: 133, x: 1.5, y: -2.25, z: 99999, facing: -3.140625, speed: 120.5, anim: 3, state: 5, model: 0x20f8, gait: 60, caps: 0x46, caps2: 0x48 },
         { tick: 0xffffffff, room: 65535, x: 0, y: 0, z: 0, facing: 0, speed: 0, anim: 0, state: 0, model: 0, gait: -1, caps: 0, caps2: 0 },
         { tick: 2, room: 7, x: -1, y: 0.5, z: 3, facing: 1, speed: 2000, anim: 0, state: 64, model: 1, gait: 200, caps: 0x80, caps2: 0 },
       ],
@@ -549,7 +549,7 @@ function codecs(lib) {
       samples: [
         { kind: 'ready', battle: 0xffffffff }, { kind: 'go', battle: 1 }, { kind: 'hash', battle: 7, turn: 300, hash: 0xdeadbeef },
         { kind: 'end', battle: 7, result: 1, hash: 0x80000000 }, { kind: 'dropped', battle: 7, reason: 9, detail: 0 }, { kind: 'seat', battle: 7, from: 12, to: 34 },
-        { kind: 'command', battle: 7, turn: 1, actor: 0, block: command(0, 1), gil: 0 }, { kind: 'command', battle: 7, turn: 65536, actor: 0x14, block: command(0x14, 3), gil: -2147483648 },
+        { kind: 'command', battle: 7, turn: 1, actor: 0, block: command(0, 1), gil: 0 }, { kind: 'command', battle: 7, turn: 65536, actor: 0x14, block: command(0x14, 3), gil: -2147483647 },
       ],
     },
     limit: {

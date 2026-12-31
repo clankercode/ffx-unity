@@ -30,15 +30,17 @@ gives 2 "is no program" "$v" --relay-bin "$t/relay"
 gives 2 "has no start-vectors.json" env FFXU_MP_VECTORS="$t" "$v"
 
 # ---- the vector gate: its verdict -------------------------------------------------------------------------------------
-all=(ModNetTransportTests.ARelay ModNetSessionTests.EveryVectorOfTheRelaysFileThatIsTheClientsHolds
+all=(ModNetTransportTests.TestRelayAnswers ModNetSessionTests.EveryVectorOfTheRelaysFileThatIsTheClientsHolds
     MultiplayerModTests.TheRelaysVectorsDecodeAndEncodeByteForByte MultiplayerDuelsTests.TheVectorsOfTheDraftGoTheSameWay
-    MultiplayerCoopTests.AVector MultiplayerBlitzTests.AVector StartCodecTests.EveryVectorReadsAndIsWrittenBackByteForByte
-    MultiplayerChatTests.AVector MultiplayerPresenceTests.AVector MultiplayerHandoverTests.AVector MultiplayerMarksTests.AVector
-    MultiplayerCrossCodecTests.WhatFfxuWrites)
+    MultiplayerCoopTests.TheHeadOfThePublishedStartsIsRead MultiplayerBlitzTests.TheNumbersOfTheVectorsAreOurs
+    StartCodecTests.EveryVectorReadsAndIsWrittenBackByteForByte MultiplayerChatTests.TheRelaysTextPolicyIsOurs
+    MultiplayerPresenceTests.TheRelaysPresenceVectorsDecode MultiplayerHandoverTests.EveryVectorCaseGoes
+    MultiplayerMarksTests.TheSharedMarkVectorsDecode MultiplayerCrossCodecTests.WhatFfxuWrites)
+recording=MultiplayerFiendsTests.TheDesktopModsOwnMessagesReadAndWriteByteForByte
 results() { # NAME=RESULT[:WHY]...: a results file in which every other test passed
     local name one result why
     echo '<test-run>'
-    for name in "${all[@]}" MultiplayerFiendsTests.Recording; do
+    for name in "${all[@]}" "$recording"; do
         result=Passed why=''
         for one in "$@"; do
             [[ ${one%%=*} == "$name" ]] || continue
@@ -51,24 +53,33 @@ results() { # NAME=RESULT[:WHY]...: a results file in which every other test pas
 }
 results > "$t/r.xml"
 gives 0 "13 passed, 0 failed, 0 skipped" "$v" --judge "$t/r.xml" --require-all
-results MultiplayerMarksTests.AVector=Skipped:unset > "$t/r.xml"
-gives 0 "Skipped: FFXU.Tests.MultiplayerMarksTests.AVector: unset" "$v" --judge "$t/r.xml"
+results MultiplayerMarksTests.TheSharedMarkVectorsDecode=Skipped:unset > "$t/r.xml"
+gives 0 "Skipped: FFXU.Tests.MultiplayerMarksTests.TheSharedMarkVectorsDecode: unset" "$v" --judge "$t/r.xml"
 gives 1 "FAIL: no test of FFXU_TEST_MAPMARK_VECTORS ran" "$v" --judge "$t/r.xml" --require-all
-results MultiplayerMarksTests.AVector=gone > "$t/r.xml"
+results MultiplayerMarksTests.TheSharedMarkVectorsDecode=gone > "$t/r.xml"
 gives 1 "FAIL: no test of FFXU_TEST_MAPMARK_VECTORS ran" "$v" --judge "$t/r.xml" --require-all
-results MultiplayerFiendsTests.Recording="Skipped:FFXU_TEST_FIENDS_RECORDING is unset" > "$t/r.xml"
+results "$recording"="Skipped:FFXU_TEST_FIENDS_RECORDING is unset" > "$t/r.xml"
 gives 0 "1 skipped" "$v" --judge "$t/r.xml" --require-all
-results MultiplayerFiendsTests.Recording="Skipped:another reason" > "$t/r.xml"
-gives 1 "Recording was skipped" "$v" --judge "$t/r.xml" --require-all
+results "$recording"="Skipped:another reason" > "$t/r.xml"
+gives 1 "ByteForByte was skipped" "$v" --judge "$t/r.xml" --require-all
 for result in Failed Inconclusive; do
-    results MultiplayerChatTests.AVector="$result:a byte" > "$t/r.xml"
-    gives 1 "$result: FFXU.Tests.MultiplayerChatTests.AVector: a byte" "$v" --judge "$t/r.xml"
+    results MultiplayerChatTests.TheRelaysTextPolicyIsOurs="$result:a byte" > "$t/r.xml"
+    gives 1 "$result: FFXU.Tests.MultiplayerChatTests.TheRelaysTextPolicyIsOurs: a byte" "$v" --judge "$t/r.xml"
 done
 echo '<test-run></test-run>' > "$t/r.xml"
 gives 1 "the filter found no test" "$v" --judge "$t/r.xml"
 echo '<test-run>' > "$t/r.xml"
 gives 1 "no whole EditMode results" "$v" --judge "$t/r.xml"
 gives 1 "no whole EditMode results" "$v" --judge "$t/none.xml"
+
+# every pattern of the gate still names a test of this checkout
+tests=$here/../../unity/FFXUnity/Assets/FFXU/Tests/EditMode
+while IFS= read -r read; do
+    name=${read#*=}; class=${name%%'[.]'*}; method=${name#*'[.]'}
+    if [[ -n $class ]]; then in=("$tests/$class.cs"); else in=("$tests"/M*Tests.cs); fi
+    grep -qE "public [A-Za-z<>]+ ${method:-[A-Z]}" "${in[@]}" || bad "no test is called $name (${read%%=*})"
+    passed=$((passed + 1))
+done < <(sed -nE "s/^    '(FFXU_[A-Z_]+=.*)'$/\1/p" "$v")
 
 # ---- the smoke: wrong use ---------------------------------------------------------------------------------------------
 s=$here/mp_cross_smoke.sh

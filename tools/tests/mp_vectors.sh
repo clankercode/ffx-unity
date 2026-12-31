@@ -16,18 +16,36 @@
 #   --fiends-recording FILE  FFXU_TEST_FIENDS_RECORDING, a relay's recording. It holds a player's save, so nobody has
 #                        to have one: --require-all does without it
 #   --require-all        any other skipped test is a FAIL, and so is a variable whose tests did not run
+#   --filter FILTER      other EditMode tests than those: 'Multiplayer|ModNet|StartCodec|SharedBattle' is all of the
+#                        multiplayer ones (well over half an hour)
 #   --no-native          leaves out the Rust tests that read FFXU_MP_VECTORS (the state hash, the monsters' stream)
 #
 # A variable that is set already wins over the folder. A file that is named and is not there is wrong use, no skip.
 # Exit: 0 PASS, 1 FAIL, 2 wrong use. The last run's results and logs: .scratch/mp-vectors/.
 set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
-usage() { sed -n '2,22p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '2,24p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 die() { printf 'mp_vectors: %s\n' "$*" >&2; exit 2; }
 
 files=(FFXU_TEST_RELAY_VECTORS FFXU_TEST_PVP_VECTORS FFXU_TEST_START_VECTORS FFXU_TEST_BLITZ_VECTORS FFXU_TEST_CHAT_VECTORS
     FFXU_TEST_PRESENCE_VECTORS FFXU_TEST_HANDOVER_VECTORS FFXU_TEST_MAPMARK_VECTORS FFXU_TEST_FIENDS_RECORDING)
-desktop='' relay_docs='' require=0 native=1 filter='Multiplayer|ModNet|StartCodec|SharedBattle' judge=''
+# The EditMode tests each variable is for, by name (a regular expression each). The run's filter is made of these, and so is
+# the verdict: a test that is renamed is missed under --require-all, and one that is new has to be named here.
+reads=(
+    'FFXU_TEST_RELAY_BIN=ModNetTransportTests[.]TestRelay'
+    'FFXU_TEST_RELAY_VECTORS=[.](EveryVectorOfTheRelaysFile|TheRelaysVectorsDecode)'
+    'FFXU_TEST_PVP_VECTORS=MultiplayerDuelsTests[.]TheVectorsOf'
+    'FFXU_TEST_START_VECTORS=MultiplayerCoopTests[.]TheHeadOfThePublishedStarts'
+    'FFXU_TEST_BLITZ_VECTORS=MultiplayerBlitzTests[.]The(VectorsOf|NumbersOfTheVectors)'
+    'FFXU_MP_VECTORS=StartCodecTests[.]EveryVectorReads'
+    'FFXU_TEST_CHAT_VECTORS=MultiplayerChatTests[.](TheRelaysChatVectors|TheLimitsAreTheRelays|TheRelaysTextPolicy|EveryPlaceIsInTheRegion)'
+    'FFXU_TEST_PRESENCE_VECTORS=MultiplayerPresenceTests[.]TheRelaysPresenceVectors'
+    'FFXU_TEST_HANDOVER_VECTORS=MultiplayerHandoverTests[.](TheJudgeAnswersEveryVector|EveryVectorCase)'
+    'FFXU_TEST_MAPMARK_VECTORS=MultiplayerMarksTests[.]TheSharedMarkVectors'
+    'FFXU_TEST_FIENDS_RECORDING=MultiplayerFiendsTests[.]TheDesktopModsOwnMessages'
+    'FFXU_TEST_WEB_MP_DIR=MultiplayerCrossCodecTests[.]'
+)
+desktop='' relay_docs='' require=0 native=1 judge='' filter=$(IFS='|'; echo "${reads[*]#*=}")
 while (( $# )); do
     case $1 in
         --require-all) require=1; shift; continue ;;
@@ -43,26 +61,13 @@ while (( $# )); do
     shift 2
 done
 
-# What an EditMode run checked: RESULTS.xml REQUIRE(0|1). A line per variable, then every skip and failure; exits 0 or 1.
+# What an EditMode run checked: RESULTS.xml REQUIRE(0|1) READS... A line per variable, then every skip and failure; exits 0 or 1.
 verdict() {
     python3 -I - "$@" <<'PY'
 import collections, re, sys
 import xml.etree.ElementTree as ET
 path, require = sys.argv[1], sys.argv[2] == "1"
-# The tests each variable is for, by name. One that is renamed is missed under --require-all: put its new name here.
-READS = {
-    "FFXU_TEST_RELAY_BIN": r"ModNetTransportTests\.",
-    "FFXU_TEST_RELAY_VECTORS": r"\.(EveryVectorOfTheRelaysFileThatIsTheClientsHolds|TheRelaysVectorsDecodeAndEncodeByteForByte)$",
-    "FFXU_TEST_PVP_VECTORS": r"MultiplayerDuelsTests\.TheVectorsOf",
-    "FFXU_TEST_START_VECTORS": r"MultiplayerCoopTests\..*Vector",
-    "FFXU_TEST_BLITZ_VECTORS": r"MultiplayerBlitzTests\..*Vector",
-    "FFXU_MP_VECTORS": r"StartCodecTests\.EveryVectorReadsAndIsWrittenBackByteForByte$",
-    "FFXU_TEST_CHAT_VECTORS": r"MultiplayerChatTests\..*Vector",
-    "FFXU_TEST_PRESENCE_VECTORS": r"MultiplayerPresenceTests\..*Vector",
-    "FFXU_TEST_HANDOVER_VECTORS": r"MultiplayerHandoverTests\..*Vector",
-    "FFXU_TEST_MAPMARK_VECTORS": r"MultiplayerMarksTests\..*Vector",
-    "FFXU_TEST_WEB_MP_DIR": r"MultiplayerCrossCodecTests\.",
-}
+READS = dict(read.split("=", 1) for read in sys.argv[3:])
 EXCUSED = "FFXU_TEST_FIENDS_RECORDING"
 try:
     run = ET.parse(path).getroot()
@@ -76,7 +81,7 @@ bad = []
 for variable, pattern in READS.items():
     of = collections.Counter(result for name, result, _ in cases if re.search(pattern, name))
     print(f"{variable}: {of['Passed']} passed, {of['Failed']} failed, {of['Skipped']} skipped")
-    if require and not of["Passed"]:
+    if require and not of["Passed"] and variable != EXCUSED:
         bad.append(f"no test of {variable} ran")
 for name, result, why in cases:
     if result == "Passed":
@@ -96,7 +101,7 @@ PY
 }
 
 if [[ -n $judge ]]; then
-    status=0; verdict "$judge" "$require" || status=1
+    status=0; verdict "$judge" "$require" "${reads[@]}" || status=1
     (( status )) || echo PASS
     exit "$status"
 fi
@@ -134,14 +139,14 @@ mkdir -p "$out"
 rm -f -- "$out"/{editmode.log,editmode.xml,native.log,summary.txt}
 status=0
 
-echo "mp_vectors: EditMode, filter $filter (log: $out/editmode.log)"
+echo "mp_vectors: EditMode (log: $out/editmode.log)"
 run=("$root/tools/unity.sh" test EditMode "$filter")
 [[ -z ${FFXU_TEST_RELAY_BIN:-} ]] || run=("$root/tools/tests/net_relay_tests.sh" "$filter")
 ran=0
 "${run[@]}" > "$out/editmode.log" 2>&1 || ran=$?
 results=$(sed -n 's/^EditMode results: //p' "$out/editmode.log" | head -n 1)
 [[ -z $results || ! -s $results ]] || mv -f -- "$results" "$out/editmode.xml"
-verdict "$out/editmode.xml" "$require" > "$out/summary.txt" || status=1
+verdict "$out/editmode.xml" "$require" "${reads[@]}" > "$out/summary.txt" || status=1
 # an editor that failed although every test in its results passed is no pass either
 (( ran == 0 || status )) || { echo "FAIL: the EditMode run ended with $ran" >> "$out/summary.txt"; status=1; }
 
@@ -151,7 +156,8 @@ if (( native )); then
         ran=0
         "$root/tools/native.sh" test linux -p ffx-unity-core --lib published_vectors -- --nocapture > "$out/native.log" 2>&1 || ran=$?
         said=$(grep -E '^test result: ' "$out/native.log" | tail -n 1) || true
-        skipped=$(grep -ciE 'skip(ped)? \(' "$out/native.log") || true
+        # (each test says so itself, and passes; native.sh's own last line counts the tests that want the game)
+        skipped=$(grep -v '^native test: ' "$out/native.log" | grep -ciE 'skip(ped)? \(') || true
         echo "native: ${said:-no result} ($skipped of them skipped)" >> "$out/summary.txt"
         passed=$(sed -nE 's/^test result: ok\. ([0-9]+) passed.*/\1/p' "$out/native.log" | tail -n 1)
         if (( ran || skipped )) || [[ ${passed:-0} == 0 ]]; then
