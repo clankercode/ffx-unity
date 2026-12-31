@@ -449,6 +449,7 @@ namespace FFXU.Modding
             {
                 _borrows.Clear(); // the native side's memory is gone, and the borrow with it
                 _held = _over = false;
+                if (Duel != null) Duel.Active = false; // also of a duel that was shared no more
                 End(null, "the game stopped");
                 return;
             }

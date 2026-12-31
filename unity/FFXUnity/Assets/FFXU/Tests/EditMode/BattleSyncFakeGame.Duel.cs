@@ -1,11 +1,12 @@
 // FFXU (lane mp-duel-engine): the duels of the game behind a shared battle, for the tests. It keeps the native side's rules
-// (battle_sync/duel.rs): what a duel's start has to be, that the first word of who is out counts, and that a borrow pays
-// nobody who commanded nobody.
+// (battle_sync/duel.rs): what a duel's start has to be, that the first word of who is out counts and none does once the duel is
+// decided, and that a borrow pays nobody who commanded nobody.
 using System;
 using System.Linq;
 using FFXU.Interop;
 using FFXU.Modding;
 using FFXU.Modding.Net;
+using FFXU.Runtime.UI.Battle;
 using Refusal = FFXU.Interop.FfxGame.BattleSyncRefusal;
 using Stage = FFXU.Interop.FfxGame.DuelStage;
 
@@ -73,15 +74,25 @@ namespace FFXU.Tests
         public bool ForfeitDuel(FfxGame.DuelLeaver who)
         {
             Calls.Add("forfeit " + (uint)who);
-            if (!_duel || _out != null || DuelNow.Stage == Stage.Over) return false;
+            BeforeForfeit?.Invoke();
+            if (!_duel || _out != null || DuelNow.Result != 0 || DuelNow.Stage == Stage.Over) return false;
             _out = who;
             if (who != FfxGame.DuelLeaver.CalledOff) DuelNow.Forfeit = (uint)who;
             return true;
         }
         private FfxGame.DuelLeaver? _out;
+        /// <summary>What the game does by itself between two questions of whoever shares the duel.</summary>
+        public Action BeforeForfeit;
 
         public PvpFacts DuelFacts() => NoDuels ? null : new PvpFacts((byte[])Save.Clone(), Tables);
-        public BattleDuelState DuelState { set => Sides = value; }
+        public BattleDuelState DuelState
+        {
+            set
+            {
+                Sides = value;
+                BattleSides.Announce(new DuelSideSnapshot(value.TeamA_Mask, value.TeamB_Mask, value.LocalTeam));
+            }
+        }
 
         /// <summary>The duel's battle is loaded. <paramref name="stand"/>: its six are in place.</summary>
         public void DuelLoads(bool stand = true)
@@ -90,11 +101,18 @@ namespace FFXU.Tests
             Loaded();
         }
 
-        /// <summary>The duel's battle ends: with who is out, else as <paramref name="result"/>.</summary>
+        /// <summary>The deciding blow: the game has its result, and the battle goes on for some seconds yet.</summary>
+        public void DuelDecides(PvpResult result)
+        {
+            if (DuelNow.Result == 0) DuelNow.Result = (uint)result;
+        }
+
+        /// <summary>The duel's battle ends: as it was decided, else with who is out, else as <paramref name="result"/>.</summary>
         public void DuelEnds(PvpResult result = PvpResult.Draw)
         {
             if (_out != null) result = _out == FfxGame.DuelLeaver.TeamA ? PvpResult.AForfeits : _out == FfxGame.DuelLeaver.TeamB ? PvpResult.BForfeits : PvpResult.Draw;
-            (DuelNow.Result, DuelNow.Stage) = ((uint)result, Stage.Over);
+            DuelDecides(result);
+            DuelNow.Stage = Stage.Over;
             Over();
         }
     }

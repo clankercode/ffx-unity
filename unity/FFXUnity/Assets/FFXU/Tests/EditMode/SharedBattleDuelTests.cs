@@ -273,6 +273,93 @@ namespace FFXU.Tests
             Assert.That(_game.Calls.Last(), Is.EqualTo("forfeit 0"));
         }
 
+        /// <summary>Between the deciding blow and the battle's end are seconds in which the winner may leave. The game's result is the
+        /// first word, on both games: A has won, and the other game knows it.</summary>
+        [TestCase(Sam, "nobody leaves")]
+        [TestCase(Mira, "A leaves the room")]
+        [TestCase(Mira, "a Dropped comes from A")]
+        [TestCase(Sam, "A's link is lost")]
+        [TestCase(Sam, "A's mod gives up")]
+        public void WhoLeavesAfterWinningHasWon(uint me, string then)
+        {
+            Make(me);
+            To(SharedBattle.Phases.Running, me);
+            Taken();
+            _game.DuelDecides(PvpResult.AWins);
+            switch (then)
+            {
+                case "nobody leaves": Tick(); break;
+                case "A leaves the room": Assert.That(_battle.Left(_game, Sam), Is.False); break;
+                case "a Dropped comes from A": Assert.That(_battle.Dropped(_game, Sam, 1), Is.False); break;
+                case "A's link is lost": _battle.End(_game, "the link to the other players is gone"); break;
+                default: Assert.That(_battle.Forfeit(_game), Is.EqualTo("the duel is decided")); break;
+            }
+            var events = Taken();
+            Assert.That(End(events), Is.EqualTo(("duel", PvpResult.AWins, false, false)), "told at once");
+            Assert.That(_game.Calls.Where(c => c.StartsWith("forfeit", StringComparison.Ordinal)), Is.Empty);
+            Assert.That(_battle.Duel.Active, Is.True, "the battle's end is still to come");
+            _game.DuelEnds();
+            Assert.That(Home().Where(e => e.Kind == "duel"), Is.Empty, "once");
+            Assert.That(_battle.Duel.Winner, Is.EqualTo(BattleDuelState.TeamA));
+        }
+
+        /// <summary>The game runs by itself: the blow may fall after it was asked for its result and before the forfeit reaches it. It
+        /// refuses that, and its result counts.</summary>
+        [TestCase(true)]
+        [TestCase(false)]
+        public void ABlowThatFallsAsSomebodyLeavesIsFirst(bool ends)
+        {
+            To(SharedBattle.Phases.Running);
+            Taken();
+            _game.BeforeForfeit = () => _game.DuelDecides(PvpResult.AWins);
+            if (ends) _battle.End(_game, "x");
+            else _battle.Forfeit(_game);
+            Assert.That(End(Taken()), Is.EqualTo(("duel", PvpResult.AWins, false, false)));
+            _game.DuelEnds();
+            Home();
+        }
+
+        /// <summary>The game stops in those seconds: there is nothing left to ask, but it was asked every frame.</summary>
+        [Test]
+        public void AWonDuelStaysWonWhenTheGameStops()
+        {
+            To(SharedBattle.Phases.Running);
+            Taken();
+            _game.DuelDecides(PvpResult.AWins);
+            Tick();
+            _game.Running = false;
+            Tick();
+            Assert.That(End(Taken()), Is.EqualTo(("duel", PvpResult.AWins, false, false)));
+        }
+
+        /// <summary>Until the game takes a new duel it still has the last one's result.</summary>
+        [Test]
+        public void TheLastDuelsResultIsNotTheNextOnes()
+        {
+            To(SharedBattle.Phases.Running);
+            _game.DuelEnds(PvpResult.AWins);
+            Home();
+            Assert.That(Play(Sam), Is.Null);
+            _battle.Tick(_game, _now);
+            Assert.That(_game.DuelNow.Result, Is.EqualTo((uint)PvpResult.AWins));
+            Assert.That(_battle.Forfeit(_game), Is.Null);
+            Assert.That(End(Taken()), Is.EqualTo(("duel", PvpResult.None, true, true)));
+        }
+
+        /// <summary>The sharing ended in mid-duel, and then the game stops: no battle runs any more.</summary>
+        [TestCase(true)]
+        [TestCase(false)]
+        public void NoDuelIsActiveOnceTheGameStopped(bool shared)
+        {
+            To(SharedBattle.Phases.Running);
+            if (!shared) _battle.End(_game, "x");
+            Tick();
+            Assert.That(_battle.Duel.Active, Is.True);
+            _game.Running = false;
+            Tick();
+            Assert.That((_battle.Duel.Active, _battle.Idle), Is.EqualTo((false, true)));
+        }
+
         /// <summary>A load, the title or a soft reset: the battle ends without an answer.</summary>
         [TestCase(Sam, PvpResult.AForfeits)]
         [TestCase(Mira, PvpResult.BForfeits)]
@@ -390,6 +477,45 @@ namespace FFXU.Tests
                 Assert.That((BattleSides.IsFoeOfViewer(5), BattleSides.IsFoeOfViewer(4)), Is.EqualTo((foe, !foe)));
             }
             finally { BattleSides.ResetForTest(); }
+        }
+
+        /// <summary>A duel that ends before its battle was on screen takes its announcement back: the next one that nobody announces is
+        /// seen as a spectator's, not with the sides of the one that never came.</summary>
+        [TestCase("given up")]
+        [TestCase("called off by the other")]
+        [TestCase("refused")]
+        [TestCase("too late")]
+        [TestCase("let go")]
+        [TestCase("stopped")]
+        [TestCase("thrown away as it loads")]
+        [TestCase("fought")]
+        public void ADuelThatNeverComesIsAnnouncedNoMore(string how)
+        {
+            Make(Mira);
+            if (how == "refused") _game.DriveRefusals.Enqueue(Refusal.Rules);
+            if (how == "too late") for (int i = 0; i < 99; i++) _game.DriveRefusals.Enqueue(Refusal.Busy);
+            if (how == "fought" || how.StartsWith("thrown", StringComparison.Ordinal)) To(SharedBattle.Phases.Loading, Mira);
+            else Assert.That(Play(Mira), Is.Null);
+            Assert.That(_game.Sides, Is.SameAs(_battle.Duel), "announced");
+            switch (how)
+            {
+                case "given up": Assert.That(_battle.Forfeit(_game), Is.Null); break;
+                case "called off by the other": Assert.That(_battle.Left(_game, Sam), Is.True); break;
+                case "refused": Tick(4); break;
+                case "too late": Tick(2); _now += SharedBattle.StartSeconds; Tick(); break;
+                case "let go": _battle.End(_game, "x"); break;
+                case "stopped": _game.Running = false; Tick(); break;
+                case "thrown away as it loads": _game.Leave("load"); Tick(); break;
+            }
+            Assert.That(_battle.Duel.Decided, Is.EqualTo(how != "fought"));
+            var s = new Snapshot { Update = 1 };
+            s.World.Battle = true;
+            s.Save.Valid = true;
+            s.Save.Frontline = new byte[] { 0, 1, 2 };
+            for (byte i = 0; i < 6; i++) s.Battlers.Add(new Battler { Index = i });
+            BattleSides.Step(new FfxGame.DuelStanding { Stage = FfxGame.DuelStanding.Fought, Forfeit = 3 }, s);
+            Assert.That((BattleSides.IsDuel, BattleSides.LocalTeam, BattleSides.TeamOf(1)), Is.EqualTo(how == "fought"
+                ? (true, BattleSides.TeamB, BattleSides.TeamB) : (true, BattleSides.NoTeam, BattleSides.TeamA)));
         }
 
         // ---- a team out of the game's own tables ------------------------------------------------------------------------

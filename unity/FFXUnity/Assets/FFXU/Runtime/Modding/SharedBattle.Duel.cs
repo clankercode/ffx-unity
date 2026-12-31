@@ -9,6 +9,7 @@
 using System;
 using FFXU.Interop;
 using FFXU.Modding.Net;
+using FFXU.Runtime.UI.Battle;
 using Refusal = FFXU.Interop.FfxGame.BattleSyncRefusal;
 using Owner = FFXU.Interop.FfxGame.BattleSyncOwner;
 using TapEvent = FFXU.Interop.FfxGame.BattleSyncEvent;
@@ -158,11 +159,22 @@ namespace FFXU.Modding
 
         // ---- the end ----
 
+        /// <summary>The first result is the game's, and it stays: from the deciding blow on, seconds before the battle's end is told,
+        /// whoever leaves has not lost by it. So the game is asked before anybody's leaving counts. (Before the battle starts it
+        /// may still have the last duel's result.)</summary>
+        private void HearResult(IBattleSyncGame game)
+        {
+            if (_duel == null || _duel.State.Decided || Phase < Phases.Loading) return;
+            // (a draw whose six never stood is this game's alone: it could not load the duel)
+            if (game is IBattleDuelGame duels && duels.TryDuel(out var s) && s.Result != 0 && s.Hidden != 0) Settle((PvpResult)s.Result, false);
+        }
+
         /// <summary>This player gives the duel up: lost after Go, called off before it. The other game has to be told (the
         /// <c>duel</c> event says so).</summary>
         public string Forfeit(IBattleSyncGame game)
         {
             if (_duel == null) return NoDuel;
+            HearResult(game);
             if (_duel.State.Decided) return "the duel is decided";
             Leave(game, Own(), true);
             return null;
@@ -177,6 +189,7 @@ namespace FFXU.Modding
 
         private bool Out(IBattleSyncGame game, DuelVerdict verdict)
         {
+            HearResult(game);
             if (!verdict.Over || _duel.State.Decided) return false;
             Leave(game, verdict, false);
             return true;
@@ -199,7 +212,9 @@ namespace FFXU.Modding
 
         private void Decide(IBattleSyncGame game, DuelVerdict verdict, bool tell)
         {
-            (game as IBattleDuelGame)?.ForfeitDuel(verdict.CalledOff ? FfxGame.DuelLeaver.CalledOff : (FfxGame.DuelLeaver)verdict.Forfeit);
+            var who = verdict.CalledOff ? FfxGame.DuelLeaver.CalledOff : (FfxGame.DuelLeaver)verdict.Forfeit;
+            // refused: the game runs beside this, and may have decided it since it was asked
+            if (game is IBattleDuelGame duels && !duels.ForfeitDuel(who)) HearResult(game);
             Settle(ResultOf(verdict), tell);
         }
 
@@ -217,7 +232,10 @@ namespace FFXU.Modding
         private BattleDuelState OutOfDuel(IBattleSyncGame game)
         {
             if (_duel == null) return null;
+            HearResult(game);
             if (!_duel.State.Decided) Decide(game, Own(), true);
+            // its battle never started, or is gone with the game: the battle's screens wait for its sides no longer
+            if (game == null || Phase < Phases.Loading) BattleSides.Withdraw();
             if (game == null) _duel.State.Active = false;
             return _duel.State;
         }
@@ -226,12 +244,10 @@ namespace FFXU.Modding
         private void ReadDuelsEnd(IBattleSyncGame game, in TapEvent e)
         {
             if (Phase < Phases.Loading || e.Battle != _native || e.Kind != TapEvent.End && e.Kind != TapEvent.Abandoned) return;
-            var s = default(FfxGame.BattleDuelStatus);
-            // (a draw whose six never stood is this game's alone: it could not load the duel)
-            bool told = e.Kind == TapEvent.End && ((IBattleDuelGame)game).TryDuel(out s) && s.Result != 0 && s.Hidden != 0;
-            if (told) Settle((PvpResult)s.Result, false);
+            HearResult(game);
             // left without an answer: a load, the title, a soft reset. The other game waits for this player's turns
-            else Settle(ResultOf(Own()), true);
+            Settle(ResultOf(Own()), true);
+            BattleSides.Withdraw(); // thrown away while it loaded, it never came on screen; one that did stays there
         }
 
         private static PvpResult ResultOf(DuelVerdict verdict) =>
@@ -244,9 +260,11 @@ namespace FFXU.Modding
             if (!_duel.State.Decided && ((IBattleDuelGame)game).TryDuel(out var s) && s.Hidden == 0) Leave(game, Own(), true);
         }
 
-        /// <summary>Every frame, also when the sharing is over: whether the battle of six still runs, and what was armed before it.</summary>
+        /// <summary>Every frame, also when the sharing is over: who has won, whether the battle of six still runs, and what was armed
+        /// before it.</summary>
         private void WatchDuel(IBattleSyncGame game)
         {
+            HearResult(game);
             if (Duel != null)
                 Duel.Active = (Shared || Watching) && game is IBattleDuelGame duels && duels.TryDuel(out var s)
                     && (s.Stage == FfxGame.DuelStage.Loading || s.Stage == FfxGame.DuelStage.Fighting);

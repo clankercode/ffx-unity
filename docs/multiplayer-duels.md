@@ -42,8 +42,8 @@ Everything read from another player is refused with a reason, never with an exce
 7. **Every turn** the native hash is sent as it comes.
 8. **Out of it:** `Dropped` and `Left` get every Dropped of the battle and every member who left, in the relay's order, the
    game's own too. `Forfeit` is this player's own way out.
-9. **The end:** a `duel` event says who has won, and the player's save is back byte for byte: a duel wins, spends and loses
-   nothing.
+9. **The end:** a `duel` event says who has won, as soon as the game knows it, and the player's save is back byte for byte: a
+   duel wins, spends and loses nothing.
 
 ## What is easy to get wrong
 
@@ -63,6 +63,8 @@ Everything read from another player is refused with a reason, never with an exce
 - **Go is the line, in the relay's order.** Before it a duel is called off, after it whoever is out has lost. So let the battle
   go when the relay brings Go back, on the challenger's game too, not when it is sent. A report of silence means the other one,
   and the first one the relay ordered decides for both games.
+- **The game's result comes first.** Seconds pass between the deciding blow and the battle's end, and who leaves in them has not
+  lost by it. `SharedBattle` asks the native side before a forfeit, a Dropped, a member who left or a lost link counts.
 - **An end without an answer** (a load, the title, a soft reset) is a forfeit after Go. The other game waits for this player's
   turns, so it has to be told: the `duel` event has `tell`.
 - **`DuelSave`, `MayStart` and `StartLost`** are the desktop mod's own bookkeeping of the same things. Here the native borrow and
