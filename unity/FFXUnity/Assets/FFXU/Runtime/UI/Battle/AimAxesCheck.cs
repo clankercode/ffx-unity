@@ -123,7 +123,7 @@ namespace FFXU.Runtime.UI.Battle
                     if (spot == null) return Fail("every body to click is covered by another");
                     _chooser = s.Menus.BattleCharacter; _confirms = BattleMenuView.AimConfirms;
                     _clickSpot = spot.Value;
-                    bool alreadyCurrent = _want == t.Character && AimWalk.SideOf(_want) == t.Side;
+                    bool alreadyCurrent = OnCursor(_want, _chooser, t);
                     _mouse.Click(view, _clickSpot);
                     _log.Append($", {_chooser} clicked {_want} with the cursor on {t.Character}");
                     Go(alreadyCurrent ? Step.Acting : Step.ClickAimWait, now); return 0;
@@ -168,6 +168,10 @@ namespace FFXU.Runtime.UI.Battle
                     return 1;
             }
         }
+
+        /// <summary>The game's cursor is on <paramref name="want"/>, on its side as <paramref name="chooser"/> sees it: a click there confirms.</summary>
+        internal static bool OnCursor(int want, int chooser, Api.BattleTarget t) =>
+            want == t.Character && AimWalk.SideOf(want, chooser) == t.Side;
 
         /// <summary>A panel point over <paramref name="actor"/>'s drawn pixels (from the ID pass when ready, else Visible box).</summary>
         private static Vector2? Spot(BattleMenuView view, int actor, bool hover)

@@ -411,13 +411,24 @@ namespace FFXU.Tests
             }
         }
 
+        /// <summary>The buttons of the Walking model mod's row, the longest there is (ModdingApi72Tests holds them to the mod's own).</summary>
+        internal static readonly string[] WalkingModelLabels =
+        {
+            "Story (Tidus)", "Yuna", "Yuna: wedding dress", "Yuna: FFX-2 Gunner", "Auron", "Wakka", "Lulu", "Kimahri", "Rikku", "Rikku: FFX-2 Thief",
+            "Seymour", "Jecht", "Braska", "Yunalesca", "Cid", "Maester Kinoc", "Botta",
+        };
+
         [TestCase(1024, 768, 1.0f, false)]
         [TestCase(1024, 768, 1.62f, false)]
         [TestCase(1024, 768, 1.62f, true)]
+        [TestCase(1280, 720, 0.85f, false)]
         [TestCase(1280, 720, 1.0f, false)]
+        [TestCase(1280, 720, 1.25f, false)]
         [TestCase(1280, 720, 1.62f, false)]
         [TestCase(1280, 720, 1.62f, true)]
+        [TestCase(1920, 1080, 0.85f, false)]
         [TestCase(1920, 1080, 1.0f, false)]
+        [TestCase(1920, 1080, 1.25f, false)]
         [TestCase(1920, 1080, 1.62f, false)]
         [TestCase(1920, 1080, 1.62f, true)]
         [TestCase(2560, 1080, 1.0f, false)]
@@ -455,7 +466,23 @@ namespace FFXU.Tests
                         new ModsPage.ModSetting { Key = "boss_bar", Label = "Boss bar", Kind = ModsPage.SettingKind.Bool, Labels = new[] { "Off", "On" } },
                     },
                 },
-            }, Array.Empty<ModsPage.Row>(), "1 of 1 mods running.");
+                // (mp-full-avatar-roster, review R1: at 125% and up its later buttons were outside the row. The row of the first ten
+                // choices, which it was before, is as long as one may be that stays on two lines.)
+                new ModsPage.ModCard
+                {
+                    Id = "walk-model",
+                    Name = "Walking model",
+                    Version = "1.1.0",
+                    Description = "Choose who you walk as.",
+                    IsEnabled = () => true,
+                    IsRunning = () => true,
+                    Settings = new[]
+                    {
+                        new ModsPage.ModSetting { Key = "walker", Label = "Walk as", Kind = ModsPage.SettingKind.Choice, Labels = WalkingModelLabels },
+                        new ModsPage.ModSetting { Key = "ten", Label = "Ten choices", Kind = ModsPage.SettingKind.Choice, Labels = WalkingModelLabels.Take(10).ToArray() },
+                    },
+                },
+            }, Array.Empty<ModsPage.Row>(), "2 of 2 mods running.");
 
             using var panel = new MenuPanel(logicalW, logicalH);
             var go = new GameObject("layout test");
@@ -472,12 +499,12 @@ namespace FFXU.Tests
                 options.Show(null, null);
                 view.FitShell();
 
-                // Expand boss-bars so its choice rows are laid out too
+                // Expand both mods so their choice rows are laid out too
                 options.SetCategory(OptionsPanel.ModsPageIndex);
                 options.Tick(true, 1.0);
-                options.ModCardsForTest[0].SetExpanded(true, 1.0, animate: false);
+                foreach (var card in options.ModCardsForTest) card.SetExpanded(true, 1.0, animate: false);
 
-                var failures = new List<string>();
+                List<string> failures = new List<string>(), longest = new List<string>();
                 int checkedRows = 0;
                 for (int page = 0; page < options.PageCount; page++)
                 {
@@ -489,9 +516,15 @@ namespace FFXU.Tests
                         if (row.Root.resolvedStyle.display == DisplayStyle.None) continue;
                         checkedRows++;
                         string report = row.LayoutReport(out bool fits);
+                        if (row.Name is "Walk as" or "Ten choices" or "Game speed")
+                        {
+                            longest.Add(row.Name);
+                            TestContext.Out.WriteLine($"{row.Name}: {report} lines of {string.Join(", ", row.Buttons.GroupBy(b => b.worldBound.yMin).Select(l => $"{l.Count()} ({l.Sum(b => b.layout.width):0})"))}");
+                        }
                         if (!fits) failures.Add($"[{width}x{height}@{uiScale:0.##} {(classic ? "Classic" : "Remastered")} ({logicalW}x{logicalH}) {OptionsPanel.Categories[page]} / {row.Name}] {report}");
                     }
                 }
+                Assert.That(longest, Is.EquivalentTo(new[] { "Walk as", "Ten choices", "Game speed" }));
                 Assert.That(checkedRows, Is.GreaterThanOrEqualTo(50), "expected all migrated Settings + mod choice rows to be laid out and verified");
                 Assert.That(failures, Is.Empty, string.Join("\n", failures));
             }
@@ -500,6 +533,28 @@ namespace FFXU.Tests
                 InterfaceScale.WindowForTest = default;
                 view?.Dispose();
                 UnityEngine.Object.DestroyImmediate(go);
+            }
+        }
+
+        /// <summary>Whichever choice of a long row is picked, every button stays where it is: none goes to another line from under the pointer.</summary>
+        [Test]
+        public void PickingAChoiceOfALongRowMovesNoButton([Values(847, 765, 566)] int width) // the Mods page's at 100%, 125% and 162%
+        {
+            using var panel = new MenuPanel(1280, 720);
+            var page = new VisualElement { style = { width = width } };
+            panel.Root.Add(page);
+            int chosen = 0;
+            var row = new PcMenuChoiceRow(page, "Walk as", WalkingModelLabels, () => chosen, i => chosen = i);
+            panel.Layout();
+            string report = row.LayoutReport(out bool fits);
+            Assert.That(fits, Is.True, report);
+            var before = row.Buttons.Select(b => b.worldBound).ToList();
+            for (int i = 0; i < row.Count; i++)
+            {
+                row.Pick(i);
+                panel.Layout();
+                Assert.That(row.Buttons[i].ClassListContains("pc-choice-on"), Is.True);
+                Assert.That(row.Buttons.Select(b => b.worldBound), Is.EqualTo(before), WalkingModelLabels[i]);
             }
         }
 

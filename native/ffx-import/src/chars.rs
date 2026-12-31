@@ -196,6 +196,31 @@ pub fn model_bases_in(chr: &[u8]) -> Vec<u16> {
     read().unwrap_or_default()
 }
 
+/// The bone of this `.chr`'s model each channel of character `owner`'s motions
+/// moves, `0xffff` for a channel it does not take. A model that borrows
+/// another's motions (a story character a shared skeleton's, `k505`) lists
+/// whose at the offset at `+0x30`, count at `+0x34`: file offsets of entries of
+/// a `u16` character id, a `u16` channel count, four more bytes and a `u16` bone
+/// a channel. The game takes it as it starts such a motion (`Ch_SetSequence`)
+/// and goes by it for every bone (`SG_ApplyBones`, ffx-rust's `ffx_sg::seq`).
+/// `None` without an entry for `owner`, or when it does not read whole: the
+/// game does not play the motion then.
+#[must_use]
+pub fn channel_bones_in(chr: &[u8], owner: u16) -> Option<Vec<u16>> {
+    let u16_at = |o: usize| -> Option<u16> { Some(u16::from_le_bytes(chr.get(o..o.checked_add(2)?)?.try_into().ok()?)) };
+    let u32_at = |o: usize| -> Option<usize> {
+        usize::try_from(u32::from_le_bytes(chr.get(o..o.checked_add(4)?)?.try_into().ok()?)).ok()
+    };
+    let (list, count) = (u32_at(0x30)?, u32_at(0x34)?);
+    if list == 0 {
+        return None;
+    }
+    let mut entries = (0..count.min(256)).map_while(|k| u32_at(list.checked_add(4 * k)?));
+    let entry = entries.find(|&e| e != 0 && u16_at(e) == Some(owner))?;
+    let channels = usize::from(u16_at(entry.checked_add(2)?)?);
+    (0..channels).map(|k| u16_at(entry.checked_add(8 + 2 * k)?)).collect()
+}
+
 /// The attachment points in a `.chr` file (empty when it has none or they
 /// do not read).
 #[must_use]
@@ -380,6 +405,34 @@ impl MotionClip {
             }
         }
         Some(Self { fps: f32::from(clip.rate) / 256.0, frames, bones, values })
+    }
+
+    /// This clip on the bones of a model that borrows it: channel `k` moves
+    /// bone `map[k]` ([`channel_bones_in`]), and a bone no channel moves keeps
+    /// its `rest` pose. As the game does, it takes no more channels than the
+    /// model has bones (`while k < count` in ffx-rust's `ffx-sg/src/seq.rs`),
+    /// though the shared skeleton may have more: Cid's and Kinoc's last ones
+    /// move nothing. Nor do channels past the map, and those whose bone is
+    /// `0xffff` or not in `rest`.
+    #[must_use]
+    pub fn worn(&self, map: &[u16], rest: &[Bone]) -> Self {
+        let still: Vec<f32> = rest
+            .iter()
+            .flat_map(|b| b.translation.into_iter().chain(b.rotation).chain(b.scale))
+            .collect();
+        let mut values = still.repeat(self.frames);
+        for frame in 0..self.frames {
+            for (channel, &bone) in map.iter().take(self.bones.min(rest.len())).enumerate() {
+                let bone = usize::from(bone);
+                if bone >= rest.len() {
+                    continue; // 0xffff, the skipped channel, as well
+                }
+                let from = (frame * self.bones + channel) * Self::STRIDE;
+                let to = (frame * rest.len() + bone) * Self::STRIDE;
+                values[to..to + Self::STRIDE].copy_from_slice(&self.values[from..from + Self::STRIDE]);
+            }
+        }
+        Self { fps: self.fps, frames: self.frames, bones: rest.len(), values }
     }
 
     /// Little-endian bytes: `u32` frames, `u32` bones, `f32` fps, then the
@@ -712,6 +765,27 @@ impl Importer {
         None
     }
 
+    /// The clip of `owner`'s motion `number` ([`Importer::motion_clip`]) for
+    /// `model` to wear: one pose a bone of `model`, in its own bones' order. A
+    /// model that borrows another's motions has its bones numbered as it likes
+    /// and says in its `.chr` which channel moves which ([`channel_bones_in`]);
+    /// a bone that none moves keeps the model's rest pose
+    /// ([`Importer::character_skeleton`]). `None` without the motion, and when
+    /// `model` does not name `owner` among those it borrows from: the game
+    /// does not play it on that model either. A model's own motions are as
+    /// [`Importer::motion_clip`] has them.
+    #[must_use]
+    pub fn motion_clip_for(&self, model: &str, owner: &str, number: u16) -> Option<MotionClip> {
+        let (model, owner) = (model.trim().to_ascii_lowercase(), owner.trim().to_ascii_lowercase());
+        if model == owner {
+            return self.motion_clip(&owner, number);
+        }
+        let chr = self.read(&chr_path(&model)?).ok()?;
+        let map = channel_bones_in(&chr, ffx_motion::character_id(&owner)?)?;
+        let rest = self.character_skeleton(&model)?;
+        Some(self.motion_clip(&owner, number)?.worn(&map, &rest))
+    }
+
     /// The motions of model `name` as glTF animations: its own motion
     /// groups, or (a monster without its own that shares another's
     /// skeleton) those of the first character its `.chr` names
@@ -927,6 +1001,153 @@ mod tests {
         assert_eq!(u32::from_le_bytes(b[4..8].try_into().unwrap()), 1);
         assert!((f32::from_le_bytes(b[8..12].try_into().unwrap()) - 30.0).abs() < 1e-6);
         assert!((f32::from_le_bytes(b[12 + 19 * 4..].try_into().unwrap()) - 19.0).abs() < 1e-6);
+    }
+
+    /// A `.chr` whose header has `entries` (character id, channel map) for the
+    /// motions its model borrows.
+    fn borrowing_chr(entries: &[(u16, &[u16])]) -> Vec<u8> {
+        let mut chr = vec![0u8; 0x140];
+        chr[0x30..0x34].copy_from_slice(&0x140u32.to_le_bytes());
+        chr[0x34..0x38].copy_from_slice(&u32::try_from(entries.len()).unwrap().to_le_bytes());
+        let mut at = 0x140 + 4 * entries.len();
+        for (_, map) in entries {
+            chr.extend_from_slice(&u32::try_from(at).unwrap().to_le_bytes());
+            at += 8 + 2 * map.len();
+        }
+        for (id, map) in entries {
+            chr.extend_from_slice(&id.to_le_bytes());
+            chr.extend_from_slice(&u16::try_from(map.len()).unwrap().to_le_bytes());
+            chr.extend_from_slice(&[0xaa; 4]);
+            for bone in *map {
+                chr.extend_from_slice(&bone.to_le_bytes());
+            }
+        }
+        chr
+    }
+
+    #[test]
+    fn channel_bones_are_those_of_the_character_the_motion_is_of() {
+        let chr = borrowing_chr(&[(0x6004, &[2, 0, 1]), (0x6006, &[0, 0xffff, 3, 1])]);
+        assert_eq!(channel_bones_in(&chr, 0x6004), Some(vec![2, 0, 1]));
+        assert_eq!(channel_bones_in(&chr, 0x6006), Some(vec![0, 0xffff, 3, 1]));
+        assert_eq!(channel_bones_in(&chr, 0x6005), None, "one it borrows nothing from");
+        assert_eq!(channel_bones_in(&borrowing_chr(&[]), 0x6004), None);
+        // a file that ends in a map, in the list or in the header; an offset past the end
+        assert_eq!(channel_bones_in(&chr[..chr.len() - 1], 0x6006), None);
+        assert_eq!(channel_bones_in(&chr[..chr.len() - 1], 0x6004), Some(vec![2, 0, 1]));
+        assert_eq!(channel_bones_in(&chr[..0x142], 0x6004), None);
+        assert_eq!(channel_bones_in(&chr[..0x32], 0x6004), None);
+        assert_eq!(channel_bones_in(&[], 0x6004), None);
+        let mut wild = chr.clone();
+        wild[0x30..0x34].copy_from_slice(&u32::MAX.to_le_bytes());
+        wild[0x34..0x38].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert_eq!(channel_bones_in(&wild, 0x6004), None);
+        let mut none = chr;
+        none[0x30..0x34].copy_from_slice(&0u32.to_le_bytes());
+        assert_eq!(channel_bones_in(&none, 0x6004), None);
+    }
+
+    /// A clip of `frames` and `bones` whose bone `b` in frame `f` is ten times `100 f + b + 1`.
+    fn counted_clip(frames: u16, bones: u16) -> MotionClip {
+        let pose = |f, b| [f32::from(100 * f + b + 1); MotionClip::STRIDE];
+        MotionClip {
+            fps: 30.0,
+            frames: usize::from(frames),
+            bones: usize::from(bones),
+            values: (0..frames).flat_map(|f| (0..bones).flat_map(move |b| pose(f, b))).collect(),
+        }
+    }
+
+    /// What each bone of each frame is, by the first of its ten values, which are all of one pose.
+    fn poses(clip: &MotionClip) -> Vec<Vec<i32>> {
+        assert_eq!(clip.values.len(), clip.frames * clip.bones * MotionClip::STRIDE);
+        clip.values
+            .chunks(clip.bones * MotionClip::STRIDE)
+            .map(|frame| {
+                let bones = frame.chunks(MotionClip::STRIDE);
+                #[allow(clippy::cast_possible_truncation)] // small whole numbers
+                bones.map(|p| if p[1..].iter().all(|v| v.to_bits() == p[0].to_bits()) { p[0] as i32 } else { 0 }).collect()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_worn_clip_moves_the_bones_the_model_names() {
+        let rest = |n: u8| -> Vec<Bone> {
+            let bone = |b| {
+                let v = -f32::from(b) - 1.0;
+                Bone { parent: None, translation: [v; 3], rotation: [v; 4], scale: [v; 3] }
+            };
+            (0..n).map(bone).collect()
+        };
+        let clip = counted_clip(2, 3);
+        // in another order
+        let worn = clip.worn(&[2, 0, 1], &rest(3));
+        assert_eq!((worn.frames, worn.bones, worn.fps.to_bits()), (2, 3, 30f32.to_bits()));
+        assert_eq!(poses(&worn), [[2, 3, 1], [102, 103, 101]]);
+        // its own order: the clip itself
+        assert_eq!(clip.worn(&[0, 1, 2], &rest(3)), clip);
+        // a skipped channel, and a bone that none moves, which rests in every frame
+        assert_eq!(poses(&clip.worn(&[0, 0xffff, 2], &rest(4))), [[1, -2, 3, -4], [101, -2, 103, -4]]);
+        // more channels than the model has bones: the third is not played, and bone 5 is none of the model's
+        assert_eq!(poses(&clip.worn(&[1, 5, 0], &rest(2))), [[-1, 1], [-1, 101]]);
+        // a map longer than the clip, and one shorter
+        assert_eq!(poses(&clip.worn(&[1, 0, 2, 3, 4], &rest(5))), [[2, 1, 3, -4, -5], [102, 101, 103, -4, -5]]);
+        assert_eq!(poses(&clip.worn(&[1], &rest(2))), [[-1, 1], [-1, 101]]);
+    }
+
+    /// On the player's game (skips without `FFX_GAME_DIR`): the story's people who can be walked as
+    /// stand, walk and run in a shared skeleton's motions, on their own bones: in every frame each
+    /// bone but the root hangs from its parent where it does at rest, the feet below the hips. By
+    /// the channels' own numbers Cid's, Kinoc's and Botta's would be up to five units off.
+    #[test]
+    fn the_storys_people_wear_shared_motions_from_the_players_archive() {
+        let Some(dir) = crate::test_support::game_dir(
+            "ffx_import::chars::the_storys_people_wear_shared_motions_from_the_players_archive",
+        ) else {
+            return;
+        };
+        let imp = Importer::open(&dir).unwrap();
+        // how far the farthest bone of any frame is from where it hangs at rest
+        let farthest = |clip: &MotionClip, rest: &[Bone]| -> f32 {
+            let mut most = 0f32;
+            for frame in clip.values.chunks(clip.bones * MotionClip::STRIDE) {
+                for (bone, pose) in rest.iter().zip(frame.chunks(MotionClip::STRIDE)) {
+                    if bone.parent.is_some() {
+                        let d: f32 = (0..3).map(|k| (pose[k] - bone.translation[k]).powi(2)).sum();
+                        most = most.max(d.sqrt());
+                    }
+                }
+            }
+            most
+        };
+        for (model, owner, moves, renumbered) in [
+            ("n238", "k505", &[0x1004u16, 0x1005, 0x1006][..], false),
+            ("n250", "k503", &[0x1002, 0x1003, 0x1004], false),
+            ("n248", "k502", &[0x100c, 0x100d], false),
+            ("n257", "k504", &[0x1008, 0x1009, 0x100a], true),
+            ("n283", "k006", &[0x1002, 0x1001, 0x1000], true),
+            ("n175", "k004", &[0x1001, 0x1002, 0x101c], true),
+        ] {
+            let rest = imp.character_skeleton(model).unwrap();
+            for &number in moves {
+                let what = format!("{model} in {owner} {number:#x}");
+                let clip = imp.motion_clip_for(model, owner, number).unwrap_or_else(|| panic!("{what}"));
+                assert_eq!(clip.bones, rest.len(), "{what}: a pose for each bone of the model");
+                assert!(clip.frames > 4 && clip.values.iter().all(|v| v.is_finite()), "{what}");
+                let (worn, raw) = (farthest(&clip, &rest), farthest(&imp.motion_clip(owner, number).unwrap(), &rest));
+                println!("{what}: {} frames at {} fps, {worn:.3} from rest, {raw:.3} by number", clip.frames, clip.fps);
+                assert!(worn < 1.0, "{what}: a bone is {worn} from where it hangs at rest");
+                assert_eq!(raw > 3.0, renumbered, "{what}: {raw} by the channels' own numbers");
+            }
+        }
+        // Yunalesca has no run; a skeleton a model does not borrow from; a model's own motion as it is
+        assert!(imp.motion_clip_for("n248", "k502", 0).is_none());
+        assert!(imp.motion_clip_for("n175", "k505", 0x1004).is_none());
+        assert!(imp.motion_clip_for("n175", "k004", 0x0fff).is_none());
+        assert!(imp.motion_clip_for("x001", "k004", 0x1001).is_none());
+        assert!(imp.motion_clip_for("n175", "nobody", 0x1001).is_none());
+        assert_eq!(imp.motion_clip_for("C001", "c001", 0x1040), imp.motion_clip("c001", 0x1040));
     }
 
     /// On the player's game (skips without `FFX_GAME_DIR`): lane B145's battle idles. Every party

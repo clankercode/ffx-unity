@@ -57,6 +57,9 @@ for this project. Its pitch-synchronous overlap-add follows the method of
 [Sonic](https://github.com/waywardgeek/sonic) by Bill Cox (Apache-2.0); no code
 is taken from it, so no licence text applies.
 
+The duel's rules in the native library (`native/ffx-unity-core/src/battle_sync/duel.rs` and `weapon_slots.rs`) are ported
+from the desktop `ffx-multiplayer` mod (Unlicense OR CC0-1.0).
+
 Neither the original game nor its assets are distributed with this project.
 
 The game UI bundles Lato Regular, Lato Semibold and Lato Bold (the subtitles and other bare lines), copyright
@@ -73,6 +76,9 @@ The mod HUD font registry (API 14, lane B320) additionally bundles:
 
 The bundled `boss-bars` Lua mod (`unity/FFXUnity/Assets/StreamingAssets/mods/boss-bars/`) adapts the design,
 boss catalog, palettes, and layout rules of `ffx-bossbars` (Unlicense OR CC0-1.0).
+
+The duel records and rules (`unity/FFXUnity/Assets/FFXU/Runtime/Modding/Net/Pvp*.cs`, lane mp-duel-records) are ported
+from the pure duel code of the desktop `ffx-multiplayer` mod (Unlicense OR CC0-1.0).
 
 ## Standalone C# readers
 

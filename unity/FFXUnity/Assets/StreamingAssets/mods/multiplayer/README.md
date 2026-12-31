@@ -46,15 +46,29 @@ What is sent, in a room this version plays in and while the link is up:
 - The members' cards show the name of each one's place, cut to 60 letters, and "here" for those in our room. Of somebody
   who was in the relay's room before us and stands elsewhere, the name is known only once they change rooms: "Elsewhere"
   until then, and "Unknown" before their first Pose. Places are for show only: nothing is decided by one.
-- **Your avatar** (in the window): Auto, or one of Tidus, Yuna, Auron, Kimahri, Wakka, Lulu, Rikku, Seymour, Jecht and
-  Braska; it is kept across restarts. Auto goes by the place among the players in join order, round the first seven, and so
-  does a member whose Pose names nobody this version has. The last three go out as 8, 0x20EE and 0x20FA, the desktop mod's
-  numbers for them; an older FFXU draws the Auto figure for them. Auto is the rule all clients share, so when somebody
-  leaves, everybody after them on Auto becomes the figure before, once, and in every client the same. Who wants to keep
-  theirs picks one.
-- **In a room you are drawn as your avatar too**, on Auto as well: whoever the Walking model mod has you walk as, and in
-  whatever clothes, waits meanwhile (API 71) and is back when you are out of the room, however that came. The game itself
-  decides as ever where a walking model is drawn at all: battles and story scenes show the story's own people.
+- **Your avatar** (in the window), kept across restarts: Auto, "Ring only", or one of the fourteen that the web version and the
+  desktop mod have too. They go out in the Pose under the numbers all three use:
+
+  | | | | |
+  |---|---|---|---|
+  | 1 Tidus | 2 Yuna | 3 Auron | 4 Kimahri |
+  | 5 Wakka | 6 Lulu | 7 Rikku | 8 Seymour |
+  | 0x20EE Jecht | 0x20FA Braska | 0x20F8 Yunalesca | 0x2101 Cid |
+  | 0x211B Maester Kinoc | 0x20AF Botta | | |
+
+  Yunalesca has no run in the game: where others run she walks, faster. So the others see her in both looks, and so you see
+  yourself in Remastered. In Classic your own character moves with Tidus's motions, whoever it is, and runs with his.
+- **Auto** goes by the place among the players in join order, round the first seven, and sends that number. It is the rule all
+  clients share, so when somebody leaves, everybody after them on Auto becomes the figure before, once, and in every client
+  the same. Who wants to keep theirs picks one.
+- **Ring only** sends 0: "just my color ring" in the web version and the desktop mod, which draw a ring on the ground and no
+  character. FFXU draws no rings, so here such a player is an arrow on the map and a card in the window, without a figure or a
+  name in the field. A number nobody here knows is drawn as nobody too, as the others do it. An FFXU older than this draws
+  the Auto figure for both, and for the last four of the fourteen.
+- **In a room you are drawn as your avatar too**, on Auto as well, but not with "Ring only", which leaves your own looks
+  alone: whoever the Walking model mod has you walk as, and in whatever clothes, waits meanwhile (API 71) and is back when
+  you are out of the room, however that came. The game itself decides as ever where a walking model is drawn at all:
+  battles and story scenes show the story's own people.
 - What it costs with everybody walking (EditMode, 3000 frames a run, lobby and presence together, 12 runs on a
   box that also did other work): 0.29 to 0.48 ms a frame on average with 8 members, 0.49 to 0.63 ms with 8 more who watch,
   p99 1.3 to 5.3 ms, the window open or shut. The longest single frame of every run, 34 to 69 ms, had a garbage collection
@@ -72,7 +86,8 @@ What is sent, in a room this version plays in and while the link is up:
 
 ## Marks: arrows, pings and waypoints
 
-- **Arrows**: everybody drawn as a figure in your room is an arrow on the minimap too, in their colour.
+- **Arrows**: everybody drawn as a figure in your room is an arrow on the minimap too, in their colour; "Ring only" players
+  are an arrow alone.
 - **Ping** (`,`): marks the spot you stand on for 8 seconds. One every 2 seconds.
 - **Waypoint** (`;`): stands where you stand until you press the key within 20 units of it. Who joins later sees it too.
 - When another mod has those keys, `9` and `0` are asked for; a toast names the keys in the first room you join.

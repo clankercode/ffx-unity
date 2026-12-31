@@ -229,9 +229,13 @@ namespace FFXU.Runtime.Rooms3D
 
         /// <summary>The highest corner of the grid's (still) triangles near <paramref name="at"/> (see <see cref="Near"/>),
         /// capped at <paramref name="top"/>; false with none.</summary>
-        internal bool TopNear(Vector3 at, float reach, float top, float bottom, out Vector3 highest)
+        /// <param name="climb">Lane B616: for <paramref name="sloped"/> alone, how much higher a triangle may lie for each
+        /// unit it is away (<see cref="Near"/>).</param>
+        /// <param name="sloped">Lane B616: whether any triangle near is not level.</param>
+        internal bool TopNear(Vector3 at, float reach, float top, float bottom, float climb, out Vector3 highest, out bool sloped)
         {
             highest = default;
+            sloped = false;
             float best = float.NegativeInfinity;
             if (Corners.Length == 0) return false;
             int ax = CellX(at.x - reach), bx = CellX(at.x + reach), az = CellZ(at.z - reach), bz = CellZ(at.z + reach);
@@ -245,6 +249,8 @@ namespace FFXU.Runtime.Rooms3D
                         var pc = Pieces[PieceOf[t]];
                         if (!pc.On || pc.Dynamic) continue;
                         int i = t * 3;
+                        if (!sloped && Near(Corners[i], Corners[i + 1], Corners[i + 2], at, reach, top, bottom, climb))
+                            sloped = !Level(Corners[i], Corners[i + 1], Corners[i + 2]);
                         if (!Near(Corners[i], Corners[i + 1], Corners[i + 2], at, reach, top, bottom)) continue;
                         for (int j = i; j < i + 3; j++)
                             if (Corners[j].y > best) { best = Corners[j].y; highest = Corners[j]; }
@@ -253,6 +259,70 @@ namespace FFXU.Runtime.Rooms3D
             if (best == float.NegativeInfinity) return false;
             if (highest.y > top) highest.y = top;
             return true;
+        }
+
+        /// <summary>Lane B616: raises <paramref name="top"/> to a triangle's highest corner, and
+        /// <paramref name="close"/> to a height none of it within <paramref name="near"/> of <paramref name="at"/>
+        /// horizontally is over.</summary>
+        internal static void Tops(Vector3 a, Vector3 b, Vector3 c, Vector3 at, float near, ref float top, ref float close)
+        {
+            float high = Mathf.Max(a.y, Mathf.Max(b.y, c.y));
+            if (high > top) top = high;
+            if (high <= close) return;
+            float dx = Mathf.Clamp(at.x, Mathf.Min(a.x, Mathf.Min(b.x, c.x)), Mathf.Max(a.x, Mathf.Max(b.x, c.x))) - at.x;
+            float dz = Mathf.Clamp(at.z, Mathf.Min(a.z, Mathf.Min(b.z, c.z)), Mathf.Max(a.z, Mathf.Max(b.z, c.z))) - at.z;
+            if (dx * dx + dz * dz > near * near) return;
+            Vector3 n = Vector3.Cross(b - a, c - a);
+            if (Mathf.Abs(n.y) > 1e-6f)
+            {
+                // its plane at the point, and as much more as it rises over that distance
+                float here = a.y - (n.x * (at.x - a.x) + n.z * (at.z - a.z)) / n.y;
+                high = Mathf.Min(high, here + near * Mathf.Sqrt(n.x * n.x + n.z * n.z) / Mathf.Abs(n.y));
+            }
+            if (high > close) close = high;
+        }
+
+        /// <summary>Lane B616: <see cref="Tops"/> over the grid's (still) triangles near <paramref name="at"/>
+        /// (<see cref="Near"/>).</summary>
+        internal void TopsNear(Vector3 at, float reach, float highest, float bottom, float climb, float near, ref float top,
+            ref float close)
+        {
+            if (Corners.Length == 0) return;
+            int ax = CellX(at.x - reach), bx = CellX(at.x + reach), az = CellZ(at.z - reach), bz = CellZ(at.z + reach);
+            for (int z = az; z <= bz; z++)
+                for (int x = ax; x <= bx; x++)
+                {
+                    int c = z * _nx + x;
+                    for (int k = _cellStart[c]; k < _cellStart[c + 1]; k++)
+                    {
+                        int t = _cellTris[k], i = t * 3;
+                        var pc = Pieces[PieceOf[t]];
+                        if (!pc.On || pc.Dynamic) continue;
+                        if (Near(Corners[i], Corners[i + 1], Corners[i + 2], at, reach, highest, bottom, climb))
+                            Tops(Corners[i], Corners[i + 1], Corners[i + 2], at, near, ref top, ref close);
+                    }
+                }
+        }
+
+        /// <summary>Lane B616: a triangle whose corners are at one height (within a hundredth of its width).</summary>
+        internal static bool Level(Vector3 a, Vector3 b, Vector3 c)
+        {
+            float rise = Mathf.Max(a.y, Mathf.Max(b.y, c.y)) - Mathf.Min(a.y, Mathf.Min(b.y, c.y));
+            if (rise < 1e-4f) return true;
+            Vector3 n = Vector3.Cross(b - a, c - a);
+            return n.x * n.x + n.z * n.z <= 1e-4f * n.y * n.y;
+        }
+
+        /// <summary>Lane B616: how far a triangle runs along the way it slopes (horizontal units; 0 for a level one): a deck
+        /// plate's bevel is a few tenths, a hillside's triangle many units.</summary>
+        internal static float SlopeRun(Vector3 a, Vector3 b, Vector3 c)
+        {
+            Vector3 n = Vector3.Cross(b - a, c - a);
+            float h = Mathf.Sqrt(n.x * n.x + n.z * n.z);
+            if (h <= 0.01f * Mathf.Abs(n.y) || h < 1e-12f) return 0f;
+            float gx = n.x / h, gz = n.z / h;
+            float pa = a.x * gx + a.z * gz, pb = b.x * gx + b.z * gz, pc = c.x * gx + c.z * gz;
+            return Mathf.Max(pa, Mathf.Max(pb, pc)) - Mathf.Min(pa, Mathf.Min(pb, pc));
         }
 
         /// <summary>The highest point of the moving pieces' bounds near <paramref name="at"/>, capped at
@@ -282,13 +352,22 @@ namespace FFXU.Runtime.Rooms3D
         }
 
         /// <summary>Whether a triangle's footprint comes within <paramref name="reach"/> of <paramref name="at"/>
-        /// horizontally and it lies between <paramref name="bottom"/> and <paramref name="top"/>.</summary>
-        internal static bool Near(Vector3 a, Vector3 b, Vector3 c, Vector3 at, float reach, float top, float bottom)
+        /// horizontally and it lies between <paramref name="bottom"/> and <paramref name="top"/>. Lane B616:
+        /// <paramref name="climb"/> raises the top by that much for each unit the triangle reaches away from
+        /// <paramref name="at"/>: the floor of a slope up behind her is higher the further it is.</summary>
+        internal static bool Near(Vector3 a, Vector3 b, Vector3 c, Vector3 at, float reach, float top, float bottom,
+            float climb = 0f)
         {
             if (Mathf.Max(a.x, Mathf.Max(b.x, c.x)) < at.x - reach || Mathf.Min(a.x, Mathf.Min(b.x, c.x)) > at.x + reach)
                 return false;
             if (Mathf.Max(a.z, Mathf.Max(b.z, c.z)) < at.z - reach || Mathf.Min(a.z, Mathf.Min(b.z, c.z)) > at.z + reach)
                 return false;
+            if (climb > 0f)
+            {
+                float dx = Mathf.Max(at.x - Mathf.Min(a.x, Mathf.Min(b.x, c.x)), Mathf.Max(a.x, Mathf.Max(b.x, c.x)) - at.x);
+                float dz = Mathf.Max(at.z - Mathf.Min(a.z, Mathf.Min(b.z, c.z)), Mathf.Max(a.z, Mathf.Max(b.z, c.z)) - at.z);
+                top += climb * Mathf.Min(Mathf.Sqrt(dx * dx + dz * dz), reach * 1.5f);
+            }
             return !(Mathf.Min(a.y, Mathf.Min(b.y, c.y)) > top || Mathf.Max(a.y, Mathf.Max(b.y, c.y)) < bottom);
         }
 

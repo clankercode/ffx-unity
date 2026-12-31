@@ -77,7 +77,9 @@ Later in the same update hashed bytes can change. In the live test they do on ev
 command joins the queue, so the count of queued commands is one higher by the end of the update. The caller can also
 raise an overdrive gauge.
 
-Arming refuses duel rules (`0x20`), whose hash covers more than the battle's state, and ParityV2 without ParityV1.
+Arming refuses duel rules (`0x20`), whose hash covers more than the battle's state, and ParityV2 without ParityV1. A duel is
+started whole instead, with its teams and bags, and then hashed under its own rules
+([multiplayer-duel-engine.md](multiplayer-duel-engine.md)).
 Refusing is deliberate: the tap never reports a hash that is quietly wrong.
 
 ## Reading it from C#

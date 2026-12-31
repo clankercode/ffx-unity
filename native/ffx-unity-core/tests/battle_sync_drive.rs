@@ -94,6 +94,29 @@ struct Told {
 }
 /// (turn, actor, block, gil, the menu point's number)
 type Chosen = (u32, u32, Vec<u8>, i32, u32);
+/// `ffxu_battle_duel`.
+#[repr(C)]
+#[derive(Clone, Debug)]
+struct Duel {
+    team_a: [u8; 3],
+    team_b: [u8; 3],
+    given: u8,
+    reserved: u8,
+    shared_b: [u8; 0x20],
+    bag_b: [u8; 0x150],
+    abilities: [[u8; 0x1c]; 7],
+}
+
+/// `ffxu_battle_duel_state`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct DuelState {
+    stage: u32,
+    result: u32,
+    forfeit: u32,
+    hidden: u32,
+}
+
 /// `ffxu_buf`.
 #[repr(C)]
 struct Buf {
@@ -140,6 +163,9 @@ unsafe extern "C" {
     fn ffxu_battle_sync_status(g: *mut Game, out: *mut Status) -> i32;
     fn ffxu_battle_sync_drive_start(g: *mut Game, s: *const Start, block: *const u8, len: u32, keep: u32) -> i32;
     fn ffxu_battle_sync_go(g: *mut Game) -> i32;
+    fn ffxu_battle_sync_drive_duel(g: *mut Game, s: *const Start, d: *const Duel, block: *const u8, len: u32, keep: u32) -> i32;
+    fn ffxu_battle_sync_duel(g: *mut Game, out: *mut DuelState) -> i32;
+    fn ffxu_battle_sync_duel_forfeit(g: *mut Game, who: u32) -> i32;
     fn ffxu_request_save_borrow(g: *mut Game, block: *const u8, len: u32, keep: u32) -> i32;
     fn ffxu_save_borrow_state(g: *mut Game) -> i32;
     fn ffxu_battle_sync_seats(g: *mut Game, owners: *const u8, count: u32) -> i32;
@@ -437,10 +463,12 @@ impl Recorded {
             rnd2: word(69),
             rand_fixed: u32::from(u16::from_le_bytes([seed[280], seed[281]])),
         };
+        let r_is_duel = start.rules & 0x20 != 0;
         let hash = |l: &serde_json::Value| u32::from_str_radix(l["hash"].as_str().unwrap(), 16).unwrap();
         let turns = lines.iter().filter(|l| l["kind"] == "turn").map(|l| (n(&l["turn"]), n(&l["actor"]), hash(l)));
         let commands = lines.iter().filter(|l| l["kind"] == "command").map(|l| {
-            assert_eq!((&l["from"], &l["taken"]), (&"menu".into(), &true.into()));
+            assert!(l["from"] == "menu" || r_is_duel, "{}", l["from"]);
+            assert_eq!(l["taken"], true);
             (n(&l["turn"]), n(&l["actor"]), unhex(&l["block"]), l["gil"].as_i64().unwrap() as i32, n(&l["point"]))
         });
         Self { start, block, turns: turns.collect(), commands: commands.collect() }
@@ -1866,6 +1894,469 @@ fn play_game_over(folder: &Path) {
     });
     (0..120).for_each(|_| p.step());
     p.stop();
+}
+
+// ---- a duel (lane mp-duel-six-actor-spike)
+
+/// The duels' stage, and a duel's rules: ParityV1 and the duel's own.
+const STAGE: u32 = 0x01a9_0005;
+const DUEL_RULES: u32 = 0x21;
+/// In the save block: the party (3) and the reserve (17), the shared commands, the items' IDs and counts.
+const PARTIES: usize = 0x3d58;
+const SHARED: usize = 0x3d6c;
+const ITEM_IDS: usize = 0x3ecc;
+const ITEM_COUNTS: usize = 0x40cc;
+const ESCAPE_RULE: u32 = 0x0112_c9ff;
+/// `g_BtlAbilityMap`: 0x1c bytes a character.
+const ABILITY_MAP: u32 = 0x0113_5e00;
+/// The battle's party (7), and the monster on the stage.
+const BATTLE_PARTY: u32 = 0x0112_c895;
+const HIDDEN: u32 = 0x14;
+/// Where a model stands (`Ch_GetPos`), in its record.
+const MODEL_POS: u32 = 0xc;
+/// What a duelist does before it only attacks, each once: the window's command, what is picked in it, and whether it is for
+/// the other team. All of them are for a group, which in a duel is a team.
+const CHOICES: [(u16, u16, bool); 3] = [(0x3115, 0x3053, true), (0x3116, 0x3039, true), (0x3001, MEGA_POTION, false)];
+const MEGA_POTION: u16 = 0x2003;
+/// The lists of the open target window: how many, and the targets' bits.
+const TARGETS: [(u32, u32); 2] = [(0x0133_d17c, 0x0133_d180), (0x0133_d1d0, 0x0133_d1d4)];
+
+/// The save's own six, in two teams: those in front against the first three behind them.
+fn teams(block: &mut [u8]) -> Duel {
+    let mut lists: Vec<u8> = block[PARTIES..][..20].to_vec();
+    let (front, behind) = lists.split_at_mut(3);
+    behind.sort_by_key(|&c| (c > 6, c));
+    assert!(front.iter().chain(&behind[..3]).all(|&c| c <= 6), "six are there: {front:?} {behind:?}");
+    let (team_a, team_b) = ([front[0], front[1], front[2]], [behind[0], behind[1], behind[2]]);
+    block[PARTIES..][..20].copy_from_slice(&lists);
+    let mut bag_b = [0; 0x150];
+    bag_b[..0xe0].copy_from_slice(&block[ITEM_IDS..][..0xe0]);
+    bag_b[0xe0..].copy_from_slice(&block[ITEM_COUNTS..][..0x70]);
+    let shared_b = block[SHARED..][..0x20].try_into().unwrap();
+    let given = team_a.iter().chain(&team_b).fold(0, |m, c| m | 1 << c);
+    let abilities = std::array::from_fn(|c| [0xc0 | c as u8; 0x1c]);
+    Duel { team_a, team_b, given, reserved: 0, shared_b, bag_b, abilities }
+}
+
+fn duel_start() -> Start {
+    Start {
+        battle: 0,
+        update: 0,
+        scene: STAGE,
+        first_strike: -1,
+        encounter_a: 0,
+        encounter_b: 0,
+        rules: DUEL_RULES,
+        seed_digest: 0,
+        block_digest: 0,
+        block_len: 0,
+        brnd: std::array::from_fn(|k| 0x0101_4207u32.wrapping_mul(2 * k as u32 + 1)),
+        rnd: 0x1357_9bdf,
+        rnd2: 0x0246_8ace,
+        rand_fixed: 0x5a5a,
+    }
+}
+
+impl Play {
+    fn duel(&self) -> DuelState {
+        let mut d = DuelState::default();
+        assert_eq!(unsafe { ffxu_battle_sync_duel(self.g, &mut d) }, 1);
+        d
+    }
+
+    fn actor(&self, i: u32, o: u32, len: usize) -> Vec<u8> {
+        self.memory(self.word(CHR_TOP) + 0xf90 * i + o, len)
+    }
+
+    fn vector(&self, addr: u32) -> [f32; 4] {
+        let b = self.memory(addr, 16);
+        std::array::from_fn(|k| f32::from_le_bytes(b[4 * k..4 * k + 4].try_into().unwrap()))
+    }
+
+    /// In the battle, with HP, not KO'd, fled or stone.
+    fn stands(&self, i: u32) -> bool {
+        self.hp(i) as i32 > 0 && self.actor(i, 0xdc8, 1) == [1] && self.actor(i, 0xdcc, 3) == [0; 3]
+    }
+
+    /// Everything a duel needs, up to its battle's start.
+    fn challenge(&self, start: &Start, block: &[u8], d: &Duel, seats: [u8; 0x1c]) {
+        self.arm();
+        self.seat(seats);
+        assert_eq!(unsafe { ffxu_request_save_borrow(self.g, block.as_ptr(), BLOCK as u32, 0) }, 1);
+        assert_eq!(unsafe { ffxu_battle_sync_drive_duel(self.g, start, d, block.as_ptr(), BLOCK as u32, 0) }, 0);
+        self.step_until(3000, "the duel's start", || self.status().running == 1);
+        assert_eq!(self.duel(), DuelState { stage: 1, forfeit: 3, ..DuelState::default() });
+    }
+
+    /// The six as they stand at the barrier.
+    fn check_six(&self, d: &Duel) {
+        let six: Vec<u32> = d.team_a.iter().chain(&d.team_b).map(|&c| c.into()).collect();
+        assert_eq!(self.duel(), DuelState { stage: 2, result: 0, forfeit: 3, hidden: 1 << HIDDEN });
+        let party: Vec<u8> = six.iter().map(|&c| c as u8).chain([0xff]).collect();
+        assert_eq!(self.memory(BATTLE_PARTY, 7), party);
+        for &c in &six {
+            assert_eq!(self.memory(ABILITY_MAP + 0x1c * c, 0x1c), d.abilities[c as usize], "{c}'s own record");
+        }
+        let mut at = Vec::new();
+        for (&c, k) in six.iter().zip(0u8..) {
+            assert!(self.stands(c), "{c} stands");
+            assert_eq!(self.actor(c, 0x4fd, 2), [3, k], "{c}'s place");
+            assert_ne!(self.word(self.word(CHR_TOP) + 0xf90 * c), 0, "{c} has a model");
+            let p = self.vector(self.word(self.word(CHR_TOP) + 0xf90 * c) + MODEL_POS);
+            let angle = f32::from_le_bytes(self.actor(c, 0x514, 4).try_into().unwrap());
+            let shows = self.actor(c, 0x16, 4);
+            eprintln!("DUEL: {c} at place {k}: {:.1} {:.1} {:.1}, faces {angle:.3}, shows {shows:?}, HP {}", p[0], p[1], p[2], self.hp(c));
+            at.push((p, angle));
+        }
+        for k in 0..3 {
+            // the same middle between each and its mirror image, and each looks across it
+            let middle = |k: usize| [0, 2].map(|c| (at[k].0[c] + at[k + 3].0[c]) / 2.0);
+            assert!(middle(k).iter().zip(middle(0)).all(|(a, b)| (a - b).abs() < 0.1), "{k}: {:?} {:?}", middle(k), middle(0));
+        }
+        let centre = |of: &[([f32; 4], f32)]| [0, 2].map(|c| of.iter().map(|p| p.0[c]).sum::<f32>() / 3.0);
+        for (k, (p, angle)) in at.iter().enumerate() {
+            let to = centre(if k < 3 { &at[3..] } else { &at[..3] });
+            let want = (to[1] - p[2]).atan2(to[0] - p[0]);
+            assert!((angle - want).abs() < 0.01, "{k} faces {angle}, the others are at {want}");
+        }
+        assert_eq!(self.actor(HIDDEN, 0xdc8, 1), [0], "the monster is in no battle");
+        assert_eq!(self.actor(HIDDEN, 0x17, 2), [0, 0], "nor to be seen");
+    }
+
+    /// The menu points of a duel, each answered with the first of [`CHOICES`] the actor has and has not used, else an
+    /// attack on the first foe who stands. Until it is over, or `most` were answered; what was chosen.
+    fn fight(&self, d: &Duel, most: usize) -> Vec<(u32, u32, u16)> {
+        let battle = self.status().battle;
+        let mut seen = self.told(BEGAN).unwrap().seq;
+        let mut chosen: Vec<(u32, u32, u16)> = Vec::new();
+        for _ in 0..30000 {
+            if self.status().running == 0 || chosen.len() == most {
+                return chosen;
+            }
+            self.step();
+            let points: Vec<_> = self.since(&mut seen).into_iter().filter(|e| e.kind == POINT).collect();
+            for at in points {
+                assert_eq!(at.b, u32::from(REMOTE), "the seat of {}", at.a);
+                let [friends, foes] = self.standing(d, at.a);
+                // both sides at once is no choice of any menu
+                let both = block_of(at.a, &[(0x3001, MEGA_POTION, friends | foes)]);
+                assert!(self.offer(battle, &at, &both, 0, &mut seen).is_some());
+                let used = |id: u16| chosen.iter().any(|c| (c.1, c.2) == (at.a, id));
+                let picked = CHOICES.into_iter().filter(|c| !used(c.1)).find(|&(window, id, theirs)| {
+                    let block = block_of(at.a, &[(window, id, if theirs { foes } else { friends })]);
+                    self.offer(battle, &at, &block, 0, &mut seen).is_none()
+                });
+                if picked.is_none() {
+                    let one = block_of(at.a, &[(0x3000, 0xff, 1 << foes.trailing_zeros())]);
+                    assert_eq!(self.offer(battle, &at, &one, 0, &mut seen), None, "an attack of {}", at.a);
+                }
+                chosen.push((at.turn, at.a, picked.map_or(0x3000, |c| c.1)));
+            }
+        }
+        panic!("no end: {:?} {}", self.duel(), self.state());
+    }
+
+    /// Those of the actor's own team and of the other who stand, a bit each.
+    fn standing(&self, d: &Duel, actor: u32) -> [u32; 2] {
+        let bits = |of: [u8; 3]| of.into_iter().filter(|&c| self.stands(c.into())).fold(0u32, |m, c| m | 1 << c);
+        let sides = [bits(d.team_a), bits(d.team_b)];
+        if d.team_a.contains(&(actor as u8)) { sides } else { [sides[1], sides[0]] }
+    }
+
+    /// The field again, with the player's own save.
+    fn after_the_duel(&self, own: &[u8], map: &[u8]) {
+        assert_eq!((self.duel().stage, self.memory(ESCAPE_RULE, 1)), (3, vec![0]));
+        let mut n = 0;
+        self.step_until(3000, "the player's own save", || {
+            n += 1;
+            if n % 30 == 0 && self.word(MENUS) & RESULTS != 0 {
+                self.press(CONFIRM);
+            }
+            unsafe { ffxu_save_borrow_state(self.g) == 0 }
+        });
+        let now = self.block();
+        let differ: Vec<_> = (0..BLOCK).filter(|&k| now[k] != own[k]).collect();
+        assert!(differ.is_empty(), "not the player's own block: {differ:x?}");
+        assert!(self.memory(ABILITY_MAP, 7 * 0x1c) == map, "not the player's own records");
+        assert_eq!(self.state()["map"].as_u64().map(|m| m != 0x17), Some(true), "no game over");
+    }
+}
+
+/// The challenger's game: a duel of its save's own six to its end.
+fn play_duel(folder: &Path) {
+    let p = Play::boot(folder, 109);
+    let (own, map) = (p.block(), p.memory(ABILITY_MAP, 7 * 0x1c));
+    let mut block = p.memory(SAVE_BLOCK, BLOCK);
+    let d = teams(&mut block);
+    let start = duel_start();
+    // an ordinary start never is one, and a duel needs the rule, the stage and its teams in the block
+    let ask = |s: &Start, d: &Duel| unsafe { ffxu_battle_sync_drive_duel(p.g, s, d, block.as_ptr(), BLOCK as u32, 0) };
+    assert_eq!(unsafe { ffxu_battle_sync_drive_start(p.g, &start, block.as_ptr(), BLOCK as u32, 0) }, 4);
+    assert_eq!(ask(&Start { rules: 1, ..start.clone() }, &d), 4);
+    assert_eq!(ask(&Start { scene: STAGE + 1, ..start.clone() }, &d), 3);
+    assert_eq!(ask(&start, &Duel { team_a: d.team_b, team_b: d.team_a, ..d.clone() }), 3);
+    p.challenge(&start, &block, &d, seated(REMOTE, 0));
+    p.step_until(3000, "the barrier", || p.told(READY).is_some());
+    p.check_six(&d);
+    p.through_the_barrier(20);
+    let chosen = p.fight(&d, usize::MAX);
+    p.tell_duel(&chosen);
+    CHOICES.iter().for_each(|c| assert!(chosen.iter().any(|did| did.2 == c.1), "nobody chose {:#x}", c.1));
+    p.after_the_duel(&own, &map);
+    p.stop();
+}
+
+impl Play {
+    fn tell_duel(&self, chosen: &[(u32, u32, u16)]) {
+        let turns = self.turns();
+        for t in &turns {
+            let did = chosen.iter().find(|c| c.0 == t.0).map_or(0, |c| c.2);
+            eprintln!("  turn {} actor {} hash {:08x} {did:#x}", t.0, t.1, t.2);
+        }
+        let end = self.told(END).expect("the end");
+        eprintln!("DUEL: {} turns, end {:?}, {:?}", turns.len(), (end.a, end.b, end.c), self.duel());
+        assert_eq!((end.a, end.b, end.c), (1, 2, 0), "a win to the game, and no game over");
+        assert!((1..=3).contains(&self.duel().result));
+        for of in [0u32..7, 7..0x1f] {
+            let took = turns.iter().filter(|t| of.contains(&t.1)).count();
+            assert_eq!(took > 0, of.start == 0, "only the six have turns");
+        }
+    }
+}
+
+/// The other duelist's game: another save in another room, other random streams, a longer wait at the barrier, and team
+/// B's windows open, as they are its player's. The same start and commands make the same duel.
+fn play_duel_there(folder: &Path) {
+    let r = recording();
+    let p = Play::boot(folder, 7);
+    assert_eq!(unsafe { ffxu_eval_write(p.g, BRND, [0x5a; 68 * 4].as_ptr(), 68 * 4) }, 1);
+    let (own, map) = (p.block(), p.memory(ABILITY_MAP, 7 * 0x1c));
+    let d = teams(&mut r.block.clone());
+    let mut seats = seated(REMOTE, 0);
+    d.team_b.iter().for_each(|&c| seats[usize::from(c)] = LOCAL);
+    p.challenge(&r.start, &r.block, &d, seats);
+    p.step_until(3000, "the barrier", || p.told(READY).is_some());
+    p.check_six(&d);
+    p.through_the_barrier(300);
+    let battle = p.status().battle;
+    let mut seen = p.told(BEGAN).unwrap().seq;
+    let mut opened = 0;
+    p.step_until(30000, "the duel's end", || {
+        for at in p.since(&mut seen) {
+            opened += usize::from(at.kind == MENU);
+            assert_ne!(at.kind, UNFIT, "{at:?}");
+            if at.kind == POINT {
+                let c = r.commands.iter().find(|c| is_for(c, &at)).unwrap_or_else(|| panic!("no command for {at:?}"));
+                assert_eq!(p.submit(battle, c), 0);
+            }
+        }
+        p.status().running == 0
+    });
+    p.tell_duel(&[]);
+    assert_eq!(p.turns(), r.turns);
+    let theirs = r.commands.iter().filter(|c| d.team_b.contains(&(c.1 as u8))).count();
+    assert!(theirs > 0 && opened == theirs, "{opened} windows for {theirs} choices of team B");
+    p.after_the_duel(&own, &map);
+    p.stop();
+}
+
+/// Each turn's hash again, from what the recording says went into it and the protocol's layout.
+fn check_duel_hashes(path: &Path) {
+    let fnv = |h: u32, b: &[u8]| b.iter().fold(h, |h, &b| (h ^ u32::from(b)).wrapping_mul(0x0100_0193));
+    let r = Recorded::read(path);
+    let bag = |block: &[u8]| [&block[ITEM_IDS..][..0xe0], &block[ITEM_COUNTS..][..0x70]].concat();
+    let bags = [bag(&r.block), teams(&mut r.block.clone()).bag_b.to_vec()].concat();
+    let text = std::fs::read_to_string(path).unwrap();
+    let lines = text.lines().map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap());
+    let states: Vec<_> = lines.filter(|l| l["kind"] == "turn").map(|l| unhex(&l["state"])).collect();
+    assert!(!states.is_empty() && states.len() == r.turns.len());
+    for (state, turn) in states.iter().zip(&r.turns) {
+        // 0x33 bytes a live actor (its slot, then what is hashed), two and one of the battle, 8 more an actor, the forfeit
+        let n = (state.len() - 4) / (0x33 + 8);
+        assert_eq!(state.len(), n * (0x33 + 8) + 4);
+        let (actors, rest) = state.split_at(n * 0x33);
+        let h = actors.chunks(0x33).fold(0x811c_9dc5, |h, a| fnv(h, &a[1..]));
+        let h = fnv(fnv(h, &rest[..3]), &rest[3..3 + 8 * n]);
+        assert_eq!(fnv(fnv(h, &bags), &rest[3 + 8 * n..]), turn.2, "turn {}", turn.0);
+    }
+}
+
+/// The other ways out of a duel, and a battle of the player's own after each.
+fn play_duel_out(folder: &Path, how: &str) {
+    let p = Play::boot(folder, 109);
+    let (own, map) = (p.block(), p.memory(ABILITY_MAP, 7 * 0x1c));
+    let mut block = p.memory(SAVE_BLOCK, BLOCK);
+    let d = teams(&mut block);
+    p.challenge(&duel_start(), &block, &d, seated(REMOTE, 0));
+    let mut want = (1, 0);
+    match how {
+        // before Go: nobody has to be there for it
+        "early" => {
+            p.step_until(3000, "the barrier", || p.told(READY).is_some());
+            assert_eq!(unsafe { ffxu_battle_sync_duel_forfeit(p.g, 2) }, 1);
+            assert_eq!(unsafe { ffxu_battle_sync_go(p.g) }, 1);
+            want.1 = 3;
+        }
+        "left" => {
+            p.through_the_barrier(0);
+            p.fight(&d, 2);
+            assert_eq!(unsafe { ffxu_battle_sync_duel_forfeit(p.g, 1) }, 1);
+            assert_eq!(unsafe { ffxu_battle_sync_duel_forfeit(p.g, 0) }, 0);
+            want.1 = 5;
+        }
+        "escape" => {
+            p.through_the_barrier(0);
+            p.step_until(3000, "a turn", || p.told(POINT).is_some());
+            let at = p.told(POINT).unwrap();
+            let mut seen = at.seq;
+            let taken = block_of(at.a, &[(0x3002, 6, 0)]);
+            assert_eq!(p.offer(at.battle, &at, &taken, 0, &mut seen), Some(2), "no Switch");
+            let escape = block_of(at.a, &[(0x3003, 0xff, 1 << at.a)]);
+            assert_eq!(p.offer(at.battle, &at, &escape, 0, &mut seen), None);
+            want.1 = if d.team_a.contains(&(at.a as u8)) { 4 } else { 5 };
+        }
+        // Flee marks everyone of both teams as fled: it is the side whose command it was that gives up
+        "flee" => {
+            p.through_the_barrier(0);
+            let battle = p.status().battle;
+            let mut seen = p.told(BEGAN).unwrap().seq;
+            let mut by = None;
+            for _ in 0..9000 {
+                p.step();
+                let Some(at) = p.since(&mut seen).into_iter().find(|e| e.kind == POINT) else { continue };
+                let [friends, foes] = p.standing(&d, at.a);
+                if p.offer(battle, &at, &block_of(at.a, &[(0x3114, 0x3018, friends)]), 0, &mut seen).is_none() {
+                    by = Some(at.a as u8);
+                    break;
+                }
+                let one = block_of(at.a, &[(0x3000, 0xff, 1 << foes.trailing_zeros())]);
+                assert_eq!(p.offer(battle, &at, &one, 0, &mut seen), None);
+            }
+            want.1 = if d.team_a.contains(&by.expect("somebody who can flee")) { 4 } else { 5 };
+        }
+        // the player's load: the battle is thrown away
+        _ => {
+            p.through_the_barrier(0);
+            p.step_until(3000, "a turn", || p.told(POINT).is_some());
+            p.leave(false);
+            want.0 = ABORTED;
+        }
+    }
+    p.step_until(9000, "the duel's end", || p.status().running == 0);
+    let end = p.told(END).unwrap();
+    eprintln!("DUEL OUT {how}: {:?} {:?}", (end.a, end.b, end.c), p.duel());
+    assert_eq!((end.a, p.duel().result), want);
+    p.step_until(3000, "the field", || p.memory(STATUS, 1) == [0]);
+    p.after_the_duel(&own, &map);
+    // the player's next battle is the game's: monsters to fight, three in front, everyone's commands
+    p.close_menus();
+    assert_eq!(unsafe { ffxu_request_battle(p.g, 6, 0, 0) }, 1);
+    p.step_until(3000, "the next battle", || p.word(WINDOW_OPEN) != 0);
+    assert_eq!(p.memory(BATTLE_PARTY + 3, 4), [0xff; 4]);
+    assert!(p.stands(HIDDEN));
+    p.f4_on();
+    p.to_the_battles_end();
+    p.stop();
+}
+
+/// The game's own windows for a member of each team: its target window opens on the other team, and holds the three of
+/// them and nobody of the stage.
+fn play_duel_windows(folder: &Path) {
+    let p = Play::boot(folder, 109);
+    let mut block = p.memory(SAVE_BLOCK, BLOCK);
+    let d = teams(&mut block);
+    p.challenge(&duel_start(), &block, &d, seated(LOCAL, 0));
+    p.through_the_barrier(0);
+    let mut teams = [false; 2];
+    for _ in 0..8 {
+        if teams == [true; 2] || p.status().running == 0 {
+            break;
+        }
+        p.step_until(3000, "a window", || p.word(WINDOW_OPEN) != 0);
+        (0..30).for_each(|_| p.step());
+        let actor = p.word(WINDOW_OPEN).trailing_zeros() as u8;
+        let mine = usize::from(d.team_b.contains(&actor));
+        let bits = |of: [u8; 3]| of.iter().filter(|c| p.stands(u32::from(**c))).map(|c| 1 << c).collect::<Vec<u32>>();
+        let sides = [bits([d.team_a, d.team_b][mine]), bits([d.team_a, d.team_b][1 - mine])];
+        let before = p.commands().len();
+        p.act(Pick(0x3000));
+        let listed = TARGETS.map(|(n, at)| (0..p.u16(n).into()).map(|k: u32| p.word(at + 4 * k)).collect::<Vec<_>>());
+        let sort = |mut v: Vec<u32>| {
+            v.sort_unstable();
+            v
+        };
+        let aimed = p.word(AIMED);
+        eprintln!("DUEL WINDOW: actor {actor}: {listed:x?}, aims at {aimed:#x}");
+        assert_eq!(listed.map(sort), sides.clone().map(sort), "actor {actor}");
+        assert!(sides[1].contains(&aimed), "it opens on a foe");
+        p.press(CONFIRM);
+        p.step_until(60, "the attack", || p.commands().len() > before);
+        let c = p.commands()[before];
+        assert_eq!((c.actor, &c.block[8..10], &c.block[16..20]), (actor.into(), &[0, 0x30][..], &aimed.to_le_bytes()[..]));
+        teams[mine] = true;
+    }
+    assert_eq!(teams, [true; 2], "a window for each team");
+    // a group is a whole team, the own one first for an item that heals
+    p.step_until(3000, "a window", || p.word(WINDOW_OPEN) != 0);
+    (0..30).for_each(|_| p.step());
+    let actor = p.word(WINDOW_OPEN).trailing_zeros();
+    let sides = p.standing(&d, actor);
+    let before = p.commands().len();
+    p.act(Pick(0x3001));
+    p.act(Pick(MEGA_POTION));
+    let listed = TARGETS.map(|(n, at)| (0..p.u16(n).into()).map(|k: u32| p.word(at + 4 * k)).collect::<Vec<_>>());
+    eprintln!("DUEL WINDOW: actor {actor}, a group: {listed:x?}, aims at {:#x}", p.word(AIMED));
+    assert_eq!((listed, p.word(AIMED)), (sides.map(|s| vec![s]), sides[0]));
+    p.press(CONFIRM);
+    p.step_until(60, "the item", || p.commands().len() > before);
+    assert_eq!(p.commands()[before].block[16..20], sides[0].to_le_bytes());
+    p.stop();
+}
+
+/// Records a duel on one game and plays it again on another.
+#[test]
+fn a_duel_of_six_is_the_same_on_two_games() {
+    const TEST: &str = "a_duel_of_six_is_the_same_on_two_games";
+    match as_child() {
+        Some((k, folder)) if k == "duel" => return play_duel(&folder),
+        Some((k, folder)) if k == "duel-there" => return play_duel_there(&folder),
+        Some((k, _)) => panic!("no child {k}"),
+        None => {}
+    }
+    if !has_game(TEST) {
+        return;
+    }
+    let recordings = Recordings::new("duel");
+    let (here, there) = (recordings.0.join("here.jsonl"), recordings.0.join("there.jsonl"));
+    let _ = std::fs::remove_dir_all(child_with(TEST, "duel", "duel", &[("FFXU_BATTLE_TAP_RECORD", &here)]));
+    let env = [(RECORDING, here.as_path()), ("FFXU_BATTLE_TAP_RECORD", &there)];
+    let _ = std::fs::remove_dir_all(child_with(TEST, "duel-there", "duel-there", &env));
+    [here, there].iter().for_each(|path| check_duel_hashes(path));
+}
+
+fn duel_children(test: &str, kinds: &[&str]) {
+    match as_child() {
+        Some((k, folder)) if k == "duel-windows" => play_duel_windows(&folder),
+        Some((k, folder)) if k.starts_with("duel-") => play_duel_out(&folder, &k[5..]),
+        Some((k, _)) => panic!("no child {k}"),
+        None if has_game(test) => {
+            for kind in kinds {
+                let _ = std::fs::remove_dir_all(child_with(test, kind, kind, &[]));
+            }
+        }
+        None => {}
+    }
+}
+
+#[test]
+fn a_duels_windows_offer_the_other_team() {
+    duel_children("a_duels_windows_offer_the_other_team", &["duel-windows"]);
+}
+
+#[test]
+fn every_way_out_of_a_duel_leaves_the_players_own_game() {
+    let kinds = ["duel-early", "duel-left", "duel-escape", "duel-flee", "duel-load"];
+    duel_children("every_way_out_of_a_duel_leaves_the_players_own_game", &kinds);
 }
 
 /// Records the battle once by the child `record` and plays `kind` from it.

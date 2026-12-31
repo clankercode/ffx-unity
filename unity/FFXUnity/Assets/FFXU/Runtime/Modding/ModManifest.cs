@@ -45,7 +45,8 @@ namespace FFXU.Modding
         // FFXU may now take a takeover away, so whoever can hold one can hear of it).
         // 71 B618 (mp-avatars-and-model-override: ffxu.field.override_leader_model, the story's people as members and figures;
         // owner, override and costumes in leader_model() for every mod from API 38 on).
-        public const int CurrentApi = 71;
+        // 72 mp-full-avatar-roster (Yunalesca, Cid, Maester Kinoc and Botta as members and figures; 32 choices in a settings row).
+        public const int CurrentApi = 72;
         public const string FileName = "mod.toml", DefaultEntry = "main.lua";
         private static readonly Regex IdPattern = new Regex("^[a-z0-9][a-z0-9_-]{0,63}$", RegexOptions.CultureInvariant);
 

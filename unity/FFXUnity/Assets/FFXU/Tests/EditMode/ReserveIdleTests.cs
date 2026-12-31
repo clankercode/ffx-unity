@@ -200,6 +200,28 @@ public sealed class ReserveIdleTests
         Assert.That(ReserveIdle.CacheCount, Is.LessThanOrEqualTo(ReserveIdle.MaxCacheEntries));
     }
 
+    /// <summary>Two models that borrow one skeleton's motion number their bones each as they like: neither gets the other's clip,
+    /// nor the skeleton's own.</summary>
+    [Test]
+    public void TwoWearersOfOneMotionHaveAClipEach()
+    {
+        var asked = new List<string>();
+        ReserveIdle.ReadOverride = (m, n) => { asked.Add($"{m} {n:x4}"); return ClipBytes(3, 68); };
+        ReserveIdle.WornReadOverride = (wearer, owner, n) => { asked.Add($"{wearer} {owner} {n:x4}"); return ClipBytes(3, wearer == "n175" ? 70 : 84); };
+        ReserveIdle.Clip? Of(string wearer, string owner)
+        {
+            Assert.That(ReserveIdle.TryClip(wearer, owner, 0x1001, out var clip), Is.True);
+            return clip;
+        }
+        var botta = Of("n175", "k004");
+        var other = Of("n176", "k004");
+        Assert.That(ReserveIdle.TryClip("k004", 0x1001, out var own), Is.True);
+        Assert.That((botta!.Bones, other!.Bones, own!.Bones), Is.EqualTo((70, 84, 68)));
+        Assert.That((botta.Motion, other.Motion), Is.EqualTo((0x1001, 0x1001)));
+        Assert.That((Of("n175", "k004"), Of("n176", "k004"), Of("k004", "k004")), Is.EqualTo((botta, other, own)), "each kept");
+        Assert.That(asked, Is.EqualTo(new[] { "n175 k004 1001", "n176 k004 1001", "k004 1001" }), "and read once");
+    }
+
     [Test]
     public void AnAeonsIdleIsTheOneItsChrNamesReadOnceAndThePartyTableNeedsNoRead()
     {

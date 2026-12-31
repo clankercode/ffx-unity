@@ -1784,7 +1784,7 @@ namespace FFXU.Tests
             string words = new string('w', letters);
             ulong mid = 1, seq = 1;
             byte[] Line(byte scope, byte flags, uint from) => Said(scope, mid++, words, from, "Player number " + from, flags, seq++);
-            byte[] Walk(int n) => PoseOf(ids[n % ids.Length], seq++, model: (ushort)(n % 7));
+            byte[] Walk(int n) => PoseOf(ids[n % ids.Length], seq++, model: (ushort)(n % 7 + 1));
             p.Join("BCDF", more);
             p.Frames(20);
             long most = 0;
@@ -1850,7 +1850,7 @@ namespace FFXU.Tests
                     p.Dialer.Say(p.Link, new[] { Player.Room(round % 2 == 0 ? "BCDG" : "BCDF", more) }
                         .Concat(Enumerable.Range(0, 50).Select(_ => Line(Party, 1, 20, words))).Append(FakeRelay.ReplayDone(0))
                         .Concat(Enumerable.Range(0, 50).Select(_ => Line(World, 1, 20, words)))
-                        .Concat(Enumerable.Range(0, 60).Select(i => PoseOf(ids[i % ids.Length], seq++, model: (ushort)(i % 7)))).ToArray());
+                        .Concat(Enumerable.Range(0, 60).Select(i => PoseOf(ids[i % ids.Length], seq++, model: (ushort)(i % 7 + 1)))).ToArray());
                     p.Frame(ms);
                     p.Frames(80);
                     if (p.MostSteps > most) (most, at) = (p.MostSteps, $"region {off} frames later, round {round}");

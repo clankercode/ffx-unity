@@ -43,10 +43,13 @@ mod gate; // lane B606: whose turn it is to choose
 mod house; // lane B611 (mp-battle-api): speed and pause while a battle is shared
 mod tables; // lane B611: whether two games have the same moves
 mod ai_stream; // lane B612 (mp-ai-stream): the monsters' private random stream
+mod duel; // lane mp-duel-six-actor-spike: a battle of six party members, three a side
+mod weapon_slots; // the same: weapon effects for more than four of them
 use commands::EVENT_COMMAND;
 pub use commands::{BLOCK as COMMAND_BLOCK, Command, Reject, command, submit};
 use drive::{EVENT_ABANDONED, EVENT_BEGAN, EVENT_READY, EVENT_REFUSED};
-pub use drive::{Refusal, begin_own, check as check_drive, go, hold, request as request_drive};
+pub use drive::{Refusal, begin_own, check as check_drive, check_duel, go, hold, request as request_drive};
+pub use duel::{Setup as Duel, Status as DuelStatus, forfeit as forfeit_duel, status as duel_status};
 pub use fiend::{Move as FiendMove, moves as fiend_moves};
 use gate::{EVENT_POINT, EVENT_UNFIT};
 pub use gate::{SEATS, seats};
@@ -262,8 +265,8 @@ fn live_hash(mem: &impl ffx_bridge::Mem, rules: u8, ai: Option<u32>) -> u32 {
 }
 
 /// The bytes [`live_hash`] goes over, for a recording (lane B606), so that two that split can say in which field: for
-/// each slot with an actor its number and its [`HASHED`] bytes, then `rand_fixed` and the cue count, and the monsters'
-/// private word if the battle has one.
+/// each slot with an actor its number and its [`HASHED`] bytes, then `rand_fixed` and the cue count, the monsters'
+/// private word if the battle has one, and in a duel what its own part goes over but for the bags ([`duel::state_bytes`]).
 fn live_state(mem: &impl ffx_bridge::Mem, ai: Option<u32>) -> Vec<u8> {
     let top = CHR_TOP.get(mem);
     let mut record = [0u8; RECORD];
@@ -275,6 +278,7 @@ fn live_state(mem: &impl ffx_bridge::Mem, ai: Option<u32>) -> Vec<u8> {
     out.extend(mem.read::<u16>(RAND_FIXED).to_le_bytes());
     out.push(mem.read(COMMAND_CUES));
     out.extend(ai.into_iter().flat_map(u32::to_le_bytes));
+    out.extend(duel::state_bytes(mem));
     out
 }
 
@@ -660,7 +664,8 @@ fn tell(change: impl FnOnce(&mut State)) {
 
 /// Arms the tap for battles that start from now on, hashing under `rules` (the protocol's Start rules
 /// byte). False, with the tap left as it was, for rules it cannot hash truthfully: ParityV2 without the ParityV1
-/// it builds on, a duel, which hashes more than the battle's state.
+/// it builds on, and a duel, which is more than its rules: that one is asked for whole ([`check_duel`]), and its battle is
+/// hashed under its own rules.
 pub fn arm(rules: u32) -> bool {
     let Ok(rules) = u8::try_from(rules) else { return false };
     if rules & RULE_PVP != 0 || ai_stream::lacks_v1(u32::from(rules)) {
@@ -742,6 +747,7 @@ pub fn leave_first(shared: &std::sync::Arc<ffx_host::exec::Shared>) -> LeaveFirs
 pub fn reset() {
     disarm();
     drive::reset();
+    duel::reset();
     house::reset();
     lock().recording = false;
     *recorder() = None;
@@ -775,6 +781,7 @@ pub fn register(table: &mut Table) {
     assert!(table.chain(BATTLE_END_CALLBACK, Link::Rust(on_battle_end_callback)));
     assert!(table.chain(crate::hidden::ANIMATE, Link::Rust(on_animate)));
     drive::register(table); // after the tap's, so before them
+    duel::register(table);
     if let Some(path) = record_path() {
         match record_to(&path, RECORDING_CAP) {
             Ok(()) => eprintln!("ffx battle tap: recording to {} (it holds a save)", path.display()),
@@ -855,7 +862,7 @@ fn on_regist_input_cue(e: &mut Exec, args: &Args, next: Next) -> Ret {
         if s.running {
             s.turn.turn += 1;
             s.turn.actor = args.arg(Conv::Cdecl, 0) & 0xff;
-            s.turn.hash = live_hash(&e.mem(), s.start.rules as u8, ai);
+            s.turn.hash = duel::hash(&e.mem(), live_hash(&e.mem(), s.start.rules as u8, ai));
             s.turn.update = update;
             let Status { actor, hash, .. } = s.turn;
             s.event(EVENT_TURN, update, [actor, hash, 0]);
@@ -1486,6 +1493,7 @@ mod tests {
         drive::tests::register_game(&mut table);
         commands::tests::register_game(&mut table);
         ai_stream::tests::register_game(&mut table);
+        duel::tests::register_game(&mut table);
         register(&mut table);
         let e = crate::test_support::test_exec(table);
         let mut mem = e.mem();

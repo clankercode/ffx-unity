@@ -182,15 +182,16 @@ namespace FFXU.Runtime.Rooms3D
         /// <see cref="TryDrawnAbove"/>) whose footprint comes within <paramref name="reach"/> of <paramref name="at"/> horizontally
         /// and that lie between <paramref name="below"/> under it and <see cref="StepUp"/> over it, so cloth can rest each
         /// link on the floor under that link rather than on the plane under the character. Grows <paramref name="into"/>
-        /// only when it is too small; returns the corners copied (three a triangle).
+        /// only when it is too small; returns the corners copied (three a triangle). Lane B616: <paramref name="climb"/>
+        /// raises the top with the distance (<see cref="FloorTris.Near"/>).
         /// </summary>
-        internal static int GatherNear(Vector3 at, float reach, float below, ref Vector3[] into)
+        internal static int GatherNear(Vector3 at, float reach, float below, ref Vector3[] into, float climb = 0f)
         {
             if (!Active) return 0;
             float top = at.y + StepUp, bottom = at.y - below;
             int n = 0;
             for (int i = 0; i + 2 < _count; i += 3)
-                if (FloorTris.Near(_tris[i], _tris[i + 1], _tris[i + 2], at, reach, top, bottom))
+                if (FloorTris.Near(_tris[i], _tris[i + 1], _tris[i + 2], at, reach, top, bottom, climb))
                     FloorTris.Add(ref into, ref n, _tris[i], _tris[i + 1], _tris[i + 2]);
             return n;
         }
@@ -200,10 +201,12 @@ namespace FFXU.Runtime.Rooms3D
         /// <paramref name="at"/> horizontally and between <paramref name="below"/> under it and <see cref="StepUp"/> over it;
         /// false with none. Cloth skips the per-link search for joints higher than this.
         /// </summary>
-        internal static bool DrawnTopNear(Vector3 at, float reach, float below, out Vector3 highest)
+        internal static bool DrawnTopNear(Vector3 at, float reach, float below, float climb, out Vector3 highest,
+            out bool sloped)
         {
             highest = default;
-            return _tris2 != null && _tris2.TopNear(at, reach, at.y + StepUp, at.y - below, out highest);
+            sloped = false;
+            return _tris2 != null && _tris2.TopNear(at, reach, at.y + StepUp, at.y - below, climb, out highest, out sloped);
         }
 
         /// <summary>Lane B585: as <see cref="DrawnTopNear"/> for the drawn floor's moving pieces (asked every tick).</summary>
@@ -213,6 +216,11 @@ namespace FFXU.Runtime.Rooms3D
             return _drawnMoving && _tris2 != null && _tris2.DynamicTopNear(at, reach, at.y + StepUp, at.y - below, out highest);
         }
 
+        /// <summary>Lane B616: raises <paramref name="top"/> and <paramref name="close"/> to the drawn floor's still
+        /// part near <paramref name="at"/> (<see cref="FloorTris.Tops"/>), the floors up a slope among it.</summary>
+        internal static void DrawnTops(Vector3 at, float reach, float below, float climb, float near, ref float top, ref float close) =>
+            _tris2?.TopsNear(at, reach, at.y + StepUp, at.y - below, climb, near, ref top, ref close);
+
         /// <summary>Lane B585: whether a drawn floor is in use.</summary>
         internal static bool HasDrawn => _tris2 != null;
 
@@ -220,11 +228,16 @@ namespace FFXU.Runtime.Rooms3D
         /// Lane B585: the drawn floor triangle under <paramref name="at"/> no higher than <paramref name="ceiling"/>, if it
         /// is higher than <paramref name="best"/> (then <paramref name="best"/> and <paramref name="plane"/> become it).
         /// </summary>
-        internal static bool TryDrawnAbove(Vector3 at, float ceiling, ref float best, ref Plane plane)
+        internal static bool TryDrawnAbove(Vector3 at, float ceiling, ref float best, ref Plane plane) =>
+            TryDrawnAbove(at, ceiling, ref best, ref plane, out _, out _);
+
+        /// <summary>Lane B616: as above, with the triangle found (<paramref name="arr"/> from <paramref name="hit"/>).</summary>
+        internal static bool TryDrawnAbove(Vector3 at, float ceiling, ref float best, ref Plane plane, out Vector3[]? arr,
+            out int hit)
         {
+            arr = null;
+            hit = -1;
             if (_tris2 == null) return false;
-            Vector3[]? arr = null;
-            int hit = -1;
             _tris2.Highest(at, ceiling, ref best, ref arr, ref hit);
             if (arr == null || hit < 0) return false;
             Vector3 n = Vector3.Cross(arr[hit + 1] - arr[hit], arr[hit + 2] - arr[hit]);
@@ -300,13 +313,22 @@ namespace FFXU.Runtime.Rooms3D
         // Lane B585 (round 3 cost): each triangle's footprint (min x, max x, min z, max z, as the height test takes them),
         // so a triangle the point is not over is passed without reading its corners
         private float[] _box = System.Array.Empty<float>();
+        // Lane B616: each triangle that lies wholly above the height given to Build (a slope's floor up behind her)
+        private bool[] _high = System.Array.Empty<bool>();
+        /// <summary>Lane B616: whether any triangle is not level.</summary>
+        internal bool Sloped { get; private set; }
+        /// <summary>Lane B616: whether the triangle of corner <paramref name="corner"/> is wholly above Build's height.</summary>
+        internal bool High(int corner) => corner / 3 < _high.Length && _high[corner / 3];
         /// <summary>The footprint slack of <see cref="Battle.Ragdolls.RagdollFloor.TryTriangleHeightAt"/>, and a little.</summary>
         private const float Slack = 2e-4f;
 
         /// <summary>Indexes <paramref name="tris"/> (<paramref name="count"/> corners); the array is read, not copied, so
         /// the caller must rebuild after changing it.</summary>
-        internal void Build(Vector3[] tris, int count)
+        /// <param name="above">Lane B616: triangles wholly above this height are high: found only by a search that asks
+        /// for them.</param>
+        internal void Build(Vector3[] tris, int count, float above = float.PositiveInfinity)
         {
+            Sloped = false;
             _tris = tris;
             _count = count - count % 3;
             int n = _count / 3;
@@ -323,7 +345,14 @@ namespace FFXU.Runtime.Rooms3D
             }
             if (!float.IsFinite(minX + maxX + minZ + maxZ)) { _nx = _nz = 0; _count = 0; return; }
             if (_box.Length < n * 4) _box = new float[Mathf.Max(n * 4, _box.Length * 2)];
-            for (int t = 0; t < n; t++) FloorTris.Footprint(tris[t * 3], tris[t * 3 + 1], tris[t * 3 + 2], _box, t * 4);
+            if (_high.Length < n) _high = new bool[Mathf.Max(n, _high.Length * 2)];
+            for (int t = 0; t < n; t++)
+            {
+                Vector3 a = tris[t * 3], b = tris[t * 3 + 1], c = tris[t * 3 + 2];
+                FloorTris.Footprint(a, b, c, _box, t * 4);
+                _high[t] = Mathf.Min(a.y, Mathf.Min(b.y, c.y)) > above;
+                if (!Sloped) Sloped = !FloorTris.Level(a, b, c);
+            }
             _x0 = minX - Slack; _z0 = minZ - Slack; _x1 = maxX + Slack; _z1 = maxZ + Slack;
             float w = Mathf.Max(_x1 - _x0, 1e-3f), d = Mathf.Max(_z1 - _z0, 1e-3f);
             // about two triangles a cell, at most 64 cells a side
@@ -370,7 +399,8 @@ namespace FFXU.Runtime.Rooms3D
         private int CellZ(float z) => Mathf.Clamp((int)((z - _z0) * _inv), 0, _nz - 1);
 
         /// <summary>As <see cref="WalkFloor.TryPlaneUnderIn"/> over the indexed triangles.</summary>
-        internal bool TryPlaneUnder(Vector3 at, float ceiling, int hint, out Plane plane, out int tri)
+        /// <param name="high">Lane B616: the triangles wholly above Build's height count too.</param>
+        internal bool TryPlaneUnder(Vector3 at, float ceiling, int hint, out Plane plane, out int tri, bool high = false)
         {
             plane = default;
             tri = -1;
@@ -391,7 +421,7 @@ namespace FFXU.Runtime.Rooms3D
                 {
                     int i = _cellTris[k];
                     int b = i / 3 * 4;
-                    if (FloorTris.Outside(box, b, at.x, at.z)) continue;
+                    if (FloorTris.Outside(box, b, at.x, at.z) || (!high && _high[i / 3])) continue;
                     if (!Battle.Ragdolls.RagdollFloor.TryTriangleHeightAt(tris[i], tris[i + 1], tris[i + 2], at.x, at.z,
                             out float y))
                         continue;
@@ -400,7 +430,7 @@ namespace FFXU.Runtime.Rooms3D
                     tri = i;
                 }
                 if (tri < 0) return false;
-                if (hint >= 0 && hint != tri && hint + 2 < _count
+                if (hint >= 0 && hint != tri && hint + 2 < _count && (high || !_high[hint / 3])
                     && Battle.Ragdolls.RagdollFloor.TryTriangleHeightAt(tris[hint], tris[hint + 1], tris[hint + 2], at.x, at.z,
                         out float hy) && hy <= ceiling && hy >= best - WalkFloor.TieHeight)
                     tri = hint;
