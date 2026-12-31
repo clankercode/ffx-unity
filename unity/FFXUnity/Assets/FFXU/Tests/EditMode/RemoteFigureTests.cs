@@ -45,13 +45,17 @@ public sealed class RemoteFigureTests
     [Test]
     public void ThePartyAndSomeOfTheStorysPeopleHaveAModel()
     {
-        foreach (int bad in new[] { 0, -1, 9, 100, 0x20F8, 0x2101, 0x120EE, int.MaxValue })
+        foreach (int bad in new[] { 0, -1, 9, 100, 0x20F7, 0x2100, 0x120EE, int.MaxValue })
         {
             Assert.That(RemoteFigures.Add("a", bad, out string why), Is.Null, bad.ToString());
             Assert.That(why, Is.EqualTo("model not supported yet"));
         }
         // lane B618: the numbers the desktop multiplayer mod knows them by
-        foreach (var (key, model, detailed) in new[] { (8, "c008", "c108"), (0x20EE, "n238", "n238"), (0x20FA, "n250", "n250") })
+        foreach (var (key, model, detailed) in new[]
+                 {
+                     (8, "c008", "c108"), (0x20EE, "n238", "n238"), (0x20FA, "n250", "n250"), (0x20F8, "n248", "n248"),
+                     (0x2101, "n257", "n257"), (0x211B, "n283", "n283"), (0x20AF, "n175", "n175"),
+                 })
         {
             Assert.That(RemoteFigures.Add("people", key, out string why), Is.Not.Null, why);
             Assert.That((RemoteFigures.StandardModel(key), RemoteFigures.DrawnModel(key, true)), Is.EqualTo((model, detailed)));
@@ -66,6 +70,47 @@ public sealed class RemoteFigureTests
             foreach (var move in new[] { WalkModel.Move.Stand, WalkModel.Move.Walk, WalkModel.Move.Run })
                 Assert.That(RemoteFigureStage.Motion(m, move), Is.GreaterThan(0), m + " " + move);
         }
+    }
+
+    /// <summary>A clip of so many frames at 30 a second, one bone at rest.</summary>
+    private static byte[] Clip(int frames)
+    {
+        var bytes = new byte[12 + frames * ReserveIdle.Clip.Stride * 4];
+        System.BitConverter.GetBytes(frames).CopyTo(bytes, 0);
+        System.BitConverter.GetBytes(1).CopyTo(bytes, 4);
+        System.BitConverter.GetBytes(30f).CopyTo(bytes, 8);
+        for (int f = 0; f < frames; f++)
+            for (int k = 6; k < ReserveIdle.Clip.Stride; k++) System.BitConverter.GetBytes(1f).CopyTo(bytes, 12 + (f * ReserveIdle.Clip.Stride + k) * 4);
+        return bytes;
+    }
+
+    /// <summary>Yunalesca has no run: she walks instead, whether she was standing before or is running when she is first seen. Without
+    /// a clip for it she slid along standing, or was not to be seen at all.</summary>
+    [Test]
+    public void WhoHasNoRunWalksInsteadAlsoWhenFirstSeenRunning()
+    {
+        const int yunalesca = 0x20F8;
+        try
+        {
+            ReserveIdle.WornReadOverride = (wearer, owner, motion) => wearer == "n248" && owner == "k502"
+                ? motion switch { 0x100c => Clip(60), 0x100d => Clip(26), _ => System.Array.Empty<byte>() } : System.Array.Empty<byte>();
+            var running = new RemoteFigureStage.Moves();
+            Assert.That(running.Step(yunalesca, "n248", "k502", WalkModel.Move.Run, 0.1f), Is.True, "first seen running");
+            Assert.That((running.Clip!.Motion, running.Elapsed), Is.EqualTo((0x100d, 0.0)));
+
+            var m = new RemoteFigureStage.Moves();
+            m.Step(yunalesca, "n248", "k502", WalkModel.Move.Stand, 0.1f);
+            Assert.That(m.Clip!.Motion, Is.EqualTo(0x100c));
+            m.Step(yunalesca, "n248", "k502", WalkModel.Move.Run, 0.1f);
+            Assert.That((m.Move, m.Clip!.Motion, m.Elapsed), Is.EqualTo((WalkModel.Move.Run, 0x100d, 0.0)), "from standing into a run");
+            m.Step(yunalesca, "n248", "k502", WalkModel.Move.Run, 0.25f);
+            Assert.That(m.Elapsed, Is.EqualTo(0.25 * WalkModel.WalkAsRunRate).Within(1e-4), "faster than a walk");
+            m.Step(yunalesca, "n248", "k502", WalkModel.Move.Walk, 0.1f);
+            Assert.That(m.Elapsed, Is.EqualTo(0.25 * WalkModel.WalkAsRunRate).Within(1e-4), "and into a walk without a missed step");
+            m.Step(yunalesca, "n248", "k502", WalkModel.Move.Walk, 0.1f);
+            Assert.That(m.Elapsed, Is.EqualTo(0.25 * WalkModel.WalkAsRunRate + 0.1).Within(1e-4), "at its own speed");
+        }
+        finally { ReserveIdle.ResetForTests(); }
     }
 
     [Test]

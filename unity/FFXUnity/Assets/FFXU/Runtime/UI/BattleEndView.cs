@@ -878,7 +878,10 @@ namespace FFXU.Runtime.UI
             // Lane B411: with auto battle on and the row on, the game's own results go on by themselves. Their taps need
             // FFXU's own input held while the results are open, unless the PC menu has the game paused.
             bool autoSkip = AutoSkipFor(s, Staged != null, page);
-            _autoSkipInput.Sync(GameHost.Instance, AutoSkipHolds(autoSkip, gameOpen, Ui.Instance is { Pause: { Blocking: true } }));
+            // Lane mp-duel-battle-ui: a duel's results are nobody's to read. They stay hidden and are gone through, in an
+            // unfocused window too: the other player's game does not wait for this one's focus
+            bool duel = Staged == null && BattleSides.ResultsAreADuels;
+            _autoSkipInput.Sync(GameHost.Instance, AutoSkipHolds(autoSkip || duel && !page, gameOpen, Ui.Instance is { Pause: { Blocking: true } }));
             // Lane B402: fully empty results (most flees) stay hidden; the skip taps Confirm through the game's own waits
             var skipTap = page ? NoTap : _skipTap;
             // Lane B536: with the gear full, the skip reads the won gear's marks (the same records the spoils page
@@ -892,7 +895,7 @@ namespace FFXU.Runtime.UI
                 wonCount = GameHost.Instance?.Game?.BattleEndGear(_gearRecords) ?? 0;
             }
             if (Staged == null && SkipEmpty.Step(e, gameOpen, s.Update, view.StolenCount, skipTap, autoSkip,
-                    EquipmentMarksStore.Current, UserSettings.Current.AutoMarkGear, _gearRecords, wonCount, _wonGearName)) open = false;
+                    EquipmentMarksStore.Current, UserSettings.Current.AutoMarkGear, _gearRecords, wonCount, _wonGearName, duel)) open = false;
             long openingStart = 0;
             if (open != _open)
             {

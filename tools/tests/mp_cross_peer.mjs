@@ -4,10 +4,11 @@
 //
 //   node mp_cross_peer.mjs smoke --relay ws://127.0.0.1:PORT/ffxmp
 //        two web peers in one Wander room: Pose, map mark, chat, and a duel up to both Readies. Prints a line per step.
-//   node mp_cross_peer.mjs host --relay URL [--name N] [--duel accept|challenge|off] [--mode 1-4] [--for SECONDS]
+//   node mp_cross_peer.mjs host --relay URL [--name N] [--duel accept|challenge|off] [--mode 1-4] [--model N] [--for SECONDS]
 //        makes a room, says `code=ABCD`, and stays in it: for an FFXU player to join.
 //   node mp_cross_peer.mjs bot --server 127.0.0.1:PORT [ffxmp-bot's options]
 //        stands in for ffxmp-bot in tools/mp-pair.sh: {"op":"join","code":"ABCD"} on stdin, JSON lines on stdout.
+//        Like host, it walks as --model (2, Yuna), so that there is a figure to see: 0 is "just my color ring".
 //   node mp_cross_peer.mjs judge BOT.JSONL NAME
 //        did the web client read everything that player sent the bot?
 //   node mp_cross_peer.mjs codec < ASK.json > ANSWER.json
@@ -319,7 +320,7 @@ async function smoke(args) {
 // ---- in a room with an FFXU player ------------------------------------------------------------------------------------
 
 // Walks a circle round `center` at 15 Hz, pings where it stands every ten seconds, and plays its part of a duel.
-function walk(peer, lib, { center, radius, lap, room }) {
+function walk(peer, lib, { center, radius, lap, room, model }) {
   let tick = 0, seq = 0;
   const begun = performance.now(), [cx, cy, cz] = center;
   return setInterval(() => {
@@ -328,7 +329,7 @@ function walk(peer, lib, { center, radius, lap, room }) {
     const facing = Math.atan2(Math.cos(turn), -Math.sin(turn)), speed = 2 * Math.PI * radius / lap;
     const caps = peer.duel === 'off' ? 0 : lib.coop.POSE_CAP.Pvp | lib.coop.POSE_CAP.ParityRules | lib.coop.POSE_CAP.ParityRules2;
     peer.session.send({ type: peer.T.Relay, channel: CHANNEL.pose, target: 0, flags: STICKY,
-      payload: pose(lib, { tick: tick++, room, x, y: cy, z, facing, speed, gait: speed, caps }) });
+      payload: pose(lib, { tick: tick++, room, x, y: cy, z, facing, speed, gait: speed, caps, model }) });
     if (tick % 150 === 1) peer.session.send({ type: peer.T.Relay, channel: CHANNEL.mark, target: 0, flags: 0,
       payload: lib.mapmark.writeMark({ op: 0, style: 0, ttl_s: 8, seq: ++seq & 0xffff, room, x, y: cy, z, snap_kind: 0, snap_id: 0 }) });
     peer.playDuel();
@@ -342,7 +343,9 @@ function place(o) {
     return n;
   };
   if (center.length !== 3 || !center.every(Number.isFinite)) wrong(`--center is x,y,z, not ${o.center}`);
-  return { center, radius: number('radius'), lap: number('lap') || 1, room: number('room') };
+  const model = number('model');
+  if (!Number.isInteger(model) || model > 0xffff) wrong(`--model is a number a Pose can carry, not ${o.model}`);
+  return { center, radius: number('radius'), lap: number('lap') || 1, room: number('room'), model };
 }
 
 const ANSWERS = ['accept', 'decline', 'not_yet', 'silent'];
@@ -379,7 +382,7 @@ function untilStopped(peer, timer, seconds) {
 
 async function bot(args) {
   const o = options(args, { server: '', name: 'WebBot', color: '0x4cc3f7ff', 'presence-sim': true, room: '0', center: '0,0,0', radius: '150',
-    lap: '12', linger: '', hide: '', features: '', 'handover-answer': 'silent', duel: 'off' });
+    lap: '12', model: '2', linger: '', hide: '', features: '', 'handover-answer': 'silent', duel: 'off' });
   if (!ANSWERS.includes(o['handover-answer'])) wrong(`--handover-answer is one of ${ANSWERS.join(', ')}`);
   const url = loopback(`ws://${o.server}/ffxmp`), where = place(o), lib = await web(...PEER_MODULES);
   const peer = new Peer(lib, { name: o.name, color: Number(o.color) >>> 0, answer: o['handover-answer'], duel: o.duel,
@@ -397,7 +400,7 @@ async function bot(args) {
 
 async function host(args) {
   const o = options(args, { relay: '', name: 'WebHost', color: '0xffb74dff', room: '0', center: '0,0,0', radius: '25', lap: '10',
-    mode: '4', duel: 'accept', for: '0' });
+    model: '2', mode: '4', duel: 'accept', for: '0' });
   if (!['accept', 'challenge', 'off'].includes(o.duel)) wrong('--duel is accept, challenge or off');
   if (!/^[1-4]$/.test(o.mode)) wrong('--mode is 1 Co-op, 2 Fiend Master, 3 Hunt or 4 Wander');
   const url = loopback(o.relay), where = place(o), lib = await web(...PEER_MODULES);

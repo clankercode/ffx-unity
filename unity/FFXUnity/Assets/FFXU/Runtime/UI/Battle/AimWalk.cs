@@ -56,8 +56,12 @@ namespace FFXU.Runtime.UI.Battle
         /// <summary>Whether Up and Down walk the side in a layout (else Left and Right do).</summary>
         internal static bool WalksUpDown(int cursorType) => cursorType == 0 || cursorType == 1;
 
-        /// <summary>The side a battler is on: 1 the monsters' (0x14 on), 0 the party's.</summary>
-        internal static int SideOf(int actor) => actor >= 0x14 ? 1 : 0;
+        /// <summary>
+        /// The game's side of a battler while <paramref name="acting"/> picks its target: 1 the monsters' (0x14 on), 0 the
+        /// party's. In a duel 1 is the other team of whoever picks, so the same battler is on side 1 for one team and on
+        /// side 0 for the other (<see cref="BattleSides"/>).
+        /// </summary>
+        internal static int SideOf(int actor, int acting = -1) => BattleSides.IsFoeOfActor(actor, acting) ? 1 : 0;
 
         /// <summary>Aims at <paramref name="actor"/>; with <paramref name="confirm"/>, confirms on arrival and locks aiming until the pick closes.</summary>
         internal void Aim(int actor, bool confirm, double now)
@@ -104,16 +108,16 @@ namespace FFXU.Runtime.UI.Battle
         /// arrives once its mask holds the battler); <paramref name="switchable"/>: the side can be swapped;
         /// <paramref name="listed"/>: the battler asked for is still one the pick can take (on either side);
         /// <paramref name="cursorType"/>: the battle's layout (-1 not known); <paramref name="update"/>: the game's
-        /// update the snapshot is from.
+        /// update the snapshot is from; <paramref name="acting"/>: the battler whose pick it is (-1 not known).
         /// </summary>
         internal int Tick(bool picking, int character, int count, int side, uint mask, bool switchable, bool listed,
-            int cursorType, uint update, double now) =>
-            Tick(picking, character, count, side, mask, switchable, listed, cursorType, update, now, out _);
+            int cursorType, uint update, double now, int acting = -1) =>
+            Tick(picking, character, count, side, mask, switchable, listed, cursorType, update, now, out _, acting);
 
         /// <summary>Lane B476: <paramref name="quiet"/> is true when the key is an extra tap of the walk (a cursor move
         /// the game's cursor sound is not started for: one walk, one move of the player's, one sound).</summary>
         internal int Tick(bool picking, int character, int count, int side, uint mask, bool switchable, bool listed,
-            int cursorType, uint update, double now, out bool quiet)
+            int cursorType, uint update, double now, out bool quiet, int acting = -1)
         {
             quiet = false;
             if (!picking) PickClosed();
@@ -150,7 +154,7 @@ namespace FFXU.Runtime.UI.Battle
                 _confirmedUpdate = update;
                 return CommandList.Confirm;
             }
-            if (SideOf(Want) != side)
+            if (SideOf(Want, acting) != side)
             {
                 // a swap that didn't take (the other side's list is empty), no swap allowed, or too many swaps: stop
                 if (swapped || !switchable || _swaps >= Swaps) { Cancel(); return 0; }

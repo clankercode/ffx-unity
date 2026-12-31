@@ -679,9 +679,7 @@ namespace FFXU.Modding
                     else
                     {
                         if (DamageTrace.On) DamageTrace.Log(_traceLast + " (the last in-battle numbers, before battle_end)");
-                        string result = _outcome.Take();
-                        Debug.Log("ffx mods: battle_end " + _outcome.Why);
-                        _host.Fire(ModEvent.BattleEnd, Math.Max(0, _state.GameTime - _battleStarted), result);
+                        _host.Fire(ModEvent.BattleEnd, Math.Max(0, _state.GameTime - _battleStarted), TakeOutcome());
                     }
                 }
                 Events2(s, deltaUpdates);
@@ -1367,6 +1365,17 @@ namespace FFXU.Modding
         private PickupFeed _feed;
         private bool? _wasClassic;
         private readonly BattleOutcome _outcome = new BattleOutcome();
+
+        /// <summary>
+        /// How the battle that is over went, for <c>battle_end</c>. A duel ends as the game's own win for both players:
+        /// who won it, the duel says, as the player's team sees it (lane mp-duel-battle-ui).
+        /// </summary>
+        private string TakeOutcome()
+        {
+            string result = _outcome.Take(), duel = BattleSides.Outcome;
+            Debug.Log("ffx mods: battle_end " + _outcome.Why + (duel == null ? "" : $"; a duel, {BattleSides.Result}: {duel}"));
+            return duel ?? result;
+        }
         private int _lastTurn = -1;
 
         /// <summary>The battlers taking part (lanes B91 and B92): the battle view's list (the active party, aeons
@@ -1402,7 +1411,7 @@ namespace FFXU.Modding
             if (sensor.TargetScanned && (uint)sensor.TargetActor < (uint)_scanned.Length) _scanned[sensor.TargetActor] = true;
             if (sensor.ScanOpen && (uint)sensor.ScanActor < (uint)_scanned.Length) _scanned[sensor.ScanActor] = true;
             foreach (var b in s.Battlers)
-                if (b.Exists) _outcome.Battler(b.Index, b.Index >= BattlerInfo.FirstMonster, b.Dead || b.Hp <= 0);
+                if (b.Exists) _outcome.Battler(b.Index, BattleSides.IsFoeOfViewer(b.Index), b.Dead || b.Hp <= 0);
             _outcome.EndUpdate(s.Menus.BattleEnd.Open);
             int n = 0;
             _slots.BeginUpdate(); // lane B472
@@ -1422,7 +1431,7 @@ namespace FFXU.Modding
                     if (!info.Listed) continue;
                     var mb = n < list.Count ? list[n] : default;
                     bool scanNow = ResolveScanned(info.HasStatusMask, info.Scanned, sensor.ScanOpen, sensor.ScanActor, info.Index, _scanned);
-                    Fill(ref mb, s, text, sensor, info.Index, info.Monster, info.Dead, scanNow, info.Monster && info.SensorHidden);
+                    Fill(ref mb, s, text, sensor, info.Index, info.IsFoe, info.Dead, scanNow, info.Monster && info.SensorHidden);
                     mb.Ctb = info.Ctb; mb.Haste = info.Haste; mb.Slow = info.Slow;
                     mb.StatusMask = info.StatusMask; mb.HasStatusMask = info.HasStatusMask;
                     mb.DoomCounter = info.DoomCounter; mb.DoomStart = info.DoomCounterInit;
@@ -1474,7 +1483,7 @@ namespace FFXU.Modding
                     if (!b.Exists) continue;
                     var mb = n < list.Count ? list[n] : default;
                     bool fallbackScanned = (uint)b.Index < (uint)_scanned.Length && _scanned[b.Index];
-                    Fill(ref mb, s, text, sensor, b.Index, b.Index >= BattlerInfo.FirstMonster, b.Dead, fallbackScanned, false);
+                    Fill(ref mb, s, text, sensor, b.Index, BattleSides.IsFoeOfViewer(b.Index), b.Dead, fallbackScanned, false);
                     mb.Ctb = b.Ctb; mb.Haste = mb.Slow = false; mb.Letter = ""; mb.Targetable = false;
                     mb.StatusMask = 0; mb.HasStatusMask = false; mb.Limit = 0; mb.LimitMax = 0; mb.LimitBar = false;
                     mb.DoomCounter = 0; mb.DoomStart = 0; mb.HasStatusCounters = false; mb.StatusCountersLo = 0; mb.StatusCountersHi = 0;
@@ -1536,7 +1545,8 @@ namespace FFXU.Modding
             foreach (var b in s.Battlers)
                 if (b.Index == index) { mb.Hp = b.Hp; mb.MaxHp = b.MaxHp; mb.Mp = b.Mp; mb.MaxMp = b.MaxMp; break; }
             mb.Scanned = scanned;
-            mb.Revealed = IsRevealed(enemy, sensor.PartySensor, sensorHidden, scanned);
+            // a duel's opponent is a party member: Sensor and Scan know nothing of it, and its gauges are on the screen
+            mb.Revealed = IsRevealed(enemy && index >= BattlerInfo.FirstMonster, sensor.PartySensor, sensorHidden, scanned);
             int enemySlot = index - BattlerInfo.FirstMonster;
             mb.RonsoRage = _ronsoValid && enemy && (uint)enemySlot < (uint)_ronsoEnemyRages.Length ? _ronsoEnemyRages[enemySlot] : 0;
             int arena = _captureValid && enemy && (uint)enemySlot < (uint)_capture.EnemyArena.Length ? _capture.EnemyArena[enemySlot] : FfxGame.NoArenaFiend;

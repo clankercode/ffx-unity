@@ -15,14 +15,19 @@ namespace FFXU.Runtime.UI
     /// its cursor there and saves. Nothing here allocates once the row is built.
     /// <para>The layout is the style sheet's (<c>pc-choice-*</c> in <c>pc-menu.uss</c>): the buttons share the line after the
     /// name; where they don't fit beside it they go under it; where the buttons from <paramref name="split"/> on don't fit on
-    /// that line, they make a second one. A button is never made narrower than its label: the self-check reads it back
-    /// (<see cref="LayoutReport"/>).</para>
+    /// that line, they make a second one. A row of more than <see cref="MostOnTwoLines"/> buttons is not split: they follow one
+    /// another over the lines they need (<c>pc-choice-long</c>). A button is never made narrower than its label: the self-check
+    /// reads it back (<see cref="LayoutReport"/>).</para>
     /// <para>Lane B357: switching the chosen button animates the selection mark smoothly over ~120 ms on unscaled time
     /// (<see cref="Tick"/>) and does zero per-frame work once settled.</para>
     /// </summary>
     internal sealed class PcMenuChoiceRow
     {
         internal const double SelectionAnimDuration = 0.12;
+        /// <summary>The most buttons a row keeps on two lines, whatever the interface scale. One with more (the Walking model mod's 17)
+        /// may take up to <see cref="MostLinesOfALongRow"/>.</summary>
+        internal const int MostOnTwoLines = 10;
+        internal const int MostLinesOfALongRow = 4;
 
         internal readonly VisualElement Root;
         private readonly Label _name;
@@ -47,6 +52,8 @@ namespace FFXU.Runtime.UI
         internal string Name { get; }
         /// <summary>The number of buttons (the choices).</summary>
         internal int Count => _buttons.Length;
+        /// <summary>Whether the row has more buttons than two lines are sure to hold.</summary>
+        internal bool IsLong => _buttons.Length > MostOnTwoLines;
         /// <summary>The index chosen now (<see paramref name="read"/>), kept to the buttons there are.</summary>
         internal int Chosen => Keep(_read(), _buttons.Length);
         /// <summary>The chosen button's label: the row's value, as tests read it.</summary>
@@ -111,6 +118,7 @@ namespace FFXU.Runtime.UI
             int resolvedSplit = ResolveSplit(labels, split);
             int first = resolvedSplit > 0 && resolvedSplit < count ? resolvedSplit : count;
             _buttons = new Button[count];
+            Root.EnableInClassList("pc-choice-long", IsLong);
             VisualElement? group = null;
             for (int i = 0; i < count; i++)
             {
@@ -149,6 +157,7 @@ namespace FFXU.Runtime.UI
 
         private static int ResolveSplit(string[] labels, int requested)
         {
+            if (labels.Length > MostOnTwoLines) return -1; // its one group wraps by itself
             if (requested > 0 && requested < labels.Length) return requested;
             int count = labels.Length;
             if (count < 3) return -1;
@@ -378,7 +387,8 @@ namespace FFXU.Runtime.UI
                     text.Append($" button {i} '{b.text}': its label {need.x:0.0} px in {room:0.0} px, {bound.width:0.0} px wide at {bound.xMin:0.0}..{bound.xMax:0.0} of the row {row.xMin:0.0}..{row.xMax:0.0};");
                 }
             }
-            if (lines > 2) { fits = false; text.Append($" the buttons take {lines} lines (at most 2 do)"); }
+            int most = IsLong ? MostLinesOfALongRow : 2;
+            if (lines > most) { fits = false; text.Append($" the buttons take {lines} lines (at most {most} do);"); }
             var name = _name.worldBound;
             // Lane B461 review: the name keeps its width (the chip is what gives way), so it has to stay inside the row
             if (name.xMax > row.xMax + 0.5f)

@@ -16,8 +16,8 @@ lobby.TAG = " [FFXU]"
 -- fit whole, with a notice and all. Under Co-op a line of text and the row of the turns take 54, under Fiend Master, whose text
 -- has two lines, 72.
 local LIST_HIGH = { [Room.WANDER] = 156, [Room.COOP] = 102, [Room.FIENDS] = 84 }
--- How many avatars the first of their two rows has: all eleven names stay on two lines, whichever is picked and bold.
-local AVATARS_A_ROW = 6
+-- How many avatars each of their rows has: all sixteen names stay on three lines, whichever is picked and bold.
+local AVATAR_ROWS = { 5, 6, 5 }
 -- The relay's limit for a room's name.
 local NAME_MOST = 32
 -- The relay's palette (its document, 7.4), RRGGBBAA, with a name for the button, and a lighter shade for the name where the
@@ -157,25 +157,29 @@ function lobby:typing(now) return self.typed_ms ~= nil and now - self.typed_ms <
 -- Text the mod puts into a field itself: the window's own `value` would leave the player's typing alone.
 function lobby:put(id, key, text) self.form[key], self.set[id] = text, text end
 
--- Whom the others see us as, and we ourselves while in a room: two rows, Auto first.
+-- Whom the others see us as, and we ourselves while in a room: three rows, Auto first.
 function lobby:avatar_items(items)
-  local function pick(id)
-    self.avatar = tonumber(id)
-    ffxu.store.avatar = self.avatar
-    self:changed()
-  end
   local rows = self.avatars
   if not rows or rows.of ~= self.avatar then -- (made once for each pick, not with each drawing)
-    rows = { {}, {}, of = self.avatar }
-    for i = 0, #Avatars.KEYS do
-      local row, key = rows[i < AVATARS_A_ROW and 1 or 2], Avatars.KEYS[i] or 0
-      row[#row + 1] = { id = tostring(key), label = Avatars.NAMES[key] or "Auto", active = key == self.avatar }
+    local function pick(id)
+      self.avatar = tonumber(id) or id
+      ffxu.store.avatar = self.avatar
+      self:changed()
+    end
+    rows = { of = self.avatar }
+    local i = 0
+    for n, most in ipairs(AVATAR_ROWS) do
+      local row = {}
+      for place = 1, most do
+        local key = Avatars.KEYS[i] or 0
+        row[place], i = { id = tostring(key), label = Avatars.NAMES[key] or "Auto", active = key == self.avatar }, i + 1
+      end
+      rows[n] = { "tabs", row, id = n == 1 and "avatar" or "avatar_" .. n, on_click = pick }
     end
     self.avatars = rows
   end
   heading(items, "Avatar")
-  items[#items + 1] = { "tabs", rows[1], id = "avatar", on_click = pick }
-  items[#items + 1] = { "tabs", rows[2], id = "avatar_2", on_click = pick }
+  for n = 1, #AVATAR_ROWS do items[#items + 1] = rows[n] end
 end
 
 function lobby:link_items(items, state)
@@ -356,7 +360,8 @@ function lobby:draw(now)
   elseif up then self:list_items(items) end -- nothing in it works without the relay
   ffxu.ui.window(WINDOW, {
     -- from the top down: with its middle pinned the window would jump whenever its height changes
-    title = "Multiplayer", anchor = "top_left", x = 24, y = 40, width = 440, max_height = 800,
+    -- (at 1280x720 the screen is 900 high: a full Fiend Master room takes 836 of the 860 under the window's top)
+    title = "Multiplayer", anchor = "top_left", x = 24, y = 40, width = 440, max_height = 840,
     show = { "field", "pc_menu" }, -- over the Esc menu too: that is where it is switched on
     draggable = true, closable = true, remember = true,
     on_close = function()

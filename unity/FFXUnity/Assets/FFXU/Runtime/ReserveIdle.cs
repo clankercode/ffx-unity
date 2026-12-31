@@ -230,8 +230,10 @@ namespace FFXU.Runtime
 
         internal const int MaxCacheEntries = 64;
         private static readonly object Sync = new();
-        private static readonly Dictionary<(string Model, int Motion), Clip?> Cache = new();
-        private static readonly HashSet<(string Model, int Motion)> InFlight = new();
+        /// <summary>By the model a clip is for, whose motion it is and its number: two models that borrow one skeleton's motion
+        /// each have it in the order of their own bones.</summary>
+        private static readonly Dictionary<(string Wearer, string Owner, int Motion), Clip?> Cache = new();
+        private static readonly HashSet<(string Wearer, string Owner, int Motion)> InFlight = new();
         private static int _generation;
         private static readonly List<int> Tried = new(4);
         /// <summary>For the checks and the report: the clip each model got last ("c001 0x109e battle", or "rest").</summary>
@@ -240,25 +242,37 @@ namespace FFXU.Runtime
         internal static Func<string, int, byte[]>? ReadOverride;
         /// <summary>For the tests: replaces the background archive read used by <see cref="TryFor"/>.</summary>
         internal static Func<string, int, byte[]>? AsyncReadOverride;
+        /// <summary>For the tests: replaces the archive read of a motion a model borrows, (wearer, owner, motion) → bytes, synchronously.</summary>
+        internal static Func<string, string, int, byte[]>? WornReadOverride;
         /// <summary>For the tests: replaces the <c>.chr</c> idle read (model → motion, -1 none).</summary>
         internal static Func<string, int>? IdleReadOverride;
         private static readonly Dictionary<string, int> ChrIdles = new();
         private static readonly HashSet<string> IdlesInFlight = new();
         internal static int CacheCount { get { lock (Sync) return Cache.Count; } }
 
-        private static void PutLocked((string Model, int Motion) key, Clip? clip)
+        private static void PutLocked((string Wearer, string Owner, int Motion) key, Clip? clip)
         {
             if (Cache.Count >= MaxCacheEntries && !Cache.ContainsKey(key))
                 Cache.Clear();
             Cache[key] = clip;
         }
 
-        private static void LoadAsync(string model, int motion, int kind, int generation, Func<string, int, byte[]> reader)
+        /// <summary>
+        /// Reads <paramref name="owner"/>'s motion for <paramref name="wearer"/>'s bones: its own as it is, a borrowed one in the
+        /// order of the bones of the model that borrows it.
+        /// </summary>
+        private static byte[] ReadWorn(string wearer, string owner, int motion, Func<string, int, byte[]>? own)
+        {
+            if (wearer == owner) return own != null ? own(owner, motion) : Interop.FfxGame.ClassicMotionClip(owner, motion);
+            return WornReadOverride != null ? WornReadOverride(wearer, owner, motion) : Interop.FfxGame.ClassicMotionClipFor(wearer, owner, motion);
+        }
+
+        private static void LoadAsync(string wearer, string owner, int motion, int kind, int generation, Func<string, int, byte[]>? own)
         {
             Clip? clip = null;
             try
             {
-                clip = Clip.Parse(reader(model, motion));
+                clip = Clip.Parse(ReadWorn(wearer, owner, motion, own));
                 if (clip != null) { clip.Motion = motion; clip.Kind = kind; }
             }
             catch (Exception)
@@ -267,7 +281,7 @@ namespace FFXU.Runtime
             }
             lock (Sync)
             {
-                var key = (model, motion);
+                var key = (wearer, owner, motion);
                 InFlight.Remove(key);
                 if (generation != _generation) return;
                 PutLocked(key, clip);
@@ -287,7 +301,7 @@ namespace FFXU.Runtime
             for (int k = 0; k < Tried.Count; k++)
             {
                 int motion = Tried[k];
-                var key = (model, motion);
+                var key = (model, model, motion);
                 bool found;
                 lock (Sync)
                 {
@@ -298,8 +312,8 @@ namespace FFXU.Runtime
                         {
                             int kind = k == 0 && IdleOf(model) == motion ? 0 : 1;
                             int gen = _generation;
-                            var reader = AsyncReadOverride ?? Interop.FfxGame.ClassicMotionClip;
-                            FrameWorkers.Run(() => LoadAsync(model, motion, kind, gen, reader));
+                            var own = AsyncReadOverride;
+                            FrameWorkers.Run(() => LoadAsync(model, model, motion, kind, gen, own));
                         }
                         clip = null;
                         return false;
@@ -321,28 +335,39 @@ namespace FFXU.Runtime
         /// own field moves): true with the clip (null when the archive has none) once read, false while it is read on a
         /// worker. Kept in the same session cache as the idles.
         /// </summary>
-        internal static bool TryClip(string model, int motion, out Clip? clip)
+        internal static bool TryClip(string model, int motion, out Clip? clip) => TryClip(model, model, motion, out clip);
+
+        /// <summary>
+        /// <see cref="TryClip(string, int, out Clip?)"/> of <paramref name="owner"/> for <paramref name="wearer"/>, a model that
+        /// borrows its motions (the same model: its own). The clip has a pose for each bone of the wearer, in its own order.
+        /// </summary>
+        internal static bool TryClip(string wearer, string owner, int motion, out Clip? clip)
         {
-            var key = (model, motion);
+            var key = (wearer, owner, motion);
             lock (Sync)
             {
                 if (Cache.TryGetValue(key, out clip)) return true;
-                if (ReadOverride != null)
+                if (wearer == owner ? ReadOverride != null : WornReadOverride != null)
                 {
-                    clip = Clip.Parse(ReadOverride(model, motion));
+                    clip = Clip.Parse(ReadWorn(wearer, owner, motion, ReadOverride));
                     if (clip != null) { clip.Motion = motion; clip.Kind = 1; }
                     PutLocked(key, clip);
                     return true;
                 }
                 if (InFlight.Add(key))
                 {
-                    int gen = _generation;
-                    var reader = AsyncReadOverride ?? Interop.FfxGame.ClassicMotionClip;
-                    FrameWorkers.Run(() => LoadAsync(model, motion, 1, gen, reader));
+                    Read(wearer, owner, motion, _generation);
                 }
             }
             clip = null;
             return false;
+        }
+
+        // a method of its own: its closure is made only when a read starts, not on every call
+        private static void Read(string wearer, string owner, int motion, int generation)
+        {
+            var own = AsyncReadOverride;
+            FrameWorkers.Run(() => LoadAsync(wearer, owner, motion, 1, generation, own));
         }
 
         /// <summary>
@@ -354,7 +379,7 @@ namespace FFXU.Runtime
             Candidates(model, actorMotion, Tried);
             for (int k = 0; k < Tried.Count; k++)
             {
-                var key = (model, Tried[k]);
+                var key = (model, model, Tried[k]);
                 Clip? clip;
                 bool found;
                 lock (Sync) found = Cache.TryGetValue(key, out clip);
@@ -388,6 +413,7 @@ namespace FFXU.Runtime
             lock (Sync) { _generation++; Cache.Clear(); InFlight.Clear(); ChrIdles.Clear(); IdlesInFlight.Clear(); }
             Chosen.Clear();
             ReadOverride = null;
+            WornReadOverride = null;
             IdleReadOverride = null;
             AsyncReadOverride = null;
         }

@@ -24,6 +24,10 @@ namespace FFXU.Runtime.UI.Battle
     /// The decision is made per results open: once something is seen the screen shows to its end; a later open is
     /// judged afresh.
     /// </para>
+    /// <para>
+    /// Lane mp-duel-battle-ui: a duel's results are skipped whatever is on them. Nobody wins anything in a duel, and what
+    /// was stolen or used in it goes back with the player's own save once the results are closed.
+    /// </para>
     /// </summary>
     internal sealed class EmptyResultsSkip
     {
@@ -108,6 +112,19 @@ namespace FFXU.Runtime.UI.Battle
         internal static bool WaitsForConfirm(uint state) => state == GilWaitState || state == SpoilsWaitState;
 
         /// <summary>
+        /// The key that takes a duel's results on from <paramref name="state"/>, 0 where they go on by themselves. They are
+        /// empty, so only an empty screen's two waits are expected; the others are here so that no duel can ever leave a
+        /// player before a screen that is hidden.
+        /// </summary>
+        internal static int DuelScan(uint state) => state switch
+        {
+            GilWaitState or SpoilsWaitState or AutoBattleResultsSkip.ApCountState or AutoBattleResultsSkip.ApPageState
+                or AutoBattleResultsSkip.GilCountState => ConfirmScan,
+            AutoBattleResultsSkip.ExchangeState or AutoBattleResultsSkip.ExchangeListState => AutoBattleResultsSkip.SelectScan,
+            _ => 0,
+        };
+
+        /// <summary>
         /// Watches the inventory and gil while a battle runs (once per decoded snapshot). A battle's start is the
         /// baseline; an item count or the gil above its lowest point since then is a gain.
         /// </summary>
@@ -174,10 +191,12 @@ namespace FFXU.Runtime.UI.Battle
         /// Lane B536: <see cref="Step(BattleEnd,bool,uint,int,Func{int,bool},bool)"/> with the won gear's marks (the store,
         /// the auto-mark setting, the native records and their count, as the results view reads them) and a namer for the
         /// pieces left behind. The marks decide the one exchange skip (<see cref="AutoBattleResultsSkip.Taps(uint,bool,EquipmentMarksStore,bool,byte[],int,bool)"/>);
-        /// without them nothing changes.
+        /// without them nothing changes. With <paramref name="duel"/> the results are a duel's: hidden and gone through
+        /// whatever is on them (<see cref="DuelScan"/>).
         /// </summary>
         internal bool Step(BattleEnd e, bool open, uint update, int stolen, Func<int, bool> tap, bool autoSkip,
-            EquipmentMarksStore? marks, bool autoMark, byte[]? wonRecords, int wonCount, Func<int, WonGearCard.Record, string?>? nameWon = null)
+            EquipmentMarksStore? marks, bool autoMark, byte[]? wonRecords, int wonCount, Func<int, WonGearCard.Record, string?>? nameWon = null,
+            bool duel = false)
         {
             if (!open)
             {
@@ -201,7 +220,7 @@ namespace FFXU.Runtime.UI.Battle
                 ExchangeSkipped = false;
                 LeftBehindText = null;
             }
-            if (!_shown && !IsEmpty(e, Gained, stolen)) _shown = true;
+            if (!duel && !_shown && !IsEmpty(e, Gained, stolen)) _shown = true;
             if (_shown)
             {
                 Skipping = false;
@@ -225,7 +244,8 @@ namespace FFXU.Runtime.UI.Battle
             }
             if (!Skipping) SkippedCount++;
             Skipping = true;
-            if (WaitsForConfirm(e.State) && (!_tapped || unchecked(update - _lastTap) >= RetapUpdates) && tap(ConfirmScan))
+            int scan = duel ? DuelScan(e.State) : WaitsForConfirm(e.State) ? ConfirmScan : 0;
+            if (scan != 0 && (!_tapped || unchecked(update - _lastTap) >= RetapUpdates) && tap(scan))
             {
                 _tapped = true;
                 _lastTap = update;

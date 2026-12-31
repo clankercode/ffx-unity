@@ -117,7 +117,7 @@ return setmetatable(seen, { __index = real })
 LUA
     { printf '\ndo local NAME, ROLE, CODE = "%s", "%s", "%s"\nlocal KIND = %d\n' "$name" "$role" "$code" "$kind"; cat <<'LUA'; } >> "$dst/main.lua"
 -- tools/mp-pair.sh's driver: calls what the window's buttons call, one step at a time, and says so in the log.
-local step, since, notice, told, fight, looked = 0, 0, nil, {}, nil, 0
+local step, since, notice, told, fight, looked, seen = 0, 0, nil, {}, nil, 0, {}
 local function say(text) ffxu.log("PAIR " .. text) end
 local function on_to(text) step, since = step + 1, 0 say(text) end
 ffxu.on("frame", function()
@@ -167,6 +167,15 @@ ffxu.on("frame", function()
     if f.name and f.poses >= 3 and not told[f.name] then
       told[f.name] = true
       say("figure shown name=" .. f.name .. " model=" .. tostring(f.model) .. " poses=" .. f.poses)
+    end
+  end
+  -- and whom the mod itself has beside us, figure or not: a member whose Poses name no model (0) is drawn as nobody
+  for id, f in pairs(avatars and avatars.figures or {}) do
+    local s, last = seen[id] or { poses = 0 }, avatars.last[id]
+    seen[id] = s
+    if f.visible and last ~= s.last then
+      s.last, s.poses = last, s.poses + 1
+      if s.poses == 3 then say("seen name=" .. f.name .. " model=" .. tostring(f.model) .. " poses=" .. s.poses) end
     end
   end
 end)
@@ -269,6 +278,13 @@ def shows(log, who, other):
     refused = said(log, "(figure refused: .*)")
     return (who + " shows " + other + "'s figure", bool(shown), (shown or refused).group(1) if shown or refused else "")
 
+def sees(log, who, other):
+    """The mod has the other where the player is, and reads its Poses. A figure is asked for only if they name a model: ffxmp-bot's
+    name none, and who names none is rightly drawn as nobody. The web client's bot (mp_cross_smoke.sh --with-ffxu) names one."""
+    seen = said(log, "seen name=" + other + r" (model=(\d+) .*)")
+    steps = [(who + " sees " + other + " and reads its Poses", bool(seen), seen.group(1) if seen else "")]
+    return steps + [shows(log, who, other)] if seen and seen.group(2) != "0" else steps
+
 a = text("A.mod.log")
 steps = entered(a, A)
 if mode != "bot":
@@ -324,7 +340,7 @@ steps += [
     (A + " has " + BOT + " in its room", bool(said(a, "with .*" + BOT + r"\b")), ""),
 ]
 if figures == "yes":
-    steps.append(shows(a, A, BOT))
+    steps += sees(a, A, BOT)
 sys.exit(finish(steps))
 PY
 }

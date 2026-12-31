@@ -574,6 +574,14 @@ impl Classic {
         open.importer.motion_clip(name, number).map(|c| c.to_bytes())
     }
 
+    /// As [`Self::motion_clip`] of `owner`, on the bones of `model`, which borrows its motions
+    /// (`ffx_import::Importer::motion_clip_for`); `None` also when `model` does not.
+    #[must_use]
+    pub fn motion_clip_for(&self, model: &str, owner: &str, number: u16) -> Option<Vec<u8>> {
+        let open = lock(&self.open).clone()?;
+        open.importer.motion_clip_for(model, owner, number).map(|c| c.to_bytes())
+    }
+
     /// Lane B252: model `name`'s base element per model from its `.chr`
     /// (`ffx_import::Importer::model_bases`); empty when unavailable.
     #[must_use]

@@ -24,7 +24,7 @@ namespace FFXU.Modding
             string fn = FieldFn + ".override_leader_model";
             var (id, outfit) = LeaderArguments(a, fn);
             if (id == null) { WalkModel.ClearOverride(m.Id); return DynValue.True; }
-            if (WalkModel.TryOverride(id, outfit, m.Id, m.Name, out string error)) return DynValue.True;
+            if (WalkModel.TryOverride(id, outfit, m.Id, m.Name, out string error, KnownMembers(m))) return DynValue.True;
             return DynValue.NewTuple(DynValue.False, DynValue.NewString($"{fn}: {error}"));
         }
     }

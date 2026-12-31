@@ -67,10 +67,9 @@ namespace FFXU.Runtime.Field
             public readonly RemoteFigure Figure;
             public readonly GameObject Root;
             public Body? Drawn, Next;
-            public WalkModel.Move Move = WalkModel.Move.None;
-            public ReserveIdle.Clip? Clip;
-            /// <summary>The model <see cref="Clip"/> is of: a clip never plays on another member's bones.</summary>
-            public string ClipModel = "";
+            /// <summary>What a member's figure plays.</summary>
+            public readonly Moves Moves = new Moves();
+            /// <summary>How long a fiend's figure has stood (seconds).</summary>
             public double Elapsed;
             /// <summary>The height the feet are drawn at, the ground's height it follows, and where the figure was then.</summary>
             public float Feet, GroundWas;
@@ -96,6 +95,39 @@ namespace FFXU.Runtime.Field
                 Root = new GameObject("Remote figure");
                 Root.transform.SetParent(parent, false);
                 Root.SetActive(false);
+            }
+        }
+
+        /// <summary>Which of its member's clips a figure plays, and how far it is in it.</summary>
+        internal sealed class Moves
+        {
+            public WalkModel.Move Move { get; private set; } = WalkModel.Move.None;
+            public ReserveIdle.Clip? Clip { get; private set; }
+            /// <summary>Seconds of the clip played since it began.</summary>
+            public double Elapsed { get; private set; }
+            /// <summary>The model <see cref="Clip"/> is of: a clip never plays on another member's bones.</summary>
+            private string _model = "";
+
+            /// <summary>
+            /// A frame of <paramref name="dt"/> seconds in which <paramref name="member"/>, whose standard model is
+            /// <paramref name="model"/>, makes <paramref name="move"/> (its clips in the groups of <paramref name="motions"/>). The
+            /// last clip goes on while a new one is read; false while there is none at all.
+            /// </summary>
+            public bool Step(int member, string model, string motions, WalkModel.Move move, float dt)
+            {
+                if (_model != model) Clip = null;
+                if ((move != Move || Clip == null)
+                    && ReserveIdle.TryClip(model, motions, Motion(member, move), out var clip) && clip != null)
+                {
+                    bool steps = Clip != null && Move != WalkModel.Move.Stand && move != WalkModel.Move.Stand;
+                    // walk to run keeps the foot that is forward: the same share of the loop
+                    Elapsed = steps ? RemoteFigures.ClipSeconds(Elapsed, Clip!.Length) / Clip.Length * clip.Length : 0.0;
+                    Clip = clip;
+                    _model = model;
+                    Move = move;
+                }
+                else Elapsed += dt * WalkModel.MoveRate(member, Move);
+                return Clip != null;
             }
         }
 
@@ -285,9 +317,9 @@ namespace FFXU.Runtime.Field
             // the clips are the standard model's: its skeleton is read from its imported file
             if (b.Clips != b.Model) b.ClipLoad ??= library.Load("chr", b.Clips, quiet: true);
             // its three clips too, so neither the first frame nor the first step waits for one
-            bool clips = ReserveIdle.TryClip(b.Motions, Motion(member, WalkModel.Move.Stand), out _)
-                & ReserveIdle.TryClip(b.Motions, Motion(member, WalkModel.Move.Walk), out _)
-                & ReserveIdle.TryClip(b.Motions, Motion(member, WalkModel.Move.Run), out _);
+            bool clips = ReserveIdle.TryClip(b.Clips, b.Motions, Motion(member, WalkModel.Move.Stand), out _)
+                & ReserveIdle.TryClip(b.Clips, b.Motions, Motion(member, WalkModel.Move.Walk), out _)
+                & ReserveIdle.TryClip(b.Clips, b.Motions, Motion(member, WalkModel.Move.Run), out _);
             if (!clips || b.Load is not { IsCompleted: true } || (b.Clips != b.Model && b.ClipLoad is not { IsCompleted: true })) return;
             if (b.Load.IsCompletedSuccessfully && b.Load.Result is { } asset)
                 b.Make = asset.Instantiate(v.Root.transform, _quit.Token, drapeCloth: true, waitHair: false);
@@ -474,22 +506,9 @@ namespace FFXU.Runtime.Field
             if (v.Drawn is not { Instance: { } instance, Bones: { BoneCount: > 0 } bones } body) return false;
             if (!v.Figure.Playout.Sample(now, out var s)) return false;
 
-            // the clip: the last one goes on while a new one is read
-            var move = RemoteFigures.MoveFor(s);
             bool cut = s.Snapped || !v.WasShown;
-            if (v.ClipModel != body.Clips) v.Clip = null;
-            if ((move != v.Move || v.Clip == null)
-                && ReserveIdle.TryClip(body.Motions, Motion(body.Member, move), out var clip) && clip != null)
-            {
-                bool steps = v.Clip != null && v.Move != WalkModel.Move.Stand && move != WalkModel.Move.Stand;
-                // walk to run keeps the foot that is forward: the same share of the loop
-                v.Elapsed = steps ? RemoteFigures.ClipSeconds(v.Elapsed, v.Clip!.Length) / v.Clip.Length * clip.Length : 0.0;
-                v.Clip = clip;
-                v.ClipModel = body.Clips;
-                v.Move = move;
-            }
-            else v.Elapsed += dt;
-            if (v.Clip == null) return false;
+            if (!v.Moves.Step(body.Member, body.Clips, body.Motions, RemoteFigures.MoveFor(s), dt)) return false;
+            var clip = v.Moves.Clip!;
 
             // before the look at the picture: the ground a figure walks on is followed out of it and back
             var feet = Stand(v, s, cut, dt);
@@ -497,7 +516,7 @@ namespace FFXU.Runtime.Field
             v.Root.transform.SetPositionAndRotation(feet, RemoteFigures.Turn(s.Facing));
 
             double time = now / 1000.0;
-            float seconds = RemoteFigures.ClipSeconds(v.Elapsed, v.Clip.Length);
+            float seconds = RemoteFigures.ClipSeconds(v.Moves.Elapsed, clip.Length);
             var pose = body.Pose;
             pose.Bind(instance, bones.BoneCount);
             if (body.Model != body.Clips)
@@ -505,9 +524,9 @@ namespace FFXU.Runtime.Field
                 pose.Build(body.Clips, body.Model, bones, library);
                 if (pose.Pose == null) return false;
             }
-            pose.Show(Motion(body.Member, v.Move), body.Clips, cut, time, WalkModel.FadeSeconds(0));
-            if (pose.Pose != null) pose.Pose.Evaluate(v.Clip, seconds, bones);
-            else bones.Play(v.Clip, seconds); // its own model: the clip's bones are its own
+            pose.Show(Motion(body.Member, v.Moves.Move), body.Clips, cut, time, WalkModel.FadeSeconds(0));
+            if (pose.Pose != null) pose.Pose.Evaluate(clip, seconds, bones);
+            else bones.Play(clip, seconds); // its own model: the clip's bones are its own
             pose.Finish(bones, time);
 
             StageDetailSync.Sync(instance, out _);
@@ -593,6 +612,16 @@ namespace FFXU.Runtime.Field
             var sets = WalkModel.MoveSets;
             for (int i = 0; i < sets.Length; i++) if (sets[i].Character == member) return sets[i].Number(move);
             return 0;
+        }
+
+        /// <summary>Self-check: <paramref name="figure"/>'s model and the height its feet were put at, while it is drawn.</summary>
+        internal bool DrawnForTest(RemoteFigure figure, out ClassicLibrary.Instance? model, out float feet)
+        {
+            model = null;
+            feet = 0f;
+            for (int i = 0; i < _views.Count; i++)
+                if (ReferenceEquals(_views[i].Figure, figure) && _views[i].WasShown) { model = _views[i].Drawn?.Instance; feet = _views[i].Feet; }
+            return model != null;
         }
 
         private static Mesh? _bake;

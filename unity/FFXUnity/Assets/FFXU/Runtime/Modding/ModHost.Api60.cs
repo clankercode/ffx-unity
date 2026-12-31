@@ -103,8 +103,9 @@ namespace FFXU.Modding
                 if (fiend != 0) { why = "this figure is a fiend"; return false; }
                 double n = FigureNumber(t, fn, "model", null);
                 model = n >= 1 && n <= ushort.MaxValue && n == Math.Floor(n) ? (int)n : 0;
-                // API 71 (lane B618): the people of the story; a mod below it is told that there is none, as before
-                if (!RemoteFigures.Supported(model) || model > WalkModel.PartyMembers && m.Manifest.Api < 71) { why = RemoteFigures.NoModel; return false; }
+                // people of the story came with API 71 and 72; a mod below is told that there is none, as before
+                int at = WalkModel.IndexOfKey(model);
+                if (at < 0 || at >= KnownMembers(m)) { why = RemoteFigures.NoModel; return false; }
             }
             var color = f.Color;
             if (!t.Get("color").IsNil())

@@ -1817,7 +1817,8 @@ namespace FFXU.Runtime.UI
             int wanted = _aim.Want;
             int key = _aim.Tick(_targeting && s != null && t != null, t?.Character ?? -1, t?.Count ?? 0, t?.Side ?? 0,
                 t?.Mask ?? 0, t?.Switchable ?? false, wanted >= 0 && (_targetIds.Contains(wanted) || _otherIds.Contains(wanted)),
-                BattleData.Shared.View.CursorType, s?.Update ?? 0, Time.realtimeSinceStartupAsDouble, out bool quiet);
+                BattleData.Shared.View.CursorType, s?.Update ?? 0, Time.realtimeSinceStartupAsDouble, out bool quiet,
+                s?.Menus.BattleCharacter ?? -1);
             if (AimTrace && key == 0 && _aim.Want < 0 && wanted >= 0)
                 Debug.Log(t?.Character == wanted ? $"ffx aim: arrived at {wanted}" : $"ffx aim: walk to {wanted} dropped (cursor {t?.Character} side {t?.Side} listed {_targetIds.Contains(wanted) || _otherIds.Contains(wanted)})");
             if (key == 0) return;

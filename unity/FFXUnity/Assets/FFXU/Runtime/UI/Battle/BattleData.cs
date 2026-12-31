@@ -71,6 +71,7 @@ namespace FFXU.Runtime.UI.Battle
         internal void Refresh(FfxGame? game, Snapshot s, UiText text)
         {
             Text = text;
+            BattleSides.Refresh(game, s);
             int length = game == null ? 0 : game.BattleView(ref _bytes);
             Available = length > 0 && View.Parse(_bytes, length);
             if (!Available) View.Clear();

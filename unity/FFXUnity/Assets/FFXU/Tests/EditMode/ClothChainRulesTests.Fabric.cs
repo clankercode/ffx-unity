@@ -94,24 +94,19 @@ namespace FFXU.Tests.EditMode
         /// <summary>Lane B594: a tip swing smaller than this (units; 2.6 cm on Yuna's 14.3) is not an overshoot.</summary>
         private const float SettleAmplitude = 0.25f;
 
-        /// <summary>
-        /// Lane B594: the wedding train on a body that stands 4 s, walks straight on at <paramref name="walkSpeed"/> units a
-        /// second (3 s), turns 90 degrees left over half a second still walking, walks on 1.5 s and stops in 0.15 s, then
-        /// stands 4 s. Game time; <paramref name="speed"/> 2 is ×2 (each drawn frame two game frames).
-        /// </summary>
-        internal static TrainMotion WalkTurnStop(int speed, float walkSpeed = 15f, System.Action<int, float, ClothChainDriver>? each = null)
+        /// <summary>The test body with the wedding train's joints hung from its hips (<c>w{panel}_{joint}</c>).</summary>
+        private static Body WeddingTrainBody()
         {
             const float hipsGameY = -10.47f, hipsY = 9f;
-            int panels = WeddingTrain.Length, joints = WeddingTrain[0].Length;
             Vector3 U(Vector3 g) => new Vector3(-g.x, -g.y - (-hipsGameY - hipsY), g.z);
-            var b = Build(body =>
+            return Build(body =>
             {
                 var hips = body.ByName[CanonicalRig.Hips];
-                for (int p = 0; p < panels; p++)
+                for (int p = 0; p < WeddingTrain.Length; p++)
                 {
                     Transform parent = hips;
                     Vector3 at = hips.position;
-                    for (int j = 0; j < joints; j++)
+                    for (int j = 0; j < WeddingTrain[p].Length; j++)
                     {
                         Vector3 w = U(WeddingTrain[p][j]);
                         parent = Node(body, $"w{p}_{j}", parent, w - at);
@@ -119,6 +114,52 @@ namespace FFXU.Tests.EditMode
                     }
                 }
             });
+        }
+
+        /// <summary>Skins <paramref name="b"/>'s train (down each panel and across to the next) and drives it as the game
+        /// does; <paramref name="J"/> is its joints by panel and row, <paramref name="skin"/> (if given) takes its skin.</summary>
+        private static ClothChainDriver WeddingTrainDriver(Body b, out Transform[,] J,
+            List<(Vector3 P, string A, float WA, string B)>? skin = null)
+        {
+            int panels = WeddingTrain.Length, joints = WeddingTrain[0].Length;
+            var cloth = skin ?? new List<(Vector3 P, string A, float WA, string B)>();
+            for (int p = 0; p < panels; p++)
+                for (int j = 1; j < joints; j++)
+                {
+                    string a = $"w{p}_{j}", up = $"w{p}_{j - 1}";
+                    cloth.Add((Vector3.Lerp(b.ByName[up].position, b.ByName[a].position, 0.5f), a, 0.5f, up));
+                    if (p + 1 < panels)
+                    {
+                        string nb = $"w{p + 1}_{j}";
+                        for (int k = 1; k <= 3; k++)
+                            cloth.Add((Vector3.Lerp(b.ByName[a].position, b.ByName[nb].position, k / 4f), a, 1f - k / 4f, nb));
+                    }
+                }
+            Skin(b, cloth);
+            var chains = new RigMap.Chain[panels];
+            for (int p = 0; p < panels; p++)
+            {
+                var keys = new string[joints];
+                for (int j = 0; j < joints; j++) keys[j] = $"w{p}_{j}";
+                chains[p] = Chain(b, WeddingTrainNames[p], keys);
+            }
+            var specs = ClothChainDriver.BuildSpecsFromRigMap(b.Driver, Map(b, chains), b.Rig, ownMotions: false);
+            Assert.AreEqual(panels, specs.Count, "every train panel is a chain");
+            foreach (var s in specs) Assert.IsTrue(s.DrapeWithGravity, $"{s.Name} drapes");
+            J = new Transform[panels, joints];
+            for (int p = 0; p < panels; p++) for (int j = 0; j < joints; j++) J[p, j] = b.ByName[$"w{p}_{j}"];
+            return ClothChainDriver.Create(b.Driver, b.Rig, b.View, specs)!;
+        }
+
+        /// <summary>
+        /// Lane B594: the wedding train on a body that stands 4 s, walks straight on at <paramref name="walkSpeed"/> units a
+        /// second (3 s), turns 90 degrees left over half a second still walking, walks on 1.5 s and stops in 0.15 s, then
+        /// stands 4 s. Game time; <paramref name="speed"/> 2 is ×2 (each drawn frame two game frames).
+        /// </summary>
+        internal static TrainMotion WalkTurnStop(int speed, float walkSpeed = 15f, System.Action<int, float, ClothChainDriver>? each = null)
+        {
+            int panels = WeddingTrain.Length, joints = WeddingTrain[0].Length;
+            var b = WeddingTrainBody();
             var owner = new object();
             FFXU.Runtime.Rooms3D.WalkFloor.ResetForTest();
             var tris = new[]
@@ -129,33 +170,7 @@ namespace FFXU.Tests.EditMode
             FFXU.Runtime.Rooms3D.WalkFloor.Set(owner, tris, tris.Length);
             try
             {
-                var cloth = new List<(Vector3 P, string A, float WA, string B)>();
-                for (int p = 0; p < panels; p++)
-                    for (int j = 1; j < joints; j++)
-                    {
-                        string a = $"w{p}_{j}", up = $"w{p}_{j - 1}";
-                        cloth.Add((Vector3.Lerp(b.ByName[up].position, b.ByName[a].position, 0.5f), a, 0.5f, up));
-                        if (p + 1 < panels)
-                        {
-                            string nb = $"w{p + 1}_{j}";
-                            for (int k = 1; k <= 3; k++)
-                                cloth.Add((Vector3.Lerp(b.ByName[a].position, b.ByName[nb].position, k / 4f), a, 1f - k / 4f, nb));
-                        }
-                    }
-                Skin(b, cloth);
-                var chains = new RigMap.Chain[panels];
-                for (int p = 0; p < panels; p++)
-                {
-                    var keys = new string[joints];
-                    for (int j = 0; j < joints; j++) keys[j] = $"w{p}_{j}";
-                    chains[p] = Chain(b, WeddingTrainNames[p], keys);
-                }
-                var specs = ClothChainDriver.BuildSpecsFromRigMap(b.Driver, Map(b, chains), b.Rig, ownMotions: false);
-                Assert.AreEqual(panels, specs.Count, "every train panel is a chain");
-                foreach (var s in specs) Assert.IsTrue(s.DrapeWithGravity, $"{s.Name} drapes");
-                var drv = ClothChainDriver.Create(b.Driver, b.Rig, b.View, specs)!;
-                var J = new Transform[panels, joints];
-                for (int p = 0; p < panels; p++) for (int j = 0; j < joints; j++) J[p, j] = b.ByName[$"w{p}_{j}"];
+                var drv = WeddingTrainDriver(b, out var J);
                 var restLen = new float[panels, joints];
                 var restGap = new float[panels, joints];
                 for (int p = 0; p < panels; p++)
