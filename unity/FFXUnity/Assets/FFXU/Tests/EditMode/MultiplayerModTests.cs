@@ -1058,10 +1058,10 @@ function hear(id, payload) return announce:heard(room.members[id], payload) end
             Assert.That(Places(), Is.EqualTo(before), "a Co-op room's code");
         }
 
-        /// <summary>Lane B618: the avatars are two lines of buttons, whichever is picked, not connected and in a room; and with a
-        /// full room of each kind the window is no higher than it was with the seven (review sizes: 1600 by 900 at 1280x720).</summary>
+        /// <summary>Lane B618: the avatars are three lines of buttons, whichever is picked, not connected and in a room; and with a
+        /// full room of each kind the window shows all it has (review sizes: 1600 by 900 at 1280x720).</summary>
         [Test]
-        public void TheAvatarsStayOnTheirTwoLines([Values("off", "wander", "coop", "fiends")] string where)
+        public void TheAvatarsStayOnTheirThreeLines([Values("off", "wander", "coop", "fiends")] string where)
         {
             using var l = new Lobby(_dir);
             using var panel = new BattleMenuListFitTests.LayoutHost();
@@ -1090,15 +1090,16 @@ function hear(id, payload) return announce:heard(room.members[id], payload) end
                 l.Relay(FakeRelay.RoomJoined("BCDF", "Besaid", mode, 8, 7, 9, "{}", all), FakeRelay.ReplayDone(0));
             }
             Draw();
-            Assert.That(l.Item("avatar").Tabs.Count + l.Item("avatar_2").Tabs.Count, Is.EqualTo(11), "Auto, the seven, and three of the story's people");
-            foreach (string row in new[] { "avatar", "avatar_2" })
+            string[] rows = { "avatar", "avatar_2", "avatar_3" };
+            Assert.That(rows.Sum(r => l.Item(r).Tabs.Count), Is.EqualTo(16), "Auto, the ring, the seven, and seven of the story's people");
+            foreach (string row in rows)
             {
                 foreach (string id in l.Item(row).Tabs.Select(t => t.Id).ToArray())
                 {
                     l.Pick(row, id);
                     Draw();
                     var root = views.RootOfForTest(l.Window);
-                    foreach (string line in new[] { "avatar", "avatar_2" })
+                    foreach (string line in rows)
                     {
                         var labels = l.Item(line).Tabs.Select(t => t.Label).ToList();
                         var shown = root.Query<Button>().Where(b => labels.Contains(b.text)).ToList();

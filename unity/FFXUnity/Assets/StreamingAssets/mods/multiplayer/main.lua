@@ -980,8 +980,12 @@ local function presence(now, work, most_work)
   whereabouts:tick(now, at, n)
   if not claimed then claim() end
   local key = avatars:ours(lobby.avatar)
-  if key ~= avatars.worn and key ~= 0 then avatars:wear(key) end
-  sender:tick(now, ffxu.state, lobby:typing(now) or chat_ui.writing and chat_ui:typing(now), key)
+  if key ~= avatars.worn then
+    if lobby.avatar == Avatars.RING then avatars:wear(nil) -- (nobody sees a figure of us: we look as we do alone)
+    elseif key and key ~= 0 then avatars:wear(key) end
+  end
+  -- (0 would take our figure from the others: Auto waits until it is known whom it gives us)
+  if key then sender:tick(now, ffxu.state, lobby:typing(now) or chat_ui.writing and chat_ui:typing(now), key) end
   return work
 end
 

@@ -55,9 +55,10 @@ namespace FFXU.Tests
 
         // ---- lib/pose.lua, the message -------------------------------------------------------------------------------
 
-        /// <summary>A Pose as another client writes it: the base, and the tails up to <paramref name="size"/> bytes.</summary>
+        /// <summary>A Pose as another client writes it: the base, and the tails up to <paramref name="size"/> bytes. Of one who walks as
+        /// Tidus, unless it says another: 0 is "just my ring".</summary>
         private static byte[] Pose(uint tick = 1, ushort room = 7, float x = 0, float y = 0, float z = 0, float facing = 0, float speed = 0,
-            byte anim = 0, byte state = 0, ushort model = 0, float gait = -1, byte caps = 0, byte slot = 0xFF, ushort key = 0, byte caps2 = 0,
+            byte anim = 0, byte state = 0, ushort model = 1, float gait = -1, byte caps = 0, byte slot = 0xFF, ushort key = 0, byte caps2 = 0,
             int size = 40, byte kind = 1)
         {
             var stream = new MemoryStream();
@@ -535,31 +536,103 @@ during, after = lobby:typing(7999), lobby:typing(8000)
             Assert.That(f.Visible, Is.True, "and came back");
         }
 
+        /// <summary>The web version's table (avatar.mjs AVATARS) and the desktop mod's (AvatarModels.All), in the order of both, with
+        /// FFXU's id of each.</summary>
+        private static readonly (int Key, string Name, string Id)[] Roster =
+        {
+            (0x0001, "Tidus", "tidus"), (0x0002, "Yuna", "yuna"), (0x0003, "Auron", "auron"), (0x0004, "Kimahri", "kimahri"),
+            (0x0005, "Wakka", "wakka"), (0x0006, "Lulu", "lulu"), (0x0007, "Rikku", "rikku"), (0x0008, "Seymour", "seymour"),
+            (0x20EE, "Jecht", "jecht"), (0x20FA, "Braska", "braska"), (0x20F8, "Yunalesca", "yunalesca"), (0x2101, "Cid", "cid"),
+            (0x211B, "Maester Kinoc", "kinoc"), (0x20AF, "Botta", "botta"),
+        };
+
         [Test]
-        public void WithoutAModelOfTheirOwnMembersWalkAsTheirPlaceInTheRoomSays()
+        public void MembersWalkAsTheirPosesSay()
+        {
+            using var p = new Player(_dir);
+            p.Leader(0);
+            p.Say(p.From(7, 1, Pose()));
+            var f = RemoteFigures.All.Single();
+            foreach (var (key, name, id) in Roster)
+            {
+                p.Say(p.From(7, 1, Pose(model: (ushort)key)));
+                Assert.That((RemoteFigures.All.Single() == f, f.Model, f.Visible), Is.EqualTo((true, key, true)), name);
+                Assert.That(WalkModel.TryByKey(key, out var member), Is.True, name);
+                Assert.That((member.Id, member.Label), Is.EqualTo((id, name)));
+            }
+        }
+
+        /// <summary>0 is "just my ring" in the web version and the desktop mod, and a number they do not know is drawn as nobody: no
+        /// figure, and all else as for everybody (the arrow, the window).</summary>
+        [Test]
+        public void WhoSendsNoModelOrOneNobodyKnowsHasNoFigure([Values(0, 9, 0x20F7, 0xFFFF)] int none)
+        {
+            using var p = new Player(_dir);
+            Enter(p, 7, "Besaid - Village");
+            p.Leader(0);
+            byte[] Ring(float x = 0, byte state = 0) => p.From(7, 1, Pose(x: x, state: state, model: (ushort)none));
+            void Seen(string figures, bool arrow, string when)
+            {
+                p.Frames(3);
+                Assert.That(Figures(), Is.EqualTo(figures), when);
+                Assert.That(p.Host.Markers.Find(Id, "player-7") != null, Is.EqualTo(arrow), when + ": the arrow");
+            }
+            p.Say(Ring());
+            Seen("", true, "from the first pose on");
+            Assert.That(Shown(p), Does.StartWith("Yuna|Besaid - Village|here"));
+            p.Say(Ring(5));
+            p.Say(FakeRelay.MemberUpdated(new FakeRelay.Member(7, "Lady Yuna", 0x81C784FF)));
+            Seen("", true, "moved, and with another name");
+            p.Say(p.From(7, 1, Pose(x: 6, model: 2)));
+            Seen("Lady Yuna:2", true, "picks somebody");
+            Assert.That(RemoteFigures.All.Single().Playout.Newest.X, Is.EqualTo(6f), "who stands where they are at once");
+            p.Say(Ring(7));
+            Seen("", true, "and the ring again");
+            p.Say(Ring(7, state: 1));
+            Seen("", false, "in a battle");
+            p.Say(p.From(7, 1, Pose(x: 8, model: 0x211B)));
+            Seen("Lady Yuna:" + 0x211B, true, "back");
+            p.Say(Ring());
+            p.Say(FakeRelay.MemberLeft(7, 0));
+            Seen("", false, "gone");
+        }
+
+        /// <summary>Auto is what a player sends, by the rule all clients share: the place among those who play, round the seven.</summary>
+        [Test]
+        public void OnAutoWeGoOutAsOurPlaceInTheRoomSays()
         {
             using var p = new Player(_dir, join: false);
             p.Leader(0);
-            // 7 Yuna, 9 we, 12 Auron, 13 watching, 14 to 19 more
-            p.Join(new[] { Auron, new FakeRelay.Member(13, "Maechen", spectator: 1) }
-                .Concat(Enumerable.Range(14, 6).Select(i => new FakeRelay.Member((uint)i, "P" + i))).ToArray());
-            foreach (uint id in new uint[] { 7, 12, 13, 14, 15, 16, 17, 18, 19 }) p.Say(p.From(id, 1, Pose()));
-            Assert.That(Figures(), Is.EqualTo("Yuna:1 Auron:3 P14:4 P15:5 P16:6 P17:7 P18:1 P19:2"), "one who watches is nobody and takes no place");
-            p.Frame(1000);
-            Assert.That(BitConverter.ToUInt16(p.Poses().Last(), 29), Is.EqualTo(2), "we are the second");
-            // a model FFXU has no figure for is no model (9 is nobody; Yunalesca, Cid, Kinoc and Botta the desktop mod has)
-            p.Say(p.From(7, 1, Pose(model: 9)), p.From(12, 1, Pose(model: 0x20F8)), p.From(14, 1, Pose(model: 7)));
-            Assert.That(Figures(), Does.StartWith("Yuna:1 Auron:3 P14:7 P15:5"));
-            // the story's people are worn as they are, and take nobody's turn in the round of the seven (lane B618)
-            p.Say(p.From(7, 1, Pose(model: 8)), p.From(12, 1, Pose(model: 0x20EE)), p.From(15, 1, Pose(model: 0x20FA)));
-            Assert.That(Figures(), Is.EqualTo($"Yuna:8 Auron:{0x20EE} P14:7 P15:{0x20FA} P16:6 P17:7 P18:1 P19:2"));
-            p.Say(p.From(7, 1, Pose()), p.From(12, 1, Pose()), p.From(15, 1, Pose()));
-            Assert.That(Figures(), Does.StartWith("Yuna:1 Auron:3 P14:7 P15:5"));
-            // one before them leaves: everybody moves up
+            ushort Ours() { p.Frame(1000); return BitConverter.ToUInt16(p.Poses().Last(), 29); }
+            var before = new[] { new FakeRelay.Member(13, "Maechen", spectator: 1) }
+                .Concat(Enumerable.Range(20, 6).Select(i => new FakeRelay.Member((uint)i, "P" + i))).ToArray();
+            p.Join(before);
+            Assert.That(Ours(), Is.EqualTo(2), "the second: after Yuna");
             p.Say(FakeRelay.MemberLeft(7, 0));
-            p.Frame(100);
-            Assert.That(Figures(), Is.EqualTo("Auron:2 P14:7 P15:4 P16:5 P17:6 P18:7 P19:1"));
-            Assert.That(BitConverter.ToUInt16(p.Poses().Last(), 29), Is.EqualTo(1));
+            Assert.That(Ours(), Is.EqualTo(1), "one before us left: we move up");
+            // the others are drawn as they say, whatever place they have
+            p.Say(p.From(20, 1, Pose(model: 7)), p.From(21, 1, Pose(model: 7)), p.From(13, 1, Pose(model: 3)));
+            Assert.That(Figures(), Is.EqualTo("P20:7 P21:7"), "and one who watches is nobody");
+        }
+
+        /// <summary>No pose of ours says "ring" while Auto does not know yet whom it gives us: the others' figure of us would go.</summary>
+        [Test]
+        public void NoPoseOfOursIsAFalseRing()
+        {
+            using var p = new Player(_dir, join: false);
+            for (int round = 0; round < 4; round++)
+            {
+                p.Dialer.Say(p.Link, Player.Room(), FakeRelay.ReplayDone(0));
+                p.Frames(40, 40, i => p.Leader(i, speed: 30, gait: 20));
+                p.Heard = round % 2 == 0;
+                p.Frames(20, 1000, i => p.Leader(i, speed: 30, gait: 20));
+                p.Heard = true;
+                var sent = p.Poses();
+                Assert.That(sent, Is.Not.Empty);
+                Assert.That(sent.Select(b => BitConverter.ToUInt16(b, 29)), Is.All.EqualTo(2), "round " + round);
+                if (p.Link.State != NetState.Up) break;
+                p.Say(FakeRelay.RoomLeft(0));
+            }
         }
 
         [Test]
@@ -567,14 +640,14 @@ during, after = lobby:typing(7999), lobby:typing(8000)
         {
             using var p = new Player(_dir);
             p.Leader(0);
-            p.Say(FakeRelay.MemberJoined(Auron), p.From(7, 1, Pose()), p.From(12, 1, Pose()));
+            p.Say(FakeRelay.MemberJoined(Auron), p.From(7, 1, Pose()), p.From(12, 1, Pose(model: 3)));
             Assert.That(Figures(), Is.EqualTo("Yuna:1 Auron:3"));
             p.Say(FakeRelay.MemberUpdated(new FakeRelay.Member(12, "Sir Auron", 0x81C784FF)));
             Assert.That(Figures(), Is.EqualTo("Yuna:1 Sir Auron:3"));
             Assert.That(RemoteFigures.All[1].Color, Is.EqualTo(new Color32(0x81, 0xC7, 0x84, 0xFF)));
             p.Say(FakeRelay.MemberUpdated(new FakeRelay.Member(12, "Sir Auron", spectator: 1)));
             Assert.That(Figures(), Is.EqualTo("Yuna:1"));
-            p.Say(FakeRelay.MemberUpdated(Auron), p.From(12, 1, Pose()));
+            p.Say(FakeRelay.MemberUpdated(Auron), p.From(12, 1, Pose(model: 3)));
             Assert.That(Figures(), Is.EqualTo("Yuna:1 Auron:3"));
             p.Say(FakeRelay.MemberLeft(12, 2));
             Assert.That(Figures(), Is.EqualTo("Yuna:1"));
@@ -603,7 +676,7 @@ during, after = lobby:typing(7999), lobby:typing(8000)
             p.Say(MemberLink(7, 2), p.From(7, 1, Pose(x: 5)));
             Assert.That((f.Visible, f.Playout.Newest.X), Is.EqualTo((false, 5f)), "a late pose moves the figure and does not show it");
             // one who is away when we first hear of them
-            p.Say(FakeRelay.MemberJoined(Auron), MemberLink(12, 3), p.From(12, 1, Pose()));
+            p.Say(FakeRelay.MemberJoined(Auron), MemberLink(12, 3), p.From(12, 1, Pose(model: 3)));
             Assert.That(Figures(), Is.EqualTo("Yuna:1- Auron:3-"));
             p.Say(MemberLink(12, 0), MemberLink(7, 0));
             Assert.That(Figures(), Is.EqualTo("Yuna:1 Auron:3"));
@@ -638,6 +711,16 @@ during, after = lobby:typing(7999), lobby:typing(8000)
             Assert.That(RemoteFigures.All, Is.Empty);
         }
 
+        private static readonly string[] AvatarRows = { "avatar", "avatar_2", "avatar_3" };
+        /// <summary>Presses an avatar's button, whichever row it is in.</summary>
+        private static void PickAvatar(Player p, string label)
+        {
+            string row = AvatarRows.Single(r => p.Item(r).Tabs.Any(t => t.Label == label));
+            p.Pick(row, p.Item(row).Tabs.Single(t => t.Label == label).Id);
+            p.Frame(250);
+        }
+        private static string PickedAvatar(Player p) => AvatarRows.SelectMany(r => p.Item(r).Tabs).Single(t => t.Active).Label;
+
         [Test]
         public void ThePlayerPicksTheirAvatarAndItIsKept()
         {
@@ -645,47 +728,68 @@ during, after = lobby:typing(7999), lobby:typing(8000)
             {
                 p.Leader(0);
                 p.Frame(250);
-                Assert.That(p.Item("avatar").Tabs.Concat(p.Item("avatar_2").Tabs).Select(t => t.Label + (t.Active ? "*" : "")),
-                    Is.EqualTo(new[] { "Auto*", "Tidus", "Yuna", "Auron", "Kimahri", "Wakka", "Lulu", "Rikku",
-                        "Seymour", "Jecht", "Braska" }));
+                Assert.That(AvatarRows.SelectMany(r => p.Item(r).Tabs).Select(t => t.Label), Is.EqualTo(new[] { "Auto", "Ring only" }.Concat(Roster.Select(r => r.Name))));
+                Assert.That(PickedAvatar(p), Is.EqualTo("Auto"));
                 Assert.That(BitConverter.ToUInt16(p.Poses().Last(), 29), Is.EqualTo(2), "auto: the second in the room");
-                p.Pick("avatar_2", "7");
-                p.Frame(250);
-                Assert.That(p.Item("avatar_2").Tabs.Single(t => t.Active).Label, Is.EqualTo("Rikku"));
+                PickAvatar(p, "Rikku");
+                Assert.That(PickedAvatar(p), Is.EqualTo("Rikku"));
                 Assert.That(BitConverter.ToUInt16(p.Poses().Last(), 29), Is.EqualTo(7));
             }
             using var again = new Player(_dir);
             again.Leader(0);
             again.Frame(250);
             Assert.That(BitConverter.ToUInt16(again.Poses().Last(), 29), Is.EqualTo(7));
-            again.Pick("avatar", "0");
-            again.Frame(250);
+            PickAvatar(again, "Auto");
             Assert.That(BitConverter.ToUInt16(again.Poses().Last(), 29), Is.EqualTo(2));
         }
 
-        /// <summary>Lane B618: the story's people go out under the numbers the desktop mod has for them, all sixteen bits, and are kept.</summary>
+        /// <summary>Everybody goes out under the number the web version and the desktop mod have for them, all sixteen bits, is kept,
+        /// and is how our own character is drawn: "Maester Kinoc" is FFXU's kinoc.</summary>
         [Test]
-        public void AnAvatarOfTheStorysPeopleGoesOutAndIsKept()
+        public void EveryAvatarGoesOutIsWornAndKept()
         {
-            foreach (var (label, key) in new[] { ("Seymour", 8), ("Jecht", 0x20EE), ("Braska", 0x20FA) })
+            foreach (var (key, name, id) in Roster)
             {
                 using (var p = new Player(_dir))
                 {
                     p.Leader(0);
                     p.Frame(250);
-                    p.Pick("avatar_2", p.Item("avatar_2").Tabs.Single(t => t.Label == label).Id);
-                    p.Frame(250);
-                    Assert.That(p.Item("avatar_2").Tabs.Single(t => t.Active).Label, Is.EqualTo(label));
-                    Assert.That(BitConverter.ToUInt16(p.Poses().Last(), 29), Is.EqualTo(key), label);
-                    Assert.That(WalkModel.ActiveMember, Is.EqualTo(label.ToLowerInvariant()), "and our own character is drawn so");
+                    PickAvatar(p, name);
+                    Assert.That(PickedAvatar(p), Is.EqualTo(name));
+                    Assert.That(BitConverter.ToUInt16(p.Poses().Last(), 29), Is.EqualTo(key), name);
+                    Assert.That((WalkModel.Overridden, WalkModel.ActiveMember), Is.EqualTo((true, id)), "and our own character is drawn so");
+                    Assert.That(p.Services.Logs.Where(l => l.Contains("override_leader_model")), Is.Empty, name);
                 }
                 using var again = new Player(_dir);
                 again.Leader(0);
                 again.Frame(250);
-                Assert.That(BitConverter.ToUInt16(again.Poses().Last(), 29), Is.EqualTo(key), label + " again");
+                Assert.That(BitConverter.ToUInt16(again.Poses().Last(), 29), Is.EqualTo(key), name + " again");
             }
             var lua = Libraries();
             Assert.That(Decode(lua, Pose(model: 0x20EE)).Table.Get("model").Number, Is.EqualTo(0x20EE));
+        }
+
+        /// <summary>"Ring only": 0 goes out, so nobody draws a figure of us, and our own character is as it is outside of rooms.</summary>
+        [Test]
+        public void RingOnlyGoesOutAsNobodyAndLeavesOurOwnLooksAlone()
+        {
+            using (var p = Dressed())
+            {
+                Assert.That(Drawn(), Is.EqualTo("yuna"), "Auto");
+                PickAvatar(p, "Ring only");
+                Assert.That(PickedAvatar(p), Is.EqualTo("Ring only"));
+                Assert.That(BitConverter.ToUInt16(p.Poses().Last(), 29), Is.Zero);
+                Assert.That((Drawn(), WalkModel.Overridden), Is.EqualTo(("yuna:wedding", false)), "as the Walking model mod has it");
+                PickAvatar(p, "Maester Kinoc");
+                Assert.That(Drawn(), Is.EqualTo("kinoc"));
+                PickAvatar(p, "Ring only");
+                Assert.That(Drawn(), Is.EqualTo("yuna:wedding"));
+            }
+            using var again = new Player(_dir);
+            again.Leader(0);
+            again.Frame(250);
+            Assert.That((PickedAvatar(again), WalkModel.Overridden), Is.EqualTo(("Ring only", false)), "kept");
+            Assert.That(BitConverter.ToUInt16(again.Poses().Last(), 29), Is.Zero);
         }
 
         // ---- lane B618: our own character is drawn as the others see it -----------------------------------------------
@@ -710,14 +814,11 @@ during, after = lobby:typing(7999), lobby:typing(8000)
             p.Join();
             p.Frame(250);
             Assert.That(Drawn(), Is.EqualTo("yuna"), "Auto, the second in the room: Yuna in her own clothes, as the others see her");
-            p.Pick("avatar_2", "7");
-            p.Frame(250);
+            PickAvatar(p, "Rikku");
             Assert.That((Drawn(), WalkModel.ChosenOutfit), Is.EqualTo(("rikku", "wedding")), "the other mod's choice is kept");
-            p.Pick("avatar", "1");
-            p.Frame(250);
+            PickAvatar(p, "Tidus");
             Assert.That(Drawn(), Is.EqualTo("tidus"), "Tidus too, though he is nobody's walking model");
-            p.Pick("avatar", "0");
-            p.Frame(250);
+            PickAvatar(p, "Auto");
             p.Say(FakeRelay.MemberLeft(7, 0));
             p.Frame(250);
             Assert.That(Drawn(), Is.EqualTo("tidus"), "Auto follows the round: we moved up");
@@ -736,8 +837,7 @@ during, after = lobby:typing(7999), lobby:typing(8000)
         public void OutOfTheRoomTheWalkingModelIsBack(string how)
         {
             using var p = Dressed();
-            p.Pick("avatar_2", "7");
-            p.Frame(250);
+            PickAvatar(p, "Rikku");
             Assert.That(Drawn(), Is.EqualTo("rikku"));
             switch (how)
             {
@@ -759,8 +859,7 @@ during, after = lobby:typing(7999), lobby:typing(8000)
         public void ALinkThatIsTriedAgainChangesNobodysLooks()
         {
             using var p = Dressed();
-            p.Pick("avatar_2", "7");
-            p.Frame(250);
+            PickAvatar(p, "Rikku");
             p.Heard = false;
             for (int i = 0; i < 60 && p.Link.State != NetState.Resuming; i++) p.Frame(1000);
             Assert.That(p.Link.State, Is.EqualTo(NetState.Resuming));
@@ -902,7 +1001,7 @@ during, after = lobby:typing(7999), lobby:typing(8000)
             uint[] ids = Full(p, count);
             Enter(p, 7, "Besaid - Village");
             byte[] again = Player.Room(ids.Skip(1).Select(id => Of(id)).ToArray());
-            byte[] Walking(int n) => p.From(ids[n % ids.Length], 1, Pose((uint)n, (ushort)(7 + n % 2), n % 1000, model: (ushort)(n % 9), size: 200));
+            byte[] Walking(int n) => p.From(ids[n % ids.Length], 1, Pose((uint)n, (ushort)(7 + n % 2), n % 1000, model: (ushort)(n % 8 + 1), size: 200));
             long most = 0;
             for (int before = 0; before < 90; before++)
             {
