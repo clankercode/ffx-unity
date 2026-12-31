@@ -1190,7 +1190,6 @@ namespace FFXU.Runtime.Animation
             if (++_floorTick == 0) _floorTick = 1;
             // Lane B514: the floor under the character's feet (the root stands on it), once a tick for every chain
             _hasFloor = _hasDrape && actorRoot != null && Rooms3D.WalkFloor.TryPlaneUnder(actorRoot.position, out _floor);
-            _stand = _floor;
             // Lane B577: a ragdoll's root lies on the ground it fell on (RagdollDirector puts it at the body's floor), so
             // where no walk floor is published (a battle) that ground is the floor its cloth rests on.
             bool ragdolled = Ragdolled && RagdollAware;
@@ -1247,6 +1246,7 @@ namespace FFXU.Runtime.Animation
                 _drawnNear = _drawnTopValid = _slopedNear = _movingNear = false;
             }
             _slopeLinks = 0;
+            _stand = _floor;
             // Review B438: the caller passes game time (StateView3D drops a gap of 0.25 s or more). A 0.05 s cap here ran
             // the cloth at three quarters of game time at x4/60 fps and half at x4/30 fps.
             float stepDt = Mathf.Clamp(dt, 0f, MaxStepSeconds);

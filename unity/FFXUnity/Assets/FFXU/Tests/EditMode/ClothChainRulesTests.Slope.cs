@@ -314,9 +314,9 @@ namespace FFXU.Tests.EditMode
                         dir != null ? System.IO.Path.Combine(dir, $"slope-{deg:F0}-{facing}-v{walk:F0}-b0.4.csv") : null);
                     TestContext.WriteLine($"{what}: {Describe(m)}");
                     if (m.StopBehind < 7f || m.WalkBehind < 7f || m.CutBehind < 7f) fails.Add($"{what}: the train lies {m.CutBehind:F1}/{m.WalkBehind:F1}/{m.StopBehind:F1} behind her");
-                    // Turned half round on the spot the train comes round behind her, but on rough ground not always all the
-                    // way (6.4 to 12.5 behind; 12 on the level): its middle panel can stay hooked forward past her legs until
-                    // she walks. A known limit (B616 report): held at what it is, below the 7 of an even slope.
+                    // Turned half round on the spot the train does not always come all the way round until she walks: its
+                    // middle panel can stay hooked forward past her legs. A known limit, older than B616 (on level floor it
+                    // ends in front of her in 10 of 24 such turns, with these rules and without): held here at what it is.
                     if (m.TurnBehind < 5f) fails.Add($"{what}: after she turned round the train lies {m.TurnBehind:F1} behind her");
                     // over bumps a dragged joint goes up and down with the ground; far from the 1.5 to 4.5 it jumped before
                     if (m.WalkBack > 0.8f) fails.Add($"{what}: walking, a joint jumps {m.WalkBack:F2} and comes back");

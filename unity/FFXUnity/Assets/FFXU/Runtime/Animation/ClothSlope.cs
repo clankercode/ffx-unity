@@ -173,8 +173,7 @@ namespace FFXU.Runtime.Animation
         /// <summary>
         /// Lane B616: whether the slope rules are for this link: a slope lies under its joint <paramref name="o"/>, its tip
         /// <paramref name="x"/> or between them, near enough for it to touch. Looked for (<see cref="Survey"/>) when the link
-        /// has moved since the last tick, and within one when its tip has gone a quarter unit (on no slope,
-        /// <see cref="SlopeMinRun"/>). No allocation.
+        /// has moved since the last tick, and within one when its tip has gone a quarter unit. No allocation.
         /// </summary>
         private bool OnSlope(ChainState st, int link, Vector3 x, Vector3 o, float len, float worldScale)
         {
@@ -183,11 +182,7 @@ namespace FFXU.Runtime.Animation
             Vector3 dx = x - st.SurveyX[link], d0 = o - st.SurveyO[link];
             bool same = st.SurveyGather[link] == _nearGather;
             if (same && st.SurveyTick[link] == _floorTick)
-            {
-                // a link on no slope looks again only when it could have come onto one: walking, each looked four times a tick
-                float far = (st.Sloped[link] ? 0.25f : SlopeMinRun) * worldScale;
-                same = dx.x * dx.x + dx.z * dx.z <= far * far;
-            }
+                same = dx.x * dx.x + dx.z * dx.z <= 0.0625f * worldScale * worldScale;
             else if (same)
             {
                 float still = GroundStill * GroundStill * worldScale * worldScale;
@@ -203,7 +198,8 @@ namespace FFXU.Runtime.Animation
                 Survey(o, x, len, worldScale, out st.JointFloor[link], out st.TipFloor[link], out st.Sloped[link], out st.Rises[link]);
                 st.Stand[link] = _stand;
             }
-            _stand = st.Stand[link];
+            // on level floor always the plane under her feet, whatever a link that has not moved had before she stepped there
+            _stand = _floor.normal.y < SlopeMinTilt ? st.Stand[link] : _floor;
             if (st.Sloped[link]) _slopeLinks++;
             return st.Sloped[link];
         }

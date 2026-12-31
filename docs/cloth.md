@@ -229,10 +229,11 @@ Which side of a bone a link is pushed to is the part that has broken most:
   - **Grip** (`GripFloor`). Lying on uneven ground, the seams, the bend limit and the floor can each want a joint a
     little elsewhere. Once she has stood `GripAfterSeconds` (1.5) and the train lies out behind her, a sheet whose
     joints go to and fro is held (each 60th of a second half as far) until she moves.
-  - **Turning on the spot.** A link lying in front of her leans back up to `LeanRound` (4) times harder until it has
-    come round. On rough ground the middle panel can still stay hooked forward past her legs until she walks (the
-    train 6.4 units behind her at worst in the tests, 12 on the level): open. The same on an even cross-slope of 3 to
-    6 degrees (about 7 behind).
+  - **Turning on the spot.** A link on a slope lying in front of her leans back up to `LeanRound` (4) times harder
+    until it has come round. From about 7 degrees that brings the train round behind her (12 degrees: in front of her
+    in 8 of 24 half turns without the rules, 0 with them). Open, and older than B616: on level and nearly level floor
+    the middle panel can stay hooked forward past her legs, and the train in front of her, until she walks (10 of 24
+    half turns on the level, the same with the rules on or off; on a ramp of level treads 7 before, 4 now).
   - **Drawing lift.** On a slope the drawn cloth may be lifted twice `DrawLiftMax`, to ground that rises between two
     joints, and a lift lets go over `LiftLetGoSeconds` (0.25) instead of at once.
 
