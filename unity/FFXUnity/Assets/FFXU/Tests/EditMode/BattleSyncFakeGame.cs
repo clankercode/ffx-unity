@@ -14,7 +14,7 @@ using TapEvent = FFXU.Interop.FfxGame.BattleSyncEvent;
 
 namespace FFXU.Tests
 {
-    internal sealed class BattleSyncFakeGame : IBattleSyncGame
+    internal sealed partial class BattleSyncFakeGame : IBattleSyncGame
     {
         /// <summary>Every call that asks for something, in order.</summary>
         public readonly List<string> Calls = new List<string>();
@@ -85,7 +85,7 @@ namespace FFXU.Tests
             LastExit = exit;
             Save = _kept;
             _kept = null;
-            _told.Add(JObject.Parse("{\"kind\":\"restored\",\"exit\":\"" + exit + "\",\"spoils\":" + (exit == "win" ? "{\"gil\":120,\"items\":[[8192,2]],\"ap\":[[0,12],[1,34]]}" : "{}") + "}"));
+            _told.Add(JObject.Parse("{\"kind\":\"restored\",\"exit\":\"" + exit + "\",\"spoils\":" + (exit == "win" && Pays ? "{\"gil\":120,\"items\":[[8192,2]],\"ap\":[[0,12],[1,34]]}" : "{}") + "}"));
         }
 
         private void Tell(uint kind, uint a = 0, uint b = 0, uint c = 0, uint point = 0) =>

@@ -665,7 +665,7 @@ function codecs(lib) {
         if (!s.ok) return null;
         const again = C.encodeStart({ ...s, opponent: s.opponent ? W.blockToBytes(s.opponent) : null }, deflate.deflateRaw);
         return { battle: s.battleId, label: s.label, flags: s.flags, rules: s.rules, seats: s.seats, a: s.a, b: s.b, seed: hex(s.seed),
-          save: createHash('sha256').update(s.save).digest('hex'), raw: hex(again) };
+          save: createHash('sha256').update(s.save).digest('hex'), opponent: s.opponent ? hex(W.blockToBytes(s.opponent)) : '', raw: hex(again) };
       },
       write: m => unhex(m.raw),
       samples: [ // a shared battle, and a duel: only the six picked have a seat

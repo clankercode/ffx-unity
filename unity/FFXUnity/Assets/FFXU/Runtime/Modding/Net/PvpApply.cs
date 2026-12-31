@@ -298,7 +298,7 @@ namespace FFXU.Modding.Net
     public sealed class DuelSave
     {
         private readonly byte[] _own;
-        private bool _began, _ran, _due;
+        private bool _began, _ran, _due, _left;
 
         /// <summary>Keeps a copy of <paramref name="own"/>, the live save before the duel's block goes in.</summary>
         public DuelSave(byte[] own)
@@ -320,12 +320,25 @@ namespace FFXU.Modding.Net
             return _due = _ran;
         }
 
-        /// <summary>Puts the player's save back into <paramref name="live"/>. <paramref name="rebuild"/> makes the game work out again
+        /// <summary>Whether to tell the other game now that this one is out of the duel: the save goes back while the duel is still
+        /// shared (<paramref name="shared"/>), and the battle ended without an answer to who won (a load, a soft reset). True once.
+        /// The other game would wait for this player's turns for good.</summary>
+        /// <param name="shared">The two games still share this duel.</param>
+        /// <param name="answered">Its result was told, or it was called off.</param>
+        public bool Leave(bool shared, bool answered)
+        {
+            if (!shared || answered || _left) return false;
+            return _left = true;
+        }
+
+        /// <summary>Puts the player's save back into <paramref name="live"/>, and it is not <see cref="Due"/> any more: what the player
+        /// does after an early way out stays. <paramref name="rebuild"/> makes the game work out again
         /// what it derives from a save; it writes into the save too, so the save goes in once more behind it. What it threw is
         /// returned; the save is back either way.</summary>
         public Exception Restore(Span<byte> live, Action rebuild)
         {
             PvpSave.Whole(live);
+            _due = true;
             _own.CopyTo(live);
             Exception failed = null;
             try { rebuild(); }

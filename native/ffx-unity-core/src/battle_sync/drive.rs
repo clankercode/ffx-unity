@@ -117,6 +117,8 @@ type Formation = (i16, i8, i8);
 
 /// A battle the game has been asked for, until `MsBattleExe` takes it up.
 struct Queued {
+    /// Its request's ([`Asked::number`]).
+    number: u64,
     /// A driven one's start; `None` for one of this game's own ([`begin_own`]).
     start: Option<Start>,
     formation: Formation,
@@ -170,11 +172,14 @@ pub(super) struct Drive {
     pub(super) gate: Gate,
     /// The forced first strike as it was before ours, until the load has read ours.
     first_strike_was: Option<i8>,
+    /// A duel the tap was disarmed under after the game had been asked for its stage: it never starts. Without its teams
+    /// that would be a fight of the borrowed save's party against the stage's monster.
+    off: Option<Formation>,
 }
 
 impl Drive {
     const IDLE: Self =
-        Self { hold: false, asked: None, queued: None, go: false, battle: None, gate: Gate::NEW, first_strike_was: None };
+        Self { hold: false, asked: None, queued: None, go: false, battle: None, gate: Gate::NEW, first_strike_was: None, off: None };
 
     fn busy(&self) -> bool {
         self.hold
@@ -182,6 +187,7 @@ impl Drive {
             || self.queued.is_some()
             || self.battle.is_some()
             || self.first_strike_was.is_some()
+            || self.off.is_some()
             || self.gate.waits_for_window()
     }
 }
@@ -260,7 +266,11 @@ pub(super) fn holds() -> bool {
 /// The tap was disarmed: nothing is driven or held any more. A forced first strike is still put back, the game's
 /// hold drains by itself, and a turn that waits gets the player's window.
 pub(super) fn disarmed() {
-    change(|d| *d = Drive { first_strike_was: d.first_strike_was, gate: d.gate.disarmed(), ..Drive::IDLE });
+    duel::disarmed();
+    change(|d| {
+        let off = d.queued.as_ref().filter(|q| q.duel.is_some()).map(|q| q.formation).or(d.off);
+        *d = Drive { first_strike_was: d.first_strike_was, gate: d.gate.disarmed(), off, ..Drive::IDLE };
+    });
 }
 
 /// The game stopped: its memory is gone.
@@ -283,13 +293,17 @@ pub fn check(start: &Start, block: Option<&[u8]>, keep: u32) -> Result<Request, 
 }
 
 /// The same for a duel: its Start has the rule for one and is for the duels' stage, and its save block, which it always
-/// has, is one its teams can load from.
+/// has, is one its teams can load from. Without ParityV1 the seed is not put back at the barrier, and the two games part at
+/// the first turn. Nobody strikes first, the stage's request has no encounter bytes, and the names are the block's: the
+/// player's own would name the other team's characters.
 pub fn check_duel(start: &Start, block: &[u8], keep: u32, duel: &duel::Setup) -> Result<Request, Refusal> {
     let r = check_under(start, Some(block), keep, RULES | RULE_PVP)?;
-    if start.rules & u32::from(RULE_PVP) == 0 {
+    let needs = u32::from(RULE_PVP | RULE_PARITY_V1);
+    if start.rules & needs != needs {
         return Err(Refusal::Rules);
     }
-    if start.scene != duel::STAGE || !duel.fits(block) {
+    let plain = start.first_strike == -1 && start.encounter_a == 0 && start.encounter_b == 0;
+    if start.scene != duel::STAGE || !plain || keep & KEEP_NAMES != 0 || !duel.fits(block) {
         return Err(Refusal::BadStart);
     }
     Ok(Request { duel: Some(Box::new(*duel)), ..r })
@@ -353,6 +367,7 @@ enum Wanted {
 fn hand_over(wanted: Wanted, queue: impl FnOnce(Job) -> bool) -> Result<(), Refusal> {
     let number = STARTS.fetch_add(1, Ordering::Relaxed) + 1;
     let driven = matches!(wanted, Wanted::Driven(_));
+    let is_duel = matches!(&wanted, Wanted::Driven(r) if r.duel.is_some());
     change(|d| {
         if !ARMED.load(Ordering::Acquire) {
             return Err(Refusal::Disarmed);
@@ -362,6 +377,9 @@ fn hand_over(wanted: Wanted, queue: impl FnOnce(Job) -> bool) -> Result<(), Refu
         }
         d.asked = Some(Asked { number, driven });
         d.go = false;
+        if is_duel {
+            duel::asked(number);
+        }
         Ok(())
     })?;
     let job = move |e: &mut Exec| match begin(e, wanted, number) {
@@ -369,6 +387,7 @@ fn hand_over(wanted: Wanted, queue: impl FnOnce(Job) -> bool) -> Result<(), Refu
         // whoever cancelled it has asked for another one: a refusal told now would be taken for that one's
         Ok(None) => Ok("battle drive: a cancelled start was dropped".into()),
         Err(why) => {
+            duel::dropped(number);
             refused(e, why);
             Err(format!("battle drive refused: {why:?}"))
         }
@@ -377,6 +396,7 @@ fn hand_over(wanted: Wanted, queue: impl FnOnce(Job) -> bool) -> Result<(), Refu
         return Ok(());
     }
     change(|d| d.asked.take_if(|a| a.number == number));
+    duel::dropped(number);
     Err(Refusal::NoGame)
 }
 
@@ -494,7 +514,7 @@ fn begin(e: &mut Exec, wanted: Wanted, number: u64) -> Result<Option<u32>, Refus
         if let Some(was) = was {
             d.first_strike_was.get_or_insert(was);
         }
-        d.queued = Some(Queued { start, formation, duel });
+        d.queued = Some(Queued { number, start, formation, duel });
     });
     Ok(Some(label))
 }
@@ -579,12 +599,19 @@ fn on_battle_exe(e: &mut Exec, args: &Args, next: Next) -> Ret {
     }
     #[allow(clippy::cast_possible_truncation)] // the game passes them sign-extended
     let asked = (args.arg(Conv::Cdecl, 1) as i16, args.arg(Conv::Cdecl, 2) as i8, args.arg(Conv::Cdecl, 3) as i8);
+    if change(|d| d.off.take()) == Some(asked) {
+        // as for a formation without a file: nothing starts, and the request is gone (MsBattleExe clears it, not its caller)
+        EXE.set(&mut e.mem(), 0);
+        put_first_strike_back(e);
+        return Ret::eax(0);
+    }
     // the battle that ran, if one did, is freed by this one
     drop_battle(e);
     let Some(q) = change(|d| d.queued.take()) else { return own_battle(e, args, next, false) };
     if q.formation != asked {
         // the game starts a battle of its own instead
         change(|d| d.go = false);
+        duel::dropped(q.number);
         put_first_strike_back(e);
         refused(e, Refusal::Replaced);
         return own_battle(e, args, next, false);
@@ -601,7 +628,7 @@ fn on_battle_exe(e: &mut Exec, args: &Args, next: Next) -> Ret {
     };
     write_seed(e, &start);
     if let Some(run) = q.duel {
-        duel::begin(e, *run);
+        duel::begin(e, *run, q.number);
     }
     change(|d| d.battle = Some(Battle::new(start, true, std::mem::take(&mut d.go))));
     // the tap hashes this battle under its own rules, and the ones after it under those it was armed with
@@ -809,14 +836,14 @@ fn on_animate(e: &mut Exec, args: &Args, next: Next) -> Ret {
             let mem = e.mem();
             (STATUS.get(&mem), EXE.get(&mem), formation(&mem))
         };
-        let gone = change(|d| d.queued.take_if(|q| exe != 2 || q.formation != now)).is_some();
-        if gone {
+        let gone = change(|d| d.queued.take_if(|q| exe != 2 || q.formation != now)).map(|q| q.number);
+        if let Some(number) = gone {
+            duel::dropped(number);
             refused(e, Refusal::Replaced);
-        }
-        if gone {
             change(|d| d.go = false);
         }
-        if gone || status == 0 && exe == 0 {
+        change(|d| d.off.take_if(|off| exe != 2 || *off != now));
+        if gone.is_some() || status == 0 && exe == 0 {
             put_first_strike_back(e);
         }
         if status == 0 {
@@ -838,7 +865,7 @@ pub(super) mod tests {
     fn game_label_exe(e: &mut Exec, args: &Args) -> Ret {
         let scene = args.arg(Conv::Cdecl, 0);
         let mut mem = e.mem();
-        if LABEL_LOCK.get(&mem) == 1 || STATUS.get(&mem) != 0 || scene >> 16 != 0x46 {
+        if LABEL_LOCK.get(&mem) == 1 || STATUS.get(&mem) != 0 || ![0x46, duel::STAGE >> 16].contains(&(scene >> 16)) {
             return Ret::eax(u32::MAX);
         }
         SCENE_FIELD_INDEX.set(&mut mem, 6);
@@ -1315,6 +1342,123 @@ pub(super) mod tests {
         STATUS.set(&mut e.mem(), 1);
         assert_eq!(leave_first(&shared), Go);
         assert_eq!(STATUS.get(&e.mem()), 1);
+    }
+
+    /// 0, 1 and 2 against 3, 4 and 5: the Start, the block and the teams.
+    fn a_duel() -> (Start, Vec<u8>, duel::Setup) {
+        let start = Start { scene: duel::STAGE, first_strike: -1, encounter_a: 0, encounter_b: 0, rules: 0x21, ..host_start() };
+        (start, duel::tests::block([0, 1, 2], &[3, 4, 5, 6]), duel::tests::setup(&[0, 1, 2], &[3, 4, 5]))
+    }
+
+    #[test]
+    fn a_duels_start_has_all_the_protocol_asks_for() {
+        let (start, block, teams) = a_duel();
+        let ask = |f: &dyn Fn(&mut Start), keep| {
+            let mut s = start;
+            f(&mut s);
+            check_duel(&s, &block, keep, &teams).err()
+        };
+        for rules in [0x21, 0x23, 0xa1, 0xa3] {
+            assert_eq!(ask(&|s| s.rules = rules, KEEP_CONFIG), None, "{rules:#x}");
+        }
+        // no duel, no ParityV1, one beside a rule that changes the party
+        for rules in [0x01, 0x20, 0xa0, 0x22, 0x25, 0x29, 0x31, 0x121] {
+            assert_eq!(ask(&|s| s.rules = rules, 0), Some(Refusal::Rules), "{rules:#x}");
+        }
+        for strike in 0..=2 {
+            assert_eq!(ask(&|s| s.first_strike = strike, 0), Some(Refusal::BadStart), "strike {strike}");
+        }
+        assert_eq!(ask(&|s| s.encounter_a = 1, 0), Some(Refusal::BadStart));
+        assert_eq!(ask(&|s| s.encounter_b = 1, 0), Some(Refusal::BadStart));
+        assert_eq!(ask(&|s| s.scene += 1, 0), Some(Refusal::BadStart));
+        assert_eq!(ask(&|_| {}, KEEP_NAMES), Some(Refusal::BadStart), "the names are both teams'");
+        assert_eq!(ask(&|_| {}, KEEP_CONFIG | KEEP_NAMES), Some(Refusal::BadStart));
+        let others = duel::tests::setup(&[3, 4, 5], &[0, 1, 2]);
+        assert_eq!(check_duel(&start, &block, 0, &others).err(), Some(Refusal::BadStart));
+    }
+
+    /// Hands a duel over; its boundary job.
+    fn ask_duel() -> Job {
+        let (start, block, teams) = a_duel();
+        let mut job = None;
+        let taken = request(check_duel(&start, &block, 0, &teams).unwrap(), |j| {
+            job = Some(j);
+            true
+        });
+        assert_eq!(taken, Ok(()));
+        job.unwrap()
+    }
+
+    #[test]
+    fn a_duel_can_be_given_up_before_its_battle_starts() {
+        let _one = fresh();
+        let mut e = in_field();
+        assert!(arm(0));
+        let none = duel::Status { stage: 0, result: 0, forfeit: 3, hidden: 0 };
+        assert!(!duel::forfeit(0), "there is none");
+        // while it is asked for, and while the game has it queued
+        for queued in [false, true] {
+            let job = ask_duel();
+            assert_eq!(duel::status(), none, "not the last duel's");
+            assert!(!duel::forfeit(3));
+            if !queued {
+                assert!(duel::forfeit(1) && !duel::forfeit(0), "once");
+            }
+            job(&mut e).unwrap();
+            if queued {
+                assert!(duel::forfeit(1) && !duel::forfeit(2), "once");
+            }
+            assert_eq!(duel::status(), none);
+            process(&mut e);
+            assert_eq!(duel::status(), duel::Status { stage: 1, forfeit: 1, ..none });
+            assert!(!duel::forfeit(0), "it is given up already");
+            end_battle(&mut e);
+            assert_eq!((duel::status().stage, duel::status().forfeit), (3, 1));
+        }
+        // the next one is another duel, and has nothing of the last
+        ask_duel()(&mut e).unwrap();
+        process(&mut e);
+        assert_eq!(duel::status(), duel::Status { stage: 1, ..none });
+        end_battle(&mut e);
+        // one that came to nothing: refused at its boundary, dropped by the game, or disarmed
+        let job = ask_duel();
+        LABEL_LOCK.set(&mut e.mem(), 1);
+        job(&mut e).unwrap_err();
+        assert!(!duel::forfeit(0));
+        LABEL_LOCK.set(&mut e.mem(), 0);
+        ask_duel()(&mut e).unwrap();
+        EXE.set(&mut e.mem(), 0);
+        e.call_cdecl(crate::hidden::ANIMATE, &[]).unwrap();
+        assert!(!duel::forfeit(0));
+        let cancelled = ask_duel();
+        disarm();
+        assert!(!duel::forfeit(0));
+        // disarmed once the game had been asked: its stage never starts, and the next battle does
+        let (own, before) = (live(&e), lock().battles);
+        assert!(arm(0));
+        ask_duel()(&mut e).unwrap();
+        disarm();
+        assert!(ACTIVE.load(Ordering::Acquire));
+        // (not `process`, which clears the request for whoever does not)
+        let (f, g, s) = formation(&e.mem());
+        assert_eq!(e.call_cdecl(BATTLE_EXE, &[0, f as u32, g as u32, s as u32]).unwrap(), 0);
+        assert_eq!((STATUS.get(&e.mem()), EXE.get(&e.mem()), e.mem().read::<i8>(FIRST_ATTACK_SET)), (0, 0, -1));
+        assert_eq!((duel::on(), lock().battles, duel::status()), (false, before, none));
+        e.mem().write_bytes(SAVE_BLOCK, &own);
+        e.call_cdecl(crate::hidden::ANIMATE, &[]).unwrap();
+        assert!(!ACTIVE.load(Ordering::Acquire));
+        e.call_cdecl(BATTLE_EXE, &[0, 6, 0, 2]).unwrap();
+        assert_ne!(STATUS.get(&e.mem()), 0, "the player's own");
+        end_battle(&mut e);
+        // and its job, late, takes nothing from the one after it
+        assert!(arm(0));
+        let next = ask_duel();
+        assert!(duel::forfeit(0));
+        cancelled(&mut e).unwrap();
+        next(&mut e).unwrap();
+        process(&mut e);
+        assert_eq!(duel::status(), duel::Status { stage: 1, forfeit: 0, ..none });
+        end_battle(&mut e);
     }
 
     #[test]

@@ -181,7 +181,7 @@ namespace FFXU.Tests
         {
             Assert.That(Refused(Rules(0)), Does.Contain("rules"), "left out when 0");
             Assert.That(Refused(Rules(BattleStart.ParityV2)), Does.Contain("rules"), "never without ParityV1");
-            Assert.That(Refused(Rules(BattleStart.Pvp | BattleStart.ParityV1)), Does.Contain("duel"));
+            Assert.That(Refused(Rules(BattleStart.Pvp | BattleStart.ParityV1)), Does.Contain("opponent block"), "a duel's has one: StartCodecDuelTests");
             Assert.That(StartCodec.Write(Sample(BattleStart.Pvp), out string why), Is.Null);
             Assert.That(why, Does.Contain("duel"));
         }
