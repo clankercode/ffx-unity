@@ -9,3 +9,4 @@ ffx-state-motion-blend.patch
 ffx-rust-float-calls.patch
 ffx-host-clock-speed-16.patch
 ffx-rust-battle-hook-routes.patch
+ffx-rust-duel-hook-routes.patch

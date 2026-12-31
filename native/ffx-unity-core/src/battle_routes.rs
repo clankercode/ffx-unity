@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-// FFXU (lane B598, mp-native-routes): the six battle functions ffx-rust used to call directly.
+// FFXU (lane B598, mp-native-routes): the battle functions ffx-rust used to call directly.
 
-//! The multiplayer battle sync hooks six game functions that `ffx-rust` ran without its function
-//! table, so a [`Table::chain`] on them never fired. The carried patch
-//! `docs/upstream/ffx-rust-battle-hook-routes.patch` routes them. This module names them and, only
+//! The multiplayer battle sync hooks ten game functions that `ffx-rust` ran without its function
+//! table, so a [`Table::chain`] on them never fired. Two carried patches route them:
+//! `docs/upstream/ffx-rust-battle-hook-routes.patch` the first six, `ffx-rust-duel-hook-routes.patch` the four a
+//! duel needs (lane mp-duel-six-actor-spike). This module names them and, only
 //! under `--hook-census`, chains a link on each that does nothing but go on, so a run's census shows
 //! that each still fires. The tests below drive every route on a bare executor (no game needed).
 //!
@@ -28,14 +29,27 @@ pub const NATIVE_RANDOM: u32 = 0x0085_7400;
 /// `Native_Random16(worker, args, stack)`: script native `0x00a9`, 16 random bits.
 pub const NATIVE_RANDOM16: u32 = 0x0085_7680;
 
-/// All six.
-pub const ROUTED: [u32; 6] = [
+/// `MsGetChrBit(chr, selector, all, any)`: a set of actors as bits.
+pub const MS_GET_CHR_BIT: u32 = ffx_battle::actor::bridge::MS_GET_CHR_BIT;
+/// `MsGetBattleEndStatus()`: 0 while the battle goes on, else how it ended.
+pub const MS_GET_BATTLE_END_STATUS: u32 = ffx_battle::menu::bridge::MS_GET_BATTLE_END_STATUS;
+/// `MsSetRamChr(_, chr)`: actor `chr` set up for the battle.
+pub const MS_SET_RAM_CHR: u32 = ffx_battle::save_param::bridge::MS_SET_RAM_CHR;
+/// `MsCalcChrDirAll()`: the direction every actor faces as the battle begins.
+pub const MS_CALC_CHR_DIR_ALL: u32 = ffx_battle::read::bridge::MS_CALC_CHR_DIR_ALL;
+
+/// All ten.
+pub const ROUTED: [u32; 10] = [
     MS_REGIST_INPUT_CUE,
     MS_CHECK_AUTO_INPUT,
     MS_EFFECT_LIMIT_START,
     MS_EFFECT_LIMIT_SYNC,
     NATIVE_RANDOM,
     NATIVE_RANDOM16,
+    MS_GET_CHR_BIT,
+    MS_GET_BATTLE_END_STATUS,
+    MS_SET_RAM_CHR,
+    MS_CALC_CHR_DIR_ALL,
 ];
 
 fn pass(e: &mut Exec, args: &Args, next: Next) -> Ret {
@@ -349,6 +363,83 @@ mod tests {
         let got = native(NATIVE_GET_WORKER_X, 8, 0, &[(NATIVE_GET_WORKER_X, answer_float)]);
         assert_eq!(got, (2, 2.5f32.to_bits(), stack::FLOAT, SEED));
         assert_eq!(seen(NATIVE_GET_WORKER_X).len(), 1);
+    }
+
+    // ---- the four of a duel
+
+    /// `Battle_FirstSelectedActor(chr, selector, all, any)`: the first actor of a set, or -1.
+    const FIRST_SELECTED_ACTOR: u32 = 0x0079_47f0;
+    /// `MsGetCursorTarget(chr, selector, command, event)`: a set of actors a command can be aimed at.
+    const GET_CURSOR_TARGET: u32 = 0x0079_9820;
+
+    #[test]
+    fn chr_bit_fires_for_rust_callers_and_can_be_replaced() {
+        let ask = |hooks: &[(u32, Hook)]| {
+            let mut e = exec(hooks);
+            [2, 4].into_iter().for_each(|i| e.mem().write(actor_at(i) + 0xdc8, 1u8));
+            [call(&mut e, FIRST_SELECTED_ACTOR, &[1, 0xffff_fff2, 0, 0]), call(&mut e, MS_GET_CHR_BIT, &[1, 0xffff_fff2, 0, 0])]
+        };
+        assert_eq!(ask(&[]), [2, 0x14]);
+        assert_eq!(ask(&[(MS_GET_CHR_BIT, forward)]), [2, 0x14], "a link that goes on changes nothing");
+        // once for the Rust caller and once for the call by address: the link's `next` does not come back to it
+        assert_eq!(seen(MS_GET_CHR_BIT), [[1, 0xffff_fff2, 0, 0]; 2]);
+        ANSWER.set(0x20);
+        assert_eq!(ask(&[(MS_GET_CHR_BIT, answer)]), [5, 0x20]);
+        // the port that aims commands: the same way
+        let mut e = exec(&[(MS_GET_CHR_BIT, forward)]);
+        call(&mut e, GET_CURSOR_TARGET, &[1, 0xffff_fff1, COMMANDS, 0]);
+        assert_eq!(seen(MS_GET_CHR_BIT), [[1, 0xffff_fff1, 0, 1]]);
+    }
+
+    #[test]
+    fn battle_end_status_fires_and_decides_the_end() {
+        /// `MsBattleProcess_Status`: 1 becomes 2 once the battle is over.
+        const PROCESS_STATUS: u32 = 0x0079_17d0;
+        let status = |hooks: &[(u32, Hook)]| {
+            let mut e = exec(hooks);
+            // actor 0 fights a monster
+            menu::bridge::PARTY.set(&mut e.mem(), [0, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff]);
+            for a in [actor_at(0), actor_at(actor::FIRST_MONSTER)] {
+                [0xdc8, 0xdd2, 0xdd3].into_iter().for_each(|o| e.mem().write(a + o, 1u8));
+                e.mem().write(a + 0x5d0, 100i32);
+            }
+            state::bridge::STATUS.set(&mut e.mem(), 1);
+            call(&mut e, PROCESS_STATUS, &[]);
+            state::bridge::STATUS.get(&e.mem())
+        };
+        assert_eq!(status(&[]), 1, "both stand");
+        assert_eq!(status(&[(MS_GET_BATTLE_END_STATUS, forward)]), 1);
+        assert_eq!(seen(MS_GET_BATTLE_END_STATUS), [[0; 4]]);
+        ANSWER.set(2);
+        assert_eq!(status(&[(MS_GET_BATTLE_END_STATUS, answer)]), 2);
+    }
+
+    #[test]
+    fn set_ram_chr_fires_for_each_actor_set_up() {
+        /// `MsSetRamMonData()`: the monsters in use set up.
+        const SET_RAM_MON_DATA: u32 = 0x0079_cb10;
+        ANSWER.set(0);
+        let mut e = exec(&[(MS_SET_RAM_CHR, answer)]);
+        [0x14, 0x17].into_iter().for_each(|i| e.mem().write(actor_at(i) + 0x10, 1u8));
+        call(&mut e, SET_RAM_MON_DATA, &[]);
+        assert_eq!(seen(MS_SET_RAM_CHR), [[0, 0x14, 0, 0], [0, 0x17, 0, 0]]);
+    }
+
+    /// The step of the load that sets the party up starts with the directions. The run ends in the link: the rest of the
+    /// step needs the game's files.
+    #[test]
+    fn calc_chr_dir_all_fires_in_the_load() {
+        /// `MsBtlReadManage()`: a step of the load.
+        const READ_MANAGE: u32 = 0x0078_3020;
+        fn last(e: &mut Exec, args: &Args, next: Next) -> Ret {
+            note(e, args, next);
+            e.shared().stop_all(ffx_host::exec::Stop::Failed("seen".into(), 0));
+            Ret::eax(0)
+        }
+        let mut e = exec(&[(MS_CALC_CHR_DIR_ALL, last)]);
+        state::bridge::STATUS.set(&mut e.mem(), 0x0a);
+        let _ = e.call_cdecl(READ_MANAGE, &[]);
+        assert_eq!(seen(MS_CALC_CHR_DIR_ALL).len(), 1);
     }
 
     #[test]
