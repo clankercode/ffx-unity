@@ -38,7 +38,8 @@ namespace FFXU.Modding
     /// fails the run when a blocked frame swings further than DEG; <c>--walk-clip=DIR</c> records a 60 fps clip;
     /// <c>--walk-choice=NAME</c> walks another choice (e.g. <c>yuna</c>), <c>--walk-stick=F</c> holds the stick at F
     /// (0.55 walks, 1 runs; under about 0.38 is inside the game's stick dead zone) and <c>--walk-rest=S</c>
-    /// stands S seconds after each direction (idle).</item>
+    /// stands S seconds after each direction (idle); <c>--walk-cam=train|side|behind|front</c> (lane B616) puts
+    /// a close camera on the walker (<c>train</c>: her and the floor behind her) and takes a picture at the end of each stand (<c>wall-DIRECTION.png</c>).</item>
     /// <item><c>hair</c> (lane B534): measures the hanging hair of each walk choice at each game speed while walking and
     /// standing (<see cref="Hair"/>; docs/dev-tools.md).</item>
     /// <item><c>event</c> (lane B525; devsave 6, Besaid beach, chests unopened): with Auron chosen, logs one line per
@@ -518,6 +519,15 @@ namespace FFXU.Modding
             double rest = Mathf.Clamp(GameSettings.Float("walk-rest", 0.8f), 0.2f, 10f);
             var dirs = new[] { ("up", new Vector2(0, 1)), ("right", new Vector2(1, 0)), ("down", new Vector2(0, -1)), ("left", new Vector2(-1, 0)) };
             float worstBlocked = 0f;
+            // Lane B616: a random battle ends the walk (omeg00): F3, the encounter booster, until it reads none
+            for (int tries = 0; tries < 8 && host.View.Current is { } b && b.Boosters.Encounters != 0; tries++)
+            {
+                SelfTestInput.TapIfIdle(host, 0x3d, 3);
+                for (double until = Time.realtimeSinceStartupAsDouble + .6; Time.realtimeSinceStartupAsDouble < until;) yield return null;
+            }
+            // --walk-cam as in hair mode, and "train": from the side, low, with the floor in the picture
+            string cam = (GameSettings.Arg("walk-cam") ?? "").ToLowerInvariant();
+            Vector3 camFwd = Vector3.zero;
             string? stuck = null;
             try
             {
@@ -534,6 +544,7 @@ namespace FFXU.Modding
                     {
                         if (clip != null) { yield return new WaitForEndOfFrame(); clip.Frame(host.View.Current?.Update ?? 0); }
                         else yield return null;
+                        FollowCam(cam, ref camFwd);
                         float dt = Mathf.Max(Time.unscaledDeltaTime, 1e-4f);
                         Vector3 now = Leader()?.Position ?? last;
                         Vector3 step = now - last; step.y = 0f;
@@ -551,7 +562,9 @@ namespace FFXU.Modding
                     {
                         if (clip != null) { yield return new WaitForEndOfFrame(); clip.Frame(host.View.Current?.Update ?? 0); }
                         else yield return null;
+                        FollowCam(cam, ref camFwd);
                     }
+                    if (cam.Length > 0) yield return Shot("wall-" + name);
                     float worst = blocked.Count > 0 ? Max(blocked) : 0f;
                     worstBlocked = Mathf.Max(worstBlocked, worst);
                     string line = string.Format(CultureInfo.InvariantCulture,
@@ -839,6 +852,13 @@ namespace FFXU.Modding
             Vector3 head = rig.Bone(FFXU.Runtime.Animation.CanonicalRig.Head) is { } hd ? hd.position : hips + Vector3.up * 8f;
             float height = Mathf.Max(2f, head.y - root.position.y);
             Vector3 at = Vector3.Lerp(hips, head, 0.35f);
+            if (mode == "train")
+            {
+                Vector3 low = root.position + Vector3.up * height * 0.3f + fwd * height * 0.5f;
+                world.CloseUpFov = 30f;
+                world.CloseUp = (low + (Vector3.Cross(Vector3.up, fwd) + Vector3.up * 0.3f).normalized * height * 4.2f, low);
+                return;
+            }
             // the retargeted rig root faces away from the face here (a "-fwd" camera showed the front)
             Vector3 dir = mode == "side" ? Vector3.Cross(Vector3.up, fwd) : mode == "front" ? -fwd : fwd;
             world.CloseUpFov = 30f;

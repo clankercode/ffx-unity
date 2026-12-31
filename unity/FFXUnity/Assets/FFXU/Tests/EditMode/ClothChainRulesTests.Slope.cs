@@ -1,0 +1,338 @@
+// FFXU (lane B616, wedding-train-slope-friction): owner, build 301, omeg00: "it clips and acts weirdly on sloped terrain
+// ... when facing looking downhill, for example, the train will like slide down in front of her, which is unrealistic."
+// The wedding dress's train (ClothChainRulesTests.Fabric's c121 panels) on a sloped floor of small triangles, as a room's
+// are: she comes in facing down, up or across the slope, stands, walks on, stops and turns round.
+#nullable enable
+using System;
+using System.Collections.Generic;
+using FFXU.Runtime.Allocation;
+using FFXU.Runtime.Animation;
+using NUnit.Framework;
+using UnityEngine;
+
+namespace FFXU.Tests.EditMode
+{
+    public sealed partial class ClothChainRulesTests
+    {
+        /// <summary>Which way she faces on the slope.</summary>
+        internal enum Facing { Downhill, Uphill, Across }
+
+        /// <summary>What <see cref="SlopeTrain"/> measured. Distances are in units (Yuna stands 14.3), "behind" is along the
+        /// floor away from the way she faces, from her root.</summary>
+        internal struct SlopeMotion
+        {
+            /// <summary>The mean place behind her of the train's lying joints (each panel's last three): at the end of the
+            /// stand after the cut, the least while she walks straight on, at the end of the stand after the stop, and at the
+            /// end of the stand after she turned round on the spot.</summary>
+            public float CutBehind, WalkBehind, StopBehind, TurnBehind;
+            /// <summary>The furthest any of those joints is in front of her root in the same four parts.</summary>
+            public float CutFront, WalkFront, StopFront, TurnFront;
+            /// <summary>How far the lying joints' mean lies to her downhill side, facing across, at the end of the stop.</summary>
+            public float StopDownhill;
+            /// <summary>The furthest a train joint moves over the last second and a half of the stand after the stop.</summary>
+            public float Creep;
+            /// <summary>The largest there-and-back of a joint from one update to the next over that time.</summary>
+            public float Twitch;
+            /// <summary>The deepest a drawn vertex of the train is under the floor under it, from a second after the cut to
+            /// the turn, and from the turn on (she spins half round in 0.4 s and the train is flung after her).</summary>
+            public float Under, UnderTurn;
+            /// <summary>The largest share a link is longer than its rest, and a seam than its authored gap.</summary>
+            public float LinkMax, SeamMax;
+            /// <summary>Walking straight on: the largest there-and-back of a joint from one update to the next, against her.</summary>
+            public float WalkBack;
+            public string UnderAt;
+        }
+
+        /// <summary>
+        /// Lane B616: the wedding train on a slope of <paramref name="deg"/> degrees, in 4-unit triangles. She is cut in facing
+        /// <paramref name="facing"/>, stands 3 s, walks straight on 1.5 s at <paramref name="walk"/> units a second, stops and
+        /// stands 4 s, turns round on the spot in 0.4 s and stands 4 s. With <paramref name="bump"/> the drawn floor over the
+        /// walk mesh rises and falls by it (cobbles, uneven ground). Game time; <paramref name="speed"/> 2 is x2.
+        /// </summary>
+        internal static SlopeMotion SlopeTrain(float deg, Facing facing, float walk = 30f, int speed = 1, float bump = 0f,
+            string? trace = null)
+        {
+            // the slope runs down toward -z; she faces -z at yaw 0
+            float tan = Mathf.Tan(deg * Mathf.Deg2Rad);
+            float yaw0 = facing == Facing.Downhill ? 0f : facing == Facing.Uphill ? 180f : 90f;
+            float Walk(float x, float z) => z * tan;
+            float Drawn(float x, float z) => z * tan + bump * (1f + Mathf.Sin(x * 0.55f) * Mathf.Sin(z * 0.7f));
+            Vector3[] Grid(Func<float, float, float> h, float cell, float half)
+            {
+                var t = new List<Vector3>();
+                int n = Mathf.CeilToInt(half / cell);
+                for (int i = -n; i < n; i++)
+                    for (int k = -n; k < n; k++)
+                    {
+                        Vector3 At(int a, int c) => new Vector3(a * cell, h(a * cell, c * cell), c * cell);
+                        t.Add(At(i, k)); t.Add(At(i + 1, k)); t.Add(At(i + 1, k + 1));
+                        t.Add(At(i, k)); t.Add(At(i + 1, k + 1)); t.Add(At(i, k + 1));
+                    }
+                return t.ToArray();
+            }
+            float half = 40f + walk * 1.75f;
+            var walkTris = Grid(Walk, 4f, half);
+            var drawnTris = bump > 0f ? Grid(Drawn, 2f, half) : null;
+            var owner = new object();
+            var b = WeddingTrainBody();
+            FFXU.Runtime.Rooms3D.WalkFloor.ResetForTest();
+            FFXU.Runtime.Rooms3D.WalkFloor.SetBase(owner, walkTris, walkTris.Length);
+            var drawn = drawnTris != null ? FFXU.Runtime.Rooms3D.FloorTris.Of(drawnTris) : null;
+            if (drawn != null) FFXU.Runtime.Rooms3D.WalkFloor.SetDrawn(owner, drawn);
+            float FloorAt(Vector3 p)
+            {
+                float h = Walk(p.x, p.z);
+                if (drawn == null) return h;
+                Vector3[]? arr = null;
+                int hit = -1;
+                drawn.Highest(p, p.y + 5f, ref h, ref arr, ref hit);
+                return h;
+            }
+            try
+            {
+                var skin = new List<(Vector3 P, string A, float WA, string B)>();
+                var drv = WeddingTrainDriver(b, out var J, skin);
+                _bind.Clear();
+                foreach (var (_, a, _, c) in skin)
+                {
+                    _bind[a] = b.ByName[a].worldToLocalMatrix * b.Root.transform.localToWorldMatrix;
+                    _bind[c] = b.ByName[c].worldToLocalMatrix * b.Root.transform.localToWorldMatrix;
+                }
+                int panels = J.GetLength(0), joints = J.GetLength(1);
+                var root = b.Root.transform;
+                float dt = speed / 60f;
+                const float stand = 3f, walkS = 1.5f, stopS = 4f, turnS = 0.4f, lastS = 4f;
+                float tStop = stand + walkS, tTurn = tStop + stopS, tEnd = tTurn + turnS + lastS;
+                int frames = Mathf.RoundToInt(tEnd / dt);
+                Vector3 pos = Vector3.zero;
+                var r = new SlopeMotion { WalkBehind = float.PositiveInfinity, WalkFront = float.NegativeInfinity,
+                    Under = float.NegativeInfinity, UnderTurn = float.NegativeInfinity, UnderAt = "" };
+                var creepFrom = new Vector3[panels, joints];
+                var last = new Vector3[panels, joints];
+                var lastD = new Vector3[panels, joints];
+                bool creep = false;
+                var csv = trace != null ? new System.Text.StringBuilder("t,rx,ry,rz,yaw,p,j,x,y,z,floor\n") : null;
+                void Place(float yaw)
+                {
+                    root.rotation = Quaternion.Euler(0f, yaw, 0f);
+                    // her feet are where the game puts them: on the walk mesh, or on the drawn floor over it
+                    root.position = new Vector3(pos.x, FloorAt(new Vector3(pos.x, Walk(pos.x, pos.z), pos.z)), pos.z);
+                }
+                Place(yaw0);
+                drv.Tick(null, 0, dt, 1f, cut: true, null, root);
+                for (int f = 1; f <= frames; f++)
+                {
+                    float t = f * dt;
+                    float v = t <= stand || t >= tStop + 0.15f ? 0f
+                        : t < tStop ? walk * Mathf.Clamp01((t - stand) / 0.25f) : walk * (1f - (t - tStop) / 0.15f);
+                    float yaw = yaw0 + 180f * Mathf.Clamp01((t - tTurn) / turnS);
+                    Place(yaw);
+                    pos += root.rotation * Vector3.back * (v * dt * Mathf.Cos(deg * Mathf.Deg2Rad));
+                    Place(yaw);
+                    drv.Tick(null, 0, dt, 1f, cut: false, null, root);
+                    float mean = 0f, front = float.NegativeInfinity, down = 0f;
+                    int n = 0;
+                    bool walking = t > stand + 0.5f && t <= tStop;
+                    for (int p = 0; p < panels; p++)
+                        for (int j = 1; j < joints; j++)
+                        {
+                            Vector3 w = J[p, j].position;
+                            Vector3 q = root.InverseTransformPoint(w);
+                            if (csv != null && (f % (6 / speed) == 0 || (t > tTurn - 0.25f && t <= tTurn)))
+                                csv.Append(FormattableString.Invariant($"{t:F3},{root.position.x:F3},{root.position.y:F3},{root.position.z:F3},{yaw:F1},{p},{j},{w.x:F3},{w.y:F3},{w.z:F3},{FloorAt(w):F3}\n"));
+                            if (j >= joints - 3)
+                            {
+                                mean += q.z; n++;
+                                down += -(w.z - root.position.z);
+                                front = Mathf.Max(front, -q.z);
+                            }
+                            Vector3 dq = q - last[p, j];
+                            if (walking && Vector3.Dot(dq, lastD[p, j]) < 0f)
+                                r.WalkBack = Mathf.Max(r.WalkBack, Mathf.Min(dq.magnitude, lastD[p, j].magnitude));
+                            if (t > tTurn - 1.5f && t <= tTurn && Vector3.Dot(dq, lastD[p, j]) < 0f)
+                                r.Twitch = Mathf.Max(r.Twitch, Mathf.Min(dq.magnitude, lastD[p, j].magnitude));
+                            lastD[p, j] = dq;
+                            last[p, j] = q;
+                            if (t < 1f) continue;
+                            float len = (WeddingTrain[p][j] - WeddingTrain[p][j - 1]).magnitude;
+                            r.LinkMax = Mathf.Max(r.LinkMax, (w - J[p, j - 1].position).magnitude / len - 1f);
+                            if (p + 1 < panels)
+                                r.SeamMax = Mathf.Max(r.SeamMax, (J[p + 1, j].position - w).magnitude
+                                    / (WeddingTrain[p + 1][j] - WeddingTrain[p][j]).magnitude - 1f);
+                        }
+                    mean /= n;
+                    down /= n;
+                    if (t <= stand) { r.CutBehind = mean; r.CutFront = front; }
+                    else if (walking) { r.WalkBehind = Mathf.Min(r.WalkBehind, mean); r.WalkFront = Mathf.Max(r.WalkFront, front); }
+                    else if (t > tStop && t <= tTurn) { r.StopBehind = mean; r.StopFront = front; r.StopDownhill = down; }
+                    else if (t > tTurn) { r.TurnBehind = mean; r.TurnFront = front; }
+                    if (t > tTurn - 1.5f && t <= tTurn)
+                    {
+                        for (int p = 0; p < panels; p++)
+                            for (int j = 1; j < joints; j++)
+                                if (!creep) creepFrom[p, j] = J[p, j].position;
+                                else r.Creep = Mathf.Max(r.Creep, (J[p, j].position - creepFrom[p, j]).magnitude);
+                        creep = true;
+                    }
+                    if (t < 1f) continue;
+                    for (int i = 0; i < skin.Count; i++)
+                    {
+                        var (sp, a, wa, c) = skin[i];
+                        Vector3 q = wa * Pose(b, a, sp) + (1f - wa) * Pose(b, c, sp);
+                        float under = FloorAt(q) - q.y;
+                        if (t > tTurn) r.UnderTurn = Mathf.Max(r.UnderTurn, under);
+                        else if (under > r.Under) { r.Under = under; r.UnderAt = FormattableString.Invariant($"{a} at {t:F2} s"); }
+                    }
+                }
+                if (csv != null) System.IO.File.WriteAllText(trace!, csv.ToString());
+                return r;
+            }
+            finally
+            {
+                FFXU.Runtime.Rooms3D.WalkFloor.ResetForTest();
+                UnityEngine.Object.DestroyImmediate(b.Root);
+            }
+        }
+
+        private static string Describe(SlopeMotion m) => FormattableString.Invariant(
+            $"behind cut {m.CutBehind:F1} walk {m.WalkBehind:F1} stop {m.StopBehind:F1} turned {m.TurnBehind:F1}; most in front {m.CutFront:F1}/{m.WalkFront:F1}/{m.StopFront:F1}/{m.TurnFront:F1}; downhill {m.StopDownhill:F1}; creep {m.Creep:F3} twitch {m.Twitch:F3}; under {m.Under:F3} ({m.UnderAt}), turning {m.UnderTurn:F3}; links +{m.LinkMax:P1}, seams +{m.SeamMax:P1}; walk there-and-back {m.WalkBack:F3}");
+
+        /// <summary>Lane B616: the train on a slope as it was, for the "before" side of these tests. Dispose restores.</summary>
+        private readonly struct SlopeOff : IDisposable
+        {
+            private readonly bool _was;
+            private SlopeOff(bool was) => _was = was;
+            public static SlopeOff Begin()
+            {
+                var off = new SlopeOff(ClothChainDriver.SlopeFloor);
+                ClothChainDriver.SlopeFloor = false;
+                return off;
+            }
+            public void Dispose() => ClothChainDriver.SlopeFloor = _was;
+        }
+
+        /// <summary>Lane B616: what holds on any slope: the train lies behind her while she stands, walks, has stopped and
+        /// has turned round, and none of its lying part is in front of her feet.</summary>
+        private static void BehindHer(List<string> fails, string what, SlopeMotion m)
+        {
+            // on the level the lying joints' mean is 12 behind her
+            void Least(string when, float behind) { if (!(behind >= 7f)) fails.Add($"{what}: {when} the train lies {behind:F1} behind her"); }
+            void Front(string when, float front) { if (!(front <= 0f)) fails.Add($"{what}: {when} the train reaches {front:F1} in front of her"); }
+            Least("standing", m.CutBehind); Least("walking", m.WalkBehind); Least("stopped", m.StopBehind); Least("turned", m.TurnBehind);
+            Front("standing", m.CutFront); Front("walking", m.WalkFront); Front("stopped", m.StopFront); Front("turned", m.TurnFront);
+        }
+
+        [TestCase(10f, 1)]
+        [TestCase(20f, 1)]
+        [TestCase(35f, 1)]
+        [TestCase(20f, 2)]
+        public void ATrainStaysBehindHerOnASlope(float deg, int speed)
+        {
+            // Lane B616 (owner, omeg00: "when facing looking downhill ... the train will like slide down in front of her"). A
+            // lying link was pulled straight down, so along a slope it was pulled downhill, whichever way she faced.
+            // Rule: on a slope of 10 to 35 degrees, facing down it, up it or across it, the train lies behind her as on the
+            // level, and once she stands it stays where it lies.
+            using (SlopeOff.Begin())
+            {
+                var was = SlopeTrain(deg, Facing.Downhill, 30f, speed);
+                TestContext.WriteLine($"{deg} degrees downhill x{speed}, before: {Describe(was)}");
+                Assert.Less(was.StopBehind, 0f, "without the slope rules the train slides down in front of her (the case lost its fault)");
+            }
+            var fails = new List<string>();
+            foreach (Facing facing in new[] { Facing.Downhill, Facing.Uphill, Facing.Across })
+                foreach (float walk in new[] { 15f, 60f })
+                {
+                    var m = SlopeTrain(deg, facing, walk, speed);
+                    string what = $"{deg} degrees {facing} walk {walk}";
+                    TestContext.WriteLine($"{what} x{speed}: {Describe(m)}");
+                    BehindHer(fails, what, m);
+                    if (facing == Facing.Across && Mathf.Abs(m.StopDownhill) > 4f) fails.Add($"{what}: the train lies {m.StopDownhill:F1} to her downhill side");
+                    if (m.Creep > 0.3f) fails.Add($"{what}: the resting train creeps {m.Creep:F2} in a second and a half");
+                    if (m.Twitch > 0.02f) fails.Add($"{what}: the resting train twitches {m.Twitch:F3}");
+                    if (m.Under > 0.02f) fails.Add($"{what}: the train is {m.Under:F2} under the slope ({m.UnderAt})");
+                    if (m.WalkBack > 0.05f) fails.Add($"{what}: walking, a joint jumps {m.WalkBack:F2} and comes back");
+                }
+            Assert.IsEmpty(fails, string.Join("; ", fails));
+        }
+
+        [TestCase(0f)]
+        [TestCase(10f)]
+        [TestCase(20f)]
+        public void ATrainLiesOnUnevenGround(float deg)
+        {
+            // Lane B616 (owner: "it clips and acts weirdly on sloped terrain"): on ground that rises and falls (0.8 over a few
+            // units) a tip in a dip was refused its floor when the floor's plane passed over the joint above, and sank up to
+            // 6 units through it. Rule: the train lies on the drawn ground, behind her, without jumping.
+            using (SlopeOff.Begin())
+            {
+                var was = SlopeTrain(deg, Facing.Downhill, 30f, 1, 0.4f);
+                TestContext.WriteLine($"{deg} degrees uneven, before: {Describe(was)}");
+                Assert.IsTrue(was.Under > 1f || was.StopBehind < 0f,
+                    "without the slope rules the train sinks through uneven ground or slides in front (the case lost its fault)");
+            }
+            var fails = new List<string>();
+            foreach (Facing facing in new[] { Facing.Downhill, Facing.Uphill, Facing.Across })
+                foreach (float walk in new[] { 15f, 60f })
+                {
+                    string what = $"{deg} degrees {facing} walk {walk} uneven";
+                    string? dir = Environment.GetEnvironmentVariable("FFXU_CHAIN_TRACE_DIR");
+                    var m = SlopeTrain(deg, facing, walk, 1, 0.4f,
+                        dir != null ? System.IO.Path.Combine(dir, $"slope-{deg:F0}-{facing}-v{walk:F0}-b0.4.csv") : null);
+                    TestContext.WriteLine($"{what}: {Describe(m)}");
+                    if (m.StopBehind < 7f || m.WalkBehind < 7f || m.CutBehind < 7f) fails.Add($"{what}: the train lies {m.CutBehind:F1}/{m.WalkBehind:F1}/{m.StopBehind:F1} behind her");
+                    // Turned half round on the spot the train comes round behind her, but on rough ground not always all the
+                    // way (3.9 to 12.4 behind; 12 on the level): its middle panel can stay hooked forward past her legs until
+                    // she walks. A known limit (B616 report); this only holds that it does not stay in front of her.
+                    if (m.TurnBehind <= 0f) fails.Add($"{what}: after she turned round the train lies {m.TurnBehind:F1} behind her");
+                    if (m.Under > 0.3f) fails.Add($"{what}: the train is {m.Under:F2} under the ground ({m.UnderAt})");
+                    if (m.Twitch > 0.05f) fails.Add($"{what}: the resting train twitches {m.Twitch:F3}");
+                }
+            Assert.IsEmpty(fails, string.Join("; ", fails));
+        }
+
+        [Test]
+        public void ALevelFloorsTrainIsNotTouchedByTheSlopeRules()
+        {
+            // Lane B616: B594's train on a level floor is as it was, to the last bit.
+            SlopeMotion was;
+            using (SlopeOff.Begin()) was = SlopeTrain(0f, Facing.Downhill, 30f);
+            var now = SlopeTrain(0f, Facing.Downhill, 30f);
+            Assert.AreEqual(Describe(was), Describe(now));
+            Assert.AreEqual(was.StopBehind, now.StopBehind);
+            Assert.AreEqual(was.TurnBehind, now.TurnBehind);
+            Assert.AreEqual(was.LinkMax, now.LinkMax);
+        }
+
+        [Test]
+        public void ATrainOnASlopeAllocatesNothing()
+        {
+            var owner = new object();
+            var b = WeddingTrainBody();
+            float tan = Mathf.Tan(20f * Mathf.Deg2Rad);
+            Vector3 P(float x, float z) => new Vector3(x, z * tan, z);
+            var tris = new[] { P(-90f, -90f), P(90f, -90f), P(90f, 90f), P(-90f, -90f), P(90f, 90f), P(-90f, 90f) };
+            FFXU.Runtime.Rooms3D.WalkFloor.ResetForTest();
+            FFXU.Runtime.Rooms3D.WalkFloor.SetBase(owner, tris, tris.Length);
+            FFXU.Runtime.Rooms3D.WalkFloor.SetDrawn(owner, FFXU.Runtime.Rooms3D.FloorTris.Of(tris));
+            try
+            {
+                var drv = WeddingTrainDriver(b, out _);
+                var root = b.Root.transform;
+                drv.Tick(null, 0, 1f / 60f, 1f, cut: true, null, root);
+                for (int f = 0; f < 60; f++) drv.Tick(null, 0, 1f / 60f, 1f, cut: false, null, root);
+                long bytes = Allocations.LeastBytes(() =>
+                {
+                    long before = AllocCounter.TotalBytes();
+                    for (int f = 0; f < 30; f++) drv.Tick(null, 0, 1f / 60f, 1f, cut: false, null, root);
+                    return AllocCounter.Since(before);
+                });
+                Assert.LessOrEqual(bytes, 0L, "the train on a slope allocates");
+            }
+            finally
+            {
+                FFXU.Runtime.Rooms3D.WalkFloor.ResetForTest();
+                UnityEngine.Object.DestroyImmediate(b.Root);
+            }
+        }
+    }
+}

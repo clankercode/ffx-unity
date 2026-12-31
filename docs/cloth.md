@@ -195,6 +195,35 @@ Which side of a bone a link is pushed to is the part that has broken most:
   `--no-rest-floor`, `--no-skin-floor`; census `--cloth-floor-trace` logs how far the floor under resting skin
   rises over its joints' floor.
 
+- Slopes (B616, owner omeg00: "when facing looking downhill ... the train will like slide down in front of her").
+  `ClothSlope.cs`; `--no-cloth-slope` for the before picture. Every rule runs only where a floor near her is not level
+  (`_slopedNear`, read with each gather): on a level floor the cloth moves as it did, to the last bit
+  (`ALevelFloorsTrainIsNotTouchedByTheSlopeRules`). Not on a ragdoll.
+  - **Friction** (`HoldOnSlope`). A link the floor carries was still pulled straight down, and the only way down along a
+    slope is downhill: at 10 degrees the whole train lay in front of her from the first frame. The pull is now what
+    Coulomb friction (`FloorFriction` = 1, 45 degrees) does not hold: into the floor, with a downhill part only on a
+    steeper one. The panel's lean turns to run along the floor. A link hanging free is left alone.
+  - **Bend** (`BendOnSlope`). `DrapeMaxBendDeg` is measured from the hanging link above; on a slope that link points
+    partly downhill, so a link lying uphill was past the limit and was turned round to downhill a little every step.
+    The hanging line is turned with the floor first.
+  - **Floor up behind her** (`Climbs`, `FollowFloor`). A link's floor was never above the joint it hangs from (a ledge
+    is not a floor to climb). Where the floor slopes up, it is followed from under the joint to under the tip in steps
+    of 1.7 units, each going on from the last (`MaxClimb` = 1.2 rise over run). A level floor above a level one is
+    still a ledge. The gather takes those higher walk triangles too, but only such a link may use them (`NearTris.High`).
+  - **Tip in a dip** (`OnFloorCapsule`). A tip was refused its floor when that triangle's plane, carried back to the
+    joint, passed over the joint: right for the root's plane standing in for no floor, wrong for a triangle that is
+    under the tip. On uneven ground tips sank up to 6 units.
+  - **Footprint** (`FootprintOnSlope`). A slope further up is higher, which is no plate over the tip's floor; read as one
+    it floated the train up to a unit. By a slope only opposite samples' mean and the link's middle count.
+  - **Grip** (`GripFloor`). Lying on uneven ground, the seams, the bend limit and the floor can each want a joint a little
+    elsewhere. Once she has stood `GripAfterSeconds` (1.5) and the train lies out behind her, a sheet whose joints go
+    to and fro is held (each update half as far) until she moves.
+  - **Turning on the spot.** A link lying in front of her leans back up to `LeanRound` (4) times harder until it has
+    come round. On rough ground the middle panel can still stay hooked forward past her legs until she walks (the train
+    3.9 units behind her at worst, 12 on the level): open.
+  - **Drawing lift.** By a slope the drawn cloth may be lifted twice `DrawLiftMax`, to ground that rises between two
+    joints, and a lift lets go over `LiftLetGoSeconds` (0.25) instead of at once.
+
 ### Reset
 
 `Reset` clears every chain's history so the next tick snaps to rest with no velocity spike. `StateView3D` calls it when
@@ -214,6 +243,7 @@ a node goes back to the pool (about line 3048); a cut (`view.Cut`) makes the nex
 | Hair on the skull | 1.2 skull radii; skull 0.115 of head height; only inside the skull from 0.25 skull radii under the head | `SkullHugRadii`, `SkullRadiusOfHeight`, `SkullLowDepth` |
 | Drape bend | at most 45 degrees from the parent link | `DrapeMaxBendDeg` |
 | Fabric seams (B594) | ≤ 1.1 × rest gap, 4 passes, ≤ 512 seams; pull 0.6 with gravity × 0.6; ≥ 3 × critical damping | `FabricStretch`, `FabricSeamPasses`, `DrapeRestPull`, `DrapeDampingRatio`, `--no-cloth-seams` |
+| Slopes (B616) | friction 1 (45 degrees); follows a floor up to 1.2 rise over run; grip after 1.5 s standing | `FloorFriction`, `MaxClimb`, `GripAfterSeconds`, `--no-cloth-slope` |
 | Arms | whole link clear of upper arm and forearm | `ArmLinkClear` |
 | Ragdoll holder | drape along the body, gravity ×0.5, damping ×2.5, ≤ 40 units/s, sleeps after 0.25 s still | `Ragdoll*`, `--no-ragdoll-cloth` |
 | Party hair profile per model | `c043`, `c121` (wedding) use Yuna's | `Runtime/Look/Hair/PartyHairProfile.cs` |
@@ -252,6 +282,9 @@ EditMode (run the filter for what you touched):
   keep their skin out of the leg.
 - `ClothChainRulesTests.Fabric` (B594): the wedding train through a walk-turn-stop at ×1/×2 and three speeds stretches
   no more than fabric (links ≤ 3 %, seams ≤ 20 %) and settles with at most one overshoot.
+- `ClothChainRulesTests.Slope` (B616): the wedding train on slopes of 10, 20 and 35 degrees, facing down, up and across,
+  standing, walking, stopped and turned round: behind her, not under the floor, still. The same on uneven ground; a
+  level floor unchanged; no allocation.
 - `ClothChainCensusTests` (B507, needs `FFXU_HD_CENSUS_DIR` with the exported glbs): every FFX-2 model on its own and on
   another member's motions, plus the wedding dress: crown move (≤ 0.05 of a head radius), the deepest cloth vertex in
   a leg's own skin walking and in the idle (≤ 0.25 of a leg radius) and side flips per minute of idle (0).
@@ -312,6 +345,11 @@ Live, on x-left (`tools/xleft.sh`), developer saves only:
   panels, so panels that each kept their own links stretched the skin between them up to 8.5×; the drape spring was
   under-damped (1-6 swings back after a stop); and the outward lean pushed the panels wider than the sheet. Fixed by
   seams, damping, a softer pull with gravity scaled, the authored lean and the side-ledge floor rule, for every drape.
+
+- **B616 wedding-train-slope-friction**: on a slope Yuna's wedding train slid down in front of her and sank into uneven
+  ground. Causes: nothing held a lying link against gravity along the floor; the bend limit was measured from a hanging
+  link that points downhill of the floor; the floor uphill of a joint was taken for a ledge. The tests before it had
+  only level floors with steps. Fixed for every drape chain ("Slopes" above).
 
 Lessons:
 
