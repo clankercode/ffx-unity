@@ -74,6 +74,9 @@ The mod HUD font registry (API 14, lane B320) additionally bundles:
 The bundled `boss-bars` Lua mod (`unity/FFXUnity/Assets/StreamingAssets/mods/boss-bars/`) adapts the design,
 boss catalog, palettes, and layout rules of `ffx-bossbars` (Unlicense OR CC0-1.0).
 
+The duel records and rules (`unity/FFXUnity/Assets/FFXU/Runtime/Modding/Net/Pvp*.cs`, lane mp-duel-records) are ported
+from the pure duel code of the desktop `ffx-multiplayer` mod (Unlicense OR CC0-1.0).
+
 ## Standalone C# readers
 
 `FFXU.Game.Archive`, `FFXU.Game.Atel`, and the save field names in
