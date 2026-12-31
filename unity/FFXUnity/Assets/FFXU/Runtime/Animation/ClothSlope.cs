@@ -94,7 +94,10 @@ namespace FFXU.Runtime.Animation
         /// <summary>The highest floor under <paramref name="p"/> no higher than <paramref name="ceiling"/>, the floors up a
         /// slope among them; false with none. <paramref name="slope"/>: it slopes for at least <see cref="SlopeMinRun"/>.
         /// </summary>
-        private bool TryFloor(Vector3 p, float ceiling, float worldScale, out Plane floor, out float y, out bool slope)
+        /// <param name="standIn">Where there is none (past the walk mesh, over an edge) the plane under her feet stands in, as
+        /// it does for the floor rule (<see cref="FloorUnder"/>): else a link lying on it had no slope under it.</param>
+        private bool TryFloor(Vector3 p, float ceiling, float worldScale, out Plane floor, out float y, out bool slope,
+            bool standIn = true)
         {
             floor = default;
             slope = false;
@@ -107,7 +110,13 @@ namespace FFXU.Runtime.Animation
                 tris = _nearTris;
             }
             if (Rooms3D.WalkFloor.TryDrawnAbove(p, ceiling, ref y, ref floor, out var drawn, out int hit)) { tris = drawn; at = hit; }
-            if (tris == null || !float.IsFinite(y)) return false;
+            if (tris == null || !float.IsFinite(y))
+            {
+                floor = _floor;
+                y = HeightAt(_floor, p);
+                slope = _floor.normal.y < SlopeMinTilt;
+                return standIn && y <= ceiling;
+            }
             float up = floor.normal.y;
             if (up >= SlopeMinTilt) return true;
             float run = Rooms3D.FloorTris.SlopeRun(tris[at], tris[at + 1], tris[at + 2]);
@@ -264,9 +273,10 @@ namespace FFXU.Runtime.Animation
 
             bool Sample(Vector3 p, float away, out float h)
             {
-                if (!TryFloor(p, ceiling + MaxClimb * away, worldScale, out Plane q, out h, out _)) return false;
+                if (!TryFloor(p, ceiling + MaxClimb * away, worldScale, out Plane q, out h, out _, standIn: false)) return false;
                 // a level floor over the ceiling is a ledge
-                if (h > ceiling && q.normal.y >= LevelNormal && !TryFloor(p, ceiling, worldScale, out q, out h, out _)) return false;
+                if (h > ceiling && q.normal.y >= LevelNormal
+                    && !TryFloor(p, ceiling, worldScale, out q, out h, out _, standIn: false)) return false;
                 level &= q.normal.y >= LevelNormal;
                 return true;
             }

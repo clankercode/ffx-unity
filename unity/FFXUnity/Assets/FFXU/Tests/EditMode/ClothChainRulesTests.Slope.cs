@@ -54,10 +54,12 @@ namespace FFXU.Tests.EditMode
         /// <paramref name="facing"/>, stands 3 s, walks straight on 1.5 s at <paramref name="walk"/> units a second, stops and
         /// stands 4 s, turns round on the spot in 0.4 s and stands 4 s. With <paramref name="bump"/> the drawn floor over the
         /// walk mesh rises and falls by it (cobbles, uneven ground); <paramref name="shape"/> (height at x, z;
-        /// its bends on whole 4 units) is the walk mesh instead of the even slope. Game time; <paramref name="speed"/> 2 is x2.
+        /// its bends on whole 4 units) is the walk mesh instead of the even slope, <paramref name="there"/> leaves out the floor's 4-unit
+        /// squares (by their middle) it is false for, and <paramref name="drawnToo"/> draws the same floor. Game time; <paramref name="speed"/> 2 is x2.
         /// </summary>
         internal static SlopeMotion SlopeTrain(float deg, Facing facing, float walk = 30f, int speed = 1, float bump = 0f,
-            string? trace = null, Func<float, float, float>? shape = null)
+            string? trace = null, Func<float, float, float>? shape = null, Func<float, float, bool>? there = null,
+            bool drawnToo = false)
         {
             // the slope runs down toward -z; she faces -z at yaw 0
             float tan = Mathf.Tan(deg * Mathf.Deg2Rad);
@@ -71,6 +73,7 @@ namespace FFXU.Tests.EditMode
                 for (int i = -n; i < n; i++)
                     for (int k = -n; k < n; k++)
                     {
+                        if (there != null && !there((i + 0.5f) * cell, (k + 0.5f) * cell)) continue;
                         Vector3 At(int a, int c) => new Vector3(a * cell, h(a * cell, c * cell), c * cell);
                         t.Add(At(i, k)); t.Add(At(i + 1, k)); t.Add(At(i + 1, k + 1));
                         t.Add(At(i, k)); t.Add(At(i + 1, k + 1)); t.Add(At(i, k + 1));
@@ -79,7 +82,7 @@ namespace FFXU.Tests.EditMode
             }
             float half = 40f + walk * 1.75f;
             var walkTris = Grid(Walk, 4f, half);
-            var drawnTris = bump > 0f ? Grid(Drawn, 2f, half) : null;
+            var drawnTris = bump > 0f ? Grid(Drawn, 2f, half) : drawnToo ? Grid(Walk, 4f, half) : null;
             var owner = new object();
             var b = WeddingTrainBody();
             FFXU.Runtime.Rooms3D.WalkFloor.ResetForTest();
@@ -363,6 +366,45 @@ namespace FFXU.Tests.EditMode
                 if (m.Over > level + 0.15f) fails.Add($"{what}: a resting joint is {m.Over:F2} over the floor, on the level {level:F2}");
                 if (m.StopBehind < 7f) fails.Add($"{what}: the train lies {m.StopBehind:F1} behind her");
                 if (m.Under > 0.05f) fails.Add($"{what}: the train is {m.Under:F2} under the floor ({m.UnderAt})");
+            }
+            Assert.IsEmpty(fails, string.Join("; ", fails));
+        }
+
+        [TestCase(10f)]
+        [TestCase(20f)]
+        public void ATrainPastTheWalkMeshOnASlopeStaysBehindHer(float deg)
+        {
+            // Lane B616: in a painted room the walk mesh is the only floor and ends close by her; the plane under her feet
+            // stands in for the ground past it. A link lying there had no slope under it, and was pulled down that plane.
+            // Rule: past the walk mesh's edge the train lies on the slope as on it.
+            SlopeMotion was;
+            using (SlopeOff.Begin()) was = SlopeTrain(deg, Facing.Downhill, 0f, 1, 0f, null, null, (x, z) => z < 4f);
+            var m = SlopeTrain(deg, Facing.Downhill, 0f, 1, 0f, null, null, (x, z) => z < 4f);
+            TestContext.WriteLine($"{deg} degrees, mesh ends 4 behind her, before: {Describe(was)}");
+            TestContext.WriteLine($"{deg} degrees, mesh ends 4 behind her: {Describe(m)}");
+            Assert.Less(was.StopBehind, 0f, "without the slope rules the train slides down in front of her (the case lost its fault)");
+            var fails = new List<string>();
+            BehindHer(fails, $"{deg} degrees past the mesh", m);
+            if (m.Under > 0.05f) fails.Add($"the train is {m.Under:F2} under the ground ({m.UnderAt})");
+            if (m.Twitch > 0.02f) fails.Add($"the resting train twitches {m.Twitch:F3}");
+            Assert.IsEmpty(fails, string.Join("; ", fails));
+        }
+
+        [TestCase(12f)]
+        [TestCase(21f)]
+        [TestCase(34f)]
+        public void ATrainOverTheEdgeOfASlopeLiesStill(float deg)
+        {
+            // Lane B616 (live hiku19, the platform's edge over the hull: a tip over nothing jumped 1 to 3 units up onto the
+            // plane under her feet and fell off it again). The floor rule let that plane stand in for the missing floor and
+            // the slope rules did not. Rule: past a slope's edge both take the same floor, and the train lies still.
+            var fails = new List<string>();
+            foreach (float edge in new[] { -4f, -8f, -12f })
+            {
+                var m = SlopeTrain(deg, Facing.Uphill, 0f, 1, 0f, null, null, (x, z) => z > edge, drawnToo: true);
+                TestContext.WriteLine($"{deg} degrees, edge {edge}: {Describe(m)}");
+                if (m.Twitch > 0.05f) fails.Add($"edge {edge}: a joint goes {m.Twitch:F2} to and fro");
+                if (m.Creep > 0.5f) fails.Add($"edge {edge}: a joint moves {m.Creep:F2} in a second and a half");
             }
             Assert.IsEmpty(fails, string.Join("; ", fails));
         }
