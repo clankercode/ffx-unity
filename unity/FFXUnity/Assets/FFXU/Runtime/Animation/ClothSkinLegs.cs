@@ -524,7 +524,8 @@ namespace FFXU.Runtime.Animation
             if (_slopedNear)
             {
                 float ws = pivot.lossyScale.magnitude / Mathf.Sqrt(3f);
-                climbs = OnSlope(st, sb.Link, t, o, (t - o).magnitude, ws) && Climbs(st, sb.Link, t, o, ws, out ceiling);
+                OnSlope(st, sb.Link, t, o, (t - o).magnitude, ws);
+                climbs = Climbs(st, sb.Link, t, o, ws, out ceiling);
             }
             plane = FloorUnder(null, 0, t, ceiling, climbs);
             Vector3 n = plane.normal;
@@ -608,6 +609,7 @@ namespace FFXU.Runtime.Animation
             float dRoot = _floor.GetDistanceToPoint(p);
             if (dRoot >= 0f && dRoot >= _nearTopAboveRoot) return;
             _stand = _floor;
+            _carry = false;
             Plane plane = FloorUnder(null, 0, p, p.y + Rooms3D.WalkFloor.StepUp);
             if (plane.GetDistanceToPoint(p) < -SkinUnderReport * scale) LastSkinUnderFloor++;
         }
@@ -621,6 +623,7 @@ namespace FFXU.Runtime.Animation
             float dRoot = _floor.GetDistanceToPoint(p);
             if (dRoot >= clear && dRoot >= _nearTopAboveRoot + clear) return;
             _stand = _floor;
+            _carry = false;
             Plane plane = FloorUnder(null, 0, p, Mathf.Min(ceiling, p.y + Rooms3D.WalkFloor.StepUp));
             float n = clear - plane.GetDistanceToPoint(p);
             if (n <= need) return;
@@ -703,7 +706,8 @@ namespace FFXU.Runtime.Animation
                 if (p.y >= ceiling + clear + over && (slope || p.y >= HeightAt(_floor, p) + clear)) continue;
                 Plane plane;
                 var carrier = bones[sm.B0];
-                _stand = _slopedNear && carrier.Chain >= 0 && carrier.Link >= 0 ? _chains[carrier.Chain].Stand[carrier.Link] : _floor;
+                if (_slopedNear && carrier.Chain >= 0 && carrier.Link >= 0) TakeStand(_chains[carrier.Chain], carrier.Link);
+                else { _stand = _floor; _carry = false; }
                 if (!slope)
                 {
                     plane = FloorUnder(null, 0, p, ceiling);

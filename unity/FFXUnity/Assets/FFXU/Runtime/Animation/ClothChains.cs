@@ -210,9 +210,17 @@ namespace FFXU.Runtime.Animation
             public readonly int[] SurveyGather, SurveyTick;
             public readonly Vector3[] SurveyO, SurveyX;
             public readonly bool[] Sloped, Rises;
+            /// <summary>Lane B616: a link above it in the panel is on a slope; and the last tick its tip lay on a floor
+            /// over its joint, with that floor's height (<see cref="Climbs"/>).</summary>
+            public readonly bool[] Carried;
+            public readonly float[] ClimbY;
+            public readonly int[] ClimbTick;
             public readonly Plane[] JointFloor, TipFloor;
-            /// <summary>Lane B616: the ground that stands in for a missing floor at each link (<c>_stand</c>).</summary>
+            /// <summary>Lane B616: the ground that stands in for a missing floor at each link on a slope or hanging
+            /// from one that is (<see cref="TakeStand"/>): the floor under its joint, or the link above's.</summary>
             public readonly Plane[] Stand;
+            /// <summary>Lane B616: the slope of the drawn stairs under each link (normal zero: none).</summary>
+            public readonly Plane[] Stairs;
             /// <summary>Lane B616: the footprint kept in FootY was found by the slope rule (then its rise holds, not its
             /// height).</summary>
             public readonly bool[] FootSloped;
@@ -253,9 +261,13 @@ namespace FFXU.Runtime.Animation
                 SurveyX = new Vector3[LinkCount];
                 Sloped = new bool[LinkCount];
                 Rises = new bool[LinkCount];
+                Carried = new bool[LinkCount];
+                ClimbY = new float[LinkCount];
+                ClimbTick = new int[LinkCount];
                 JointFloor = new Plane[LinkCount];
                 TipFloor = new Plane[LinkCount];
                 Stand = new Plane[LinkCount];
+                Stairs = new Plane[LinkCount];
                 FootSloped = new bool[LinkCount];
                 LieN = new Vector3[LinkCount];
                 LieW = new float[LinkCount];
@@ -1167,7 +1179,7 @@ namespace FFXU.Runtime.Animation
             // Lane B585: a drawing lift still on comes off first (a pooled actor is not ticked again until it is reused)
             UnliftForDraw();
             for (int c = 0; c < _chains.Length; c++) _chains[c].Initialized = false;
-            _gripPrimed = _liftHeld = false;
+            _gripPrimed = _liftHeld = _noted = false;
             LastMaxAngleDeg = 0f;
         }
 
@@ -1216,9 +1228,12 @@ namespace FFXU.Runtime.Animation
                     // Lane B616: with the floor of a slope up behind her, which only a link lying up that slope may use
                     float climb = SlopeFloor ? MaxClimb : 0f;
                     _nearCount = Rooms3D.WalkFloor.GatherNear(at, _nearReach, _nearReach, ref _nearTris, climb);
+                    _stairCount = 0;
+                    if (SlopeFloor) SetStairsApart(MeanScale(actorRoot));
                     _nearGrid.Build(_nearTris, _nearCount, at.y + Rooms3D.WalkFloor.StepUp);
                     _drawnTopValid = Rooms3D.WalkFloor.DrawnTopNear(at, _nearReach, _nearReach, climb, out _drawnTop, out bool sloped);
-                    _slopedGather = SlopeFloor && (sloped || _nearGrid.Sloped);
+                    _slopedGather = SlopeFloor && (sloped || _nearGrid.Sloped || _stairCount > 0);
+                    if (_slopedGather) MeasureGround(at, MeanScale(actorRoot));
                     _nearGather++;
                 }
                 _nearTopAboveRoot = float.NegativeInfinity;
@@ -1240,16 +1255,19 @@ namespace FFXU.Runtime.Animation
             else
             {
                 // no walk floor or a ragdoll (its root's own plane): drop the gather so it is redone when needed
-                _nearCount = 0;
+                _nearCount = _stairCount = 0;
                 _nearVersion = -1;
                 _nearTopAboveRoot = float.NegativeInfinity;
                 _drawnNear = _drawnTopValid = _slopedNear = _movingNear = false;
             }
-            _slopeLinks = 0;
+            _slopeLinks = LastSlopeSurveys = 0;
             _stand = _floor;
+            _carry = false;
             // Review B438: the caller passes game time (StateView3D drops a gap of 0.25 s or more). A 0.05 s cap here ran
             // the cloth at three quarters of game time at x4/60 fps and half at x4/30 fps.
             float stepDt = Mathf.Clamp(dt, 0f, MaxStepSeconds);
+            _stepDt = stepDt;
+            if (cut || !_slopedNear) _noted = false;
             if (_hasDrape) SnapshotBody();
             LastSeamMove = 0f;
             // Lane B577: a ragdoll's body lying still (its hips and chest hardly move this step)
@@ -1324,10 +1342,11 @@ namespace FFXU.Runtime.Animation
                 // re-projection keeps every joint on the floor but not out of the legs; the census
                 // (ClothChainCensusTests) holds the leg depth.
                 if (SeamsThisTick(stepDt)) SolveFabricSeams(stepDt, keepVelocity: false);
-                if (grip) NoteGrip();
+                if (_slopedNear) NoteGrip();
             }
             if (_slopeLinks == 0) _gripPrimed = _liftHeld = false;
             _stand = _floor;
+            _carry = false;
             if (JumpTrace > 0f)
                 for (int c = 0; c < _chains.Length; c++)
                     if (_chains[c].JumpAt != null && _chains[c].Transforms[0] != null) JumpEnd(_chains[c], cut, stepDt);
@@ -1580,6 +1599,8 @@ namespace FFXU.Runtime.Animation
                     Vector3 down = _drapeDown;
                     // Lane B616: a link lying on a slope is held by the floor's friction, not pulled down the slope
                     if (_slopedNear) slope = HoldOnSlope(st, i, origin, len, worldScale, dt, cut, ref down, ref outward);
+                    // with no slope near none has a hold on it: an old one's pulled the train at the next slope's
+                    else { st.LieN[i] = Vector3.zero; st.LieW[i] = 0f; }
                     if (slope) fall = down;
                     targetDir = (down + outward * bias).normalized;
                 }
@@ -2010,6 +2031,12 @@ namespace FFXU.Runtime.Animation
         /// <summary>Lane B514: how far above the walk floor a cloth joint rests (units at scale 1, about 7 mm on Yuna).</summary>
         internal const float FloorClearance = 0.1f;
 
+        private static float MeanScale(Transform t)
+        {
+            float scale = t.lossyScale.magnitude / Mathf.Sqrt(3f);
+            return scale < 1e-5f || !float.IsFinite(scale) ? 1f : scale;
+        }
+
         /// <summary>
         /// Lane B577: how far from the root a draped tip can reach (world units): the longest chain's rest length at its
         /// bones' scale, plus a quarter for the hips' offset from the root and the stretch the solver allows.
@@ -2062,9 +2089,11 @@ namespace FFXU.Runtime.Animation
             // Lane B616: not for a link on a slope: the root's plane is tilted there, and the highest corner near is not the
             // one furthest over it. Up a slope the floor under the tip is above the joint (Climbs).
             bool slope = OnSlope(st, link, x, o, len, worldScale);
+            // the ground is further under its joint than it is long, and its clearance is less than what is left
+            if (_hangsFree && clear < 0.7f * worldScale) return false;
             if (!slope && dRoot >= clear && dRoot >= _nearTopAboveRoot + clear) return false;
             float ceiling = o.y;
-            bool climbs = slope && Climbs(st, link, x, o, worldScale, out ceiling);
+            bool climbs = Climbs(st, link, x, o, worldScale, out ceiling);
             Plane floor = FloorUnder(st, link, x, ceiling, climbs);
             float d = floor.GetDistanceToPoint(x);
             float od = floor.GetDistanceToPoint(o);
@@ -2085,7 +2114,7 @@ namespace FFXU.Runtime.Animation
             // does carried back to the joint: in a dip or past a crest that plane passes over the joint, and the tip was
             // refused and sank up to 6 units through uneven ground. The root's plane standing in for no floor still is.
             if (od < (ParentGuardOld ? jointClear * 0.5f : -jointClear)
-                && !(slope && _floorFound && HeightAt(floor, x) <= ceiling + Rooms3D.WalkFloor.TieHeight)) return false;
+                && !((slope || climbs) && _floorFound && HeightAt(floor, x) <= ceiling + Rooms3D.WalkFloor.TieHeight)) return false;
             // Lane B585: the highest floor under the link's footprint (its tip's disc of radius r and its middle), not
             // the point under the tip: a joint sliding across a plating rib then sees the rib before it is over it, and
             // the floor does not jump from one frame to the next.
@@ -2128,6 +2157,12 @@ namespace FFXU.Runtime.Animation
                 slope, out _)) { d = floor.GetDistanceToPoint(x); od = floor.GetDistanceToPoint(o); }
             if (st.JumpRise != null && _lastRise / Mathf.Max(worldScale, 1e-5f) > st.JumpRise[link])
                 st.JumpRise[link] = _lastRise / Mathf.Max(worldScale, 1e-5f);
+            // Lane B616: by a slope a link is lifted onto its floor by degrees
+            if (d < clear && _slopedNear && RiseByDegrees(st, link, x, o, len, clear, worldScale, ref floor))
+            {
+                d = floor.GetDistanceToPoint(x);
+                od = floor.GetDistanceToPoint(o);
+            }
             if (d >= clear) return false;
             Vector3 n = floor.normal;
             // the tip on the plane at the clearance, at the link's length from o: along the floor from o's foot point

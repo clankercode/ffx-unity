@@ -271,8 +271,10 @@ namespace FFXU.Tests.EditMode
                 Assert.Less(was.StopBehind, 0f, "without the slope rules the train slides down in front of her (the case lost its fault)");
             }
             var fails = new List<string>();
+            // on an even slope the walk's speed changes nothing that is measured here (15 and 60 were within 0.4): both
+            // at 20 degrees
             foreach (Facing facing in new[] { Facing.Downhill, Facing.Uphill, Facing.Across })
-                foreach (float walk in new[] { 15f, 60f })
+                foreach (float walk in deg == 20f && speed == 1 ? new[] { 15f, 60f } : new[] { 60f })
                 {
                     var m = SlopeTrain(deg, facing, walk, speed);
                     string what = $"{deg} degrees {facing} walk {walk}";
@@ -305,8 +307,11 @@ namespace FFXU.Tests.EditMode
                     "without the slope rules the train sinks through uneven ground or slides in front (the case lost its fault)");
             }
             var fails = new List<string>();
+            // the slow walk is the harder one on bumps; the fast one is kept where it was the worse (down 10 degrees,
+            // level across)
             foreach (Facing facing in new[] { Facing.Downhill, Facing.Uphill, Facing.Across })
-                foreach (float walk in new[] { 15f, 60f })
+                foreach (float walk in (deg == 10f && facing == Facing.Downhill) || (deg == 0f && facing == Facing.Across)
+                             ? new[] { 15f, 60f } : new[] { 15f })
                 {
                     string what = $"{deg} degrees {facing} walk {walk} uneven";
                     string? dir = Environment.GetEnvironmentVariable("FFXU_CHAIN_TRACE_DIR");
@@ -465,6 +470,203 @@ namespace FFXU.Tests.EditMode
                 if (m.Creep > 0.5f) fails.Add($"edge {edge}: a joint moves {m.Creep:F2} in a second and a half");
             }
             Assert.IsEmpty(fails, string.Join("; ", fails));
+        }
+
+        /// <summary>What <see cref="StairsTrain"/> measured from half a second after she stopped to the end of the
+        /// stand.</summary>
+        internal struct StairsMotion
+        {
+            /// <summary>Times a train joint went more than half a unit up or down in one update and as far back in the
+            /// next.</summary>
+            public int Flips;
+            /// <summary>The largest such there-and-back, and the most a joint went up in one update.</summary>
+            public float Back, Up;
+            /// <summary>The mean place behind her of the panels' last joints at the end.</summary>
+            public float Behind;
+        }
+
+        /// <summary>
+        /// Lane B616 fix 1: she runs down a flight of stairs for 1.5 s, stops on the level landing at its foot and
+        /// stands 2.5 s, the train up the stairs behind her. The stairs are made up, as rooms build them: drawn treads
+        /// <paramref name="tread"/> deep, each <paramref name="rise"/> over the last, and one walk mesh ramp through
+        /// them, <paramref name="half"/> units to each side of her and open past it (an edge). The run is
+        /// <paramref name="yaw"/> degrees off the stairs' line.
+        /// </summary>
+        internal static StairsMotion StairsTrain(float hz, float yaw, float first, float tread, float rise, float half)
+        {
+            var b = WeddingTrainBody();
+            var owner = new object();
+            var walkTris = new List<Vector3>();
+            var drawnTris = new List<Vector3>();
+            void Quad(List<Vector3> to, float x0, float x1, float z0, float y0, float z1, float y1)
+            {
+                Vector3 p = new Vector3(x0, y0, z0), q = new Vector3(x1, y0, z0), u = new Vector3(x1, y1, z1), v = new Vector3(x0, y1, z1);
+                to.Add(p); to.Add(u); to.Add(q);
+                to.Add(p); to.Add(v); to.Add(u);
+            }
+            // she faces -z: the landing goes on before her, the stairs climb behind her from `first`
+            const int steps = 40;
+            Quad(walkTris, -40f, 40f, -80f, 0f, first, 0f);
+            // the ramp comes out over the front of each tread and goes under its back, as hiku19's does
+            Quad(walkTris, -half * 0.5f, half * 0.5f, first - 0.5f * tread, 0f, first + (steps - 0.5f) * tread, steps * rise);
+            Quad(drawnTris, -40f, 40f, -80f, 0f, first, 0f);
+            for (int i = 0; i < steps; i++)
+                Quad(drawnTris, -half, half, first + i * tread, (i + 1) * rise, first + (i + 1) * tread, (i + 1) * rise);
+            FFXU.Runtime.Rooms3D.WalkFloor.ResetForTest();
+            FFXU.Runtime.Rooms3D.WalkFloor.SetBase(owner, walkTris.ToArray(), walkTris.Count);
+            FFXU.Runtime.Rooms3D.WalkFloor.SetDrawn(owner, FFXU.Runtime.Rooms3D.FloorTris.Of(drawnTris.ToArray()));
+            try
+            {
+                var drv = WeddingTrainDriver(b, out var J);
+                int panels = J.GetLength(0), joints = J.GetLength(1);
+                var root = b.Root.transform;
+                Quaternion face = Quaternion.Euler(0f, yaw, 0f);
+                float dt = 1f / hz;
+                const float run = 1.5f, stand = 2.5f, speed = 60f;
+                var last = new float[panels, joints];
+                var lastD = new float[panels, joints];
+                var r = new StairsMotion();
+                // down the walk mesh's ramp, as the game moves her
+                void Place(float t)
+                {
+                    float bob = t < run ? 0.35f * Mathf.Abs(Mathf.Sin(10f * t)) : 0.05f * Mathf.Sin(3.8f * t);
+                    Vector3 at = face * new Vector3(0f, 0f, Mathf.Max(0f, run - t) * speed);
+                    at.y = bob + Mathf.Clamp((at.z - first + 0.5f * tread) / tread, 0f, steps) * rise;
+                    root.SetPositionAndRotation(at, face);
+                }
+                Place(0f);
+                drv.Tick(null, 0, dt, 1f, cut: true, null, root);
+                int frames = Mathf.RoundToInt((run + stand) / dt);
+                for (int f = 1; f <= frames; f++)
+                {
+                    float t = f * dt;
+                    Place(t);
+                    drv.Tick(null, 0, dt, 1f, cut: false, null, root);
+                    float behind = 0f;
+                    for (int p = 0; p < panels; p++)
+                    {
+                        for (int j = 1; j < joints; j++)
+                        {
+                            float y = J[p, j].position.y - root.position.y, d = y - last[p, j];
+                            if (t > run + 0.5f)
+                            {
+                                if (d * lastD[p, j] < 0f)
+                                {
+                                    float back = Mathf.Min(Mathf.Abs(d), Mathf.Abs(lastD[p, j]));
+                                    if (back > 0.5f) r.Flips++;
+                                    r.Back = Mathf.Max(r.Back, back);
+                                }
+                                r.Up = Mathf.Max(r.Up, d);
+                            }
+                            last[p, j] = y;
+                            lastD[p, j] = d;
+                        }
+                        behind += root.InverseTransformPoint(J[p, joints - 1].position).z / panels;
+                    }
+                    r.Behind = behind;
+                }
+                return r;
+            }
+            finally
+            {
+                FFXU.Runtime.Rooms3D.WalkFloor.ResetForTest();
+                UnityEngine.Object.DestroyImmediate(b.Root);
+            }
+        }
+
+        [TestCase(160f, 0f, 2f, 2.5f, 2f, 5f)]
+        [TestCase(160f, 12f, 2f, 2.5f, 2f, 9f)]
+        [TestCase(160f, 12f, 4f, 2.5f, 2f, 5f)]
+        [TestCase(160f, 12f, 2f, 3f, 1.2f, 5f)]
+        [TestCase(60f, 12f, 2f, 2.5f, 2f, 5f)]
+        [TestCase(60f, 0f, 4f, 4f, 2f, 9f)]
+        public void ATrainOnStairsBehindHerLiesStill(float hz, float yaw, float first, float tread, float rise, float half)
+        {
+            // Lane B616 fix 1 (review M1; live hiku19, a platform with stairs behind it): she stands on level floor and
+            // the train lies up the stairs and over their side. The walk mesh's ramp and the treads were its floor in
+            // turn, and joints went up and down by up to 2 to 10 units every few updates while she stood (29 to 428
+            // times from half a second after the stop in these cases, before this fix). The older slope tests stand her
+            // on the slope and look 2.5 s after the stop, when the grip already holds the train. Rule: from half a
+            // second after she stops no joint goes there and back, and the train lies behind her; without the slope
+            // rules it falls down the stairs in front of her, or twitches.
+            StairsMotion was;
+            using (SlopeOff.Begin()) was = StairsTrain(hz, yaw, first, tread, rise, half);
+            var now = StairsTrain(hz, yaw, first, tread, rise, half);
+            string Say(StairsMotion m) => FormattableString.Invariant($"{m.Flips} there-and-back, largest {m.Back:F2}, most up in an update {m.Up:F2}, {m.Behind:F1} behind her");
+            TestContext.WriteLine($"without the slope rules: {Say(was)}");
+            TestContext.WriteLine($"with them: {Say(now)}");
+            Assert.IsTrue(was.Behind < 7f || was.Flips > 0, "without the slope rules the train falls down the stairs or twitches (the case lost its fault)");
+            Assert.AreEqual(0, now.Flips, "joints go more than half a unit up or down and back: " + Say(now));
+            Assert.Less(now.Back, 0.3f, "a joint goes to and fro");
+            Assert.Less(now.Up, 1f, "a joint is thrown up in one update");
+            Assert.Greater(now.Behind, 7f, "the train lies behind her");
+        }
+
+        /// <summary>She walks 3 s over a floor, by <paramref name="walk"/> units a second along -z from
+        /// <paramref name="from"/>; <paramref name="each"/> gets each tick. Returns every joint's path in one
+        /// number.</summary>
+        private static ulong WalkOver(Vector3[] tris, float from, float walk, Func<float, float> height, Action<float, ClothChainDriver>? each)
+        {
+            var b = WeddingTrainBody();
+            var owner = new object();
+            FFXU.Runtime.Rooms3D.WalkFloor.ResetForTest();
+            FFXU.Runtime.Rooms3D.WalkFloor.SetBase(owner, tris, tris.Length);
+            try
+            {
+                var drv = WeddingTrainDriver(b, out var J);
+                var root = b.Root.transform;
+                ulong path = 0;
+                for (int f = 0; f <= 180; f++)
+                {
+                    float z = from - walk * f / 60f;
+                    root.position = new Vector3(0f, height(z), z);
+                    drv.Tick(null, 0, 1f / 60f, 1f, cut: f == 0, null, root);
+                    foreach (var j in J) path = Fold(Fold(Fold(path, j.position.x), j.position.y), j.position.z);
+                    each?.Invoke(z, drv);
+                }
+                return path;
+            }
+            finally
+            {
+                FFXU.Runtime.Rooms3D.WalkFloor.ResetForTest();
+                UnityEngine.Object.DestroyImmediate(b.Root);
+            }
+        }
+
+        [Test]
+        public void LinksHangingOverTheGroundAreNotSurveyed()
+        {
+            // Lane B616 fix 1 (review m2): waist-high links looked for a slope under them whenever they moved, though
+            // none can reach the ground. Rule: they are skipped, and every joint goes where it went, to the last bit.
+            float tan = Mathf.Tan(20f * Mathf.Deg2Rad);
+            Vector3 P(float x, float z) => new Vector3(x, z * tan, z);
+            var tris = new[] { P(-90f, -90f), P(90f, 90f), P(90f, -90f), P(-90f, -90f), P(-90f, 90f), P(90f, 90f) };
+            int all = 0, some = 0;
+            ulong was, now;
+            ClothChainDriver.SkipHanging = false;
+            try { was = WalkOver(tris, 20f, 15f, z => z * tan, (_, d) => all += d.LastSlopeSurveys); }
+            finally { ClothChainDriver.SkipHanging = true; }
+            now = WalkOver(tris, 20f, 15f, z => z * tan, (_, d) => some += d.LastSlopeSurveys);
+            TestContext.WriteLine($"surveys while she walks: {all} for every link, {some} without those that hang free");
+            Assert.AreEqual(was, now, "every joint is where it was, to the last bit");
+            // she moves further than GroundStill each tick, so each link not skipped is surveyed at least once a tick
+            Assert.GreaterOrEqual(all - some, 2 * WeddingTrain.Length * 180, "the two links at her waist of every panel are still surveyed");
+        }
+
+        [Test]
+        public void ASlopesHoldEndsWithTheSlope()
+        {
+            // Lane B616 fix 1 (review m3): a link kept the last slope's hold when no slope was near any more, and was
+            // pulled along it on the next one. Rule: once no slope is near, no link is held by one.
+            float tan = Mathf.Tan(20f * Mathf.Deg2Rad);
+            float Height(float z) => Mathf.Max(0f, z) * tan;
+            Vector3 P(float x, float z) => new Vector3(x, Height(z), z);
+            var tris = new[] { P(-90f, 0f), P(90f, 90f), P(90f, 0f), P(-90f, 0f), P(-90f, 90f), P(90f, 90f),
+                P(-90f, -300f), P(90f, 0f), P(90f, -300f), P(-90f, -300f), P(-90f, 0f), P(90f, 0f) };
+            int held = 0, left = -1;
+            WalkOver(tris, 30f, 60f, Height, (z, d) => { if (z > 10f) held = Mathf.Max(held, d.SlopeHeldLinks); left = d.SlopeHeldLinks; });
+            Assert.Greater(held, 0, "the slope holds the train while she walks on it");
+            Assert.AreEqual(0, left, "150 units past the slope some link is still held by it");
         }
 
         [Test]

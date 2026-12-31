@@ -261,6 +261,49 @@ namespace FFXU.Runtime.Rooms3D
             return true;
         }
 
+        /// <summary>Lane B616: raises <paramref name="top"/> to a triangle's highest corner, and
+        /// <paramref name="close"/> to a height none of it within <paramref name="near"/> of <paramref name="at"/>
+        /// horizontally is over.</summary>
+        internal static void Tops(Vector3 a, Vector3 b, Vector3 c, Vector3 at, float near, ref float top, ref float close)
+        {
+            float high = Mathf.Max(a.y, Mathf.Max(b.y, c.y));
+            if (high > top) top = high;
+            if (high <= close) return;
+            float dx = Mathf.Clamp(at.x, Mathf.Min(a.x, Mathf.Min(b.x, c.x)), Mathf.Max(a.x, Mathf.Max(b.x, c.x))) - at.x;
+            float dz = Mathf.Clamp(at.z, Mathf.Min(a.z, Mathf.Min(b.z, c.z)), Mathf.Max(a.z, Mathf.Max(b.z, c.z))) - at.z;
+            if (dx * dx + dz * dz > near * near) return;
+            Vector3 n = Vector3.Cross(b - a, c - a);
+            if (Mathf.Abs(n.y) > 1e-6f)
+            {
+                // its plane at the point, and as much more as it rises over that distance
+                float here = a.y - (n.x * (at.x - a.x) + n.z * (at.z - a.z)) / n.y;
+                high = Mathf.Min(high, here + near * Mathf.Sqrt(n.x * n.x + n.z * n.z) / Mathf.Abs(n.y));
+            }
+            if (high > close) close = high;
+        }
+
+        /// <summary>Lane B616: <see cref="Tops"/> over the grid's (still) triangles near <paramref name="at"/>
+        /// (<see cref="Near"/>).</summary>
+        internal void TopsNear(Vector3 at, float reach, float highest, float bottom, float climb, float near, ref float top,
+            ref float close)
+        {
+            if (Corners.Length == 0) return;
+            int ax = CellX(at.x - reach), bx = CellX(at.x + reach), az = CellZ(at.z - reach), bz = CellZ(at.z + reach);
+            for (int z = az; z <= bz; z++)
+                for (int x = ax; x <= bx; x++)
+                {
+                    int c = z * _nx + x;
+                    for (int k = _cellStart[c]; k < _cellStart[c + 1]; k++)
+                    {
+                        int t = _cellTris[k], i = t * 3;
+                        var pc = Pieces[PieceOf[t]];
+                        if (!pc.On || pc.Dynamic) continue;
+                        if (Near(Corners[i], Corners[i + 1], Corners[i + 2], at, reach, highest, bottom, climb))
+                            Tops(Corners[i], Corners[i + 1], Corners[i + 2], at, near, ref top, ref close);
+                    }
+                }
+        }
+
         /// <summary>Lane B616: a triangle whose corners are at one height (within a hundredth of its width).</summary>
         internal static bool Level(Vector3 a, Vector3 b, Vector3 c)
         {

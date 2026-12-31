@@ -216,6 +216,11 @@ namespace FFXU.Runtime.Rooms3D
             return _drawnMoving && _tris2 != null && _tris2.DynamicTopNear(at, reach, at.y + StepUp, at.y - below, out highest);
         }
 
+        /// <summary>Lane B616: raises <paramref name="top"/> and <paramref name="close"/> to the drawn floor's still
+        /// part near <paramref name="at"/> (<see cref="FloorTris.Tops"/>), the floors up a slope among it.</summary>
+        internal static void DrawnTops(Vector3 at, float reach, float below, float climb, float near, ref float top, ref float close) =>
+            _tris2?.TopsNear(at, reach, at.y + StepUp, at.y - below, climb, near, ref top, ref close);
+
         /// <summary>Lane B585: whether a drawn floor is in use.</summary>
         internal static bool HasDrawn => _tris2 != null;
 

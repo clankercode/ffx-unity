@@ -216,10 +216,22 @@ Which side of a bone a link is pushed to is the part that has broken most:
     not a floor to climb). Where the floor slopes up, it is followed from under the joint to under the tip in steps of
     1.7 units, each going on from the last (`MaxClimb` = 1.2 rise over run). A level floor above a level one is still
     a ledge. The gather takes those higher walk triangles too, but only such a link may use them (`NearTris.High`).
+    A tip that lies on such a floor keeps it while there is one at that height (`ClimbKeep`), whether or not each
+    update's survey reaches it.
+  - **Stairs** (`SetStairsApart`, fix 1). The walk mesh's ramp runs through drawn stairs, so ramp and treads are the
+    highest floor in turn, every unit or two. With her on hiku19's platform and the train up its stairs, joints went up
+    and down 2 to 4 units. A ramp that runs through level drawn treads (steps up to `TreadRise`, 2.5) is taken out of
+    the cloth's floor: the train lies on the treads, and the ramp only says which way the friction holds it.
+  - **Onto a floor by degrees** (`RiseByDegrees`, fix 1). With a slope or stairs near, a floor met from below lifts a
+    tip at most `RiseSpeed` (20 units a second) and what the steepest slope rises under its own move, never by units in
+    one update. This one also ends most of the older twitch over the platform's edge.
+  - **Links at her waist** (`HangsFree`, fix 1). A link that ends over all the ground it could be over (every gathered
+    corner, or the ground within `CloseReach` of her) is not surveyed at all.
   - **No floor there** (`_stand`). Past the walk mesh or over an edge the plane under her feet stands in for the
-    missing floor, as before. When she stands on a slope that plane, carried past the far edge of a landing above it,
-    passes over the train and threw the hem up; there the floor under the link's own joint goes on instead, or the
-    link above's (`ChainState.Stand`), and one that passes over the link is none (`StandsOver`).
+    missing floor, as before, for a train on level floor. When she stands on a slope that plane, carried past the far
+    edge of a landing above it, passes over the train and threw the hem up. For a link on a slope, or hanging from one
+    that is (`Carries`, whatever she stands on), the floor under the link's own joint goes on instead, or the link
+    above's (`ChainState.Stand`), and one that passes over the link is none (`StandsOver`).
   - **Tip in a dip** (`OnFloorCapsule`). A tip was refused its floor when that triangle's plane, carried back to the
     joint, passed over the joint: right for the root's plane standing in for no floor, wrong for a triangle that is
     under the tip. On uneven ground tips sank up to 6 units.
@@ -256,7 +268,7 @@ a node goes back to the pool (about line 3048); a cut (`view.Cut`) makes the nex
 | Hair on the skull | 1.2 skull radii; skull 0.115 of head height; only inside the skull from 0.25 skull radii under the head | `SkullHugRadii`, `SkullRadiusOfHeight`, `SkullLowDepth` |
 | Drape bend | at most 45 degrees from the parent link | `DrapeMaxBendDeg` |
 | Fabric seams (B594) | ≤ 1.1 × rest gap, 4 passes, ≤ 512 seams; pull 0.6 with gravity × 0.6; ≥ 3 × critical damping | `FabricStretch`, `FabricSeamPasses`, `DrapeRestPull`, `DrapeDampingRatio`, `--no-cloth-seams` |
-| Slopes (B616) | from 3 degrees over a run of 1.25; friction 1 (45 degrees); follows a floor up to 1.2 rise over run; grip after 1.5 s standing | `SlopeMinTilt`, `SlopeMinRun`, `FloorFriction`, `MaxClimb`, `GripAfterSeconds`, `--no-cloth-slope` |
+| Slopes (B616) | from 3 degrees over a run of 1.25; friction 1 (45 degrees); follows a floor up to 1.2 rise over run; grip after 1.5 s standing | `SlopeMinTilt`, `SlopeMinRun`, `FloorFriction`, `MaxClimb`, `RiseSpeed`, `TreadRise`, `GripAfterSeconds`, `--no-cloth-slope` |
 | Arms | whole link clear of upper arm and forearm | `ArmLinkClear` |
 | Ragdoll holder | drape along the body, gravity ×0.5, damping ×2.5, ≤ 40 units/s, sleeps after 0.25 s still | `Ragdoll*`, `--no-ragdoll-cloth` |
 | Party hair profile per model | `c043`, `c121` (wedding) use Yuna's | `Runtime/Look/Hair/PartyHairProfile.cs` |
