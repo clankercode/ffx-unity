@@ -211,6 +211,8 @@ namespace FFXU.Runtime.Animation
             public readonly Vector3[] SurveyO, SurveyX;
             public readonly bool[] Sloped, Rises;
             public readonly Plane[] JointFloor, TipFloor;
+            /// <summary>Lane B616: the ground that stands in for a missing floor at each link (<c>_stand</c>).</summary>
+            public readonly Plane[] Stand;
             /// <summary>Lane B616: the footprint kept in FootY was found by the slope rule (then its rise holds, not its
             /// height).</summary>
             public readonly bool[] FootSloped;
@@ -253,6 +255,7 @@ namespace FFXU.Runtime.Animation
                 Rises = new bool[LinkCount];
                 JointFloor = new Plane[LinkCount];
                 TipFloor = new Plane[LinkCount];
+                Stand = new Plane[LinkCount];
                 FootSloped = new bool[LinkCount];
                 LieN = new Vector3[LinkCount];
                 LieW = new float[LinkCount];
@@ -1187,6 +1190,7 @@ namespace FFXU.Runtime.Animation
             if (++_floorTick == 0) _floorTick = 1;
             // Lane B514: the floor under the character's feet (the root stands on it), once a tick for every chain
             _hasFloor = _hasDrape && actorRoot != null && Rooms3D.WalkFloor.TryPlaneUnder(actorRoot.position, out _floor);
+            _stand = _floor;
             // Lane B577: a ragdoll's root lies on the ground it fell on (RagdollDirector puts it at the body's floor), so
             // where no walk floor is published (a battle) that ground is the floor its cloth rests on.
             bool ragdolled = Ragdolled && RagdollAware;
@@ -1323,6 +1327,7 @@ namespace FFXU.Runtime.Animation
                 if (grip) NoteGrip();
             }
             if (_slopeLinks == 0) _gripPrimed = _liftHeld = false;
+            _stand = _floor;
             if (JumpTrace > 0f)
                 for (int c = 0; c < _chains.Length; c++)
                     if (_chains[c].JumpAt != null && _chains[c].Transforms[0] != null) JumpEnd(_chains[c], cut, stepDt);
@@ -2212,6 +2217,7 @@ namespace FFXU.Runtime.Animation
             {
                 Plane q = FloorUnder(null, 0, p, ceiling, climbs);
                 float y = HeightAt(q, p);
+                if (StandsOver(q, p, ceiling)) return;
                 if (y > best + Rooms3D.WalkFloor.TieHeight && y <= highest) { best = y; top = q; any = true; }
             }
         }
@@ -2230,7 +2236,7 @@ namespace FFXU.Runtime.Animation
         /// <param name="climbs">Lane B616: the walk triangles up a slope count too (<see cref="Climbs"/>).</param>
         private Plane FloorUnder(ChainState? st, int link, Vector3 x, float ceiling, bool climbs = false)
         {
-            Plane floor = _floor;
+            Plane floor = _stand;
             float best = float.NegativeInfinity;
             if (_nearCount > 0)
             {

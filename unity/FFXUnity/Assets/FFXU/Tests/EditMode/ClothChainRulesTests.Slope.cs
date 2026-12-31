@@ -46,6 +46,9 @@ namespace FFXU.Tests.EditMode
             public float WalkBack;
             /// <summary>The highest a lying joint is over the floor under it (square to it) at the end of each stand, and walking.</summary>
             public float Over, WalkOver;
+            /// <summary>At the end of the stands, the highest a panel's last joint is over the floor or, past a drawn floor's
+            /// edge, over where it would go on.</summary>
+            public float TipOver;
             public string UnderAt;
         }
 
@@ -55,34 +58,35 @@ namespace FFXU.Tests.EditMode
         /// stands 4 s, turns round on the spot in 0.4 s and stands 4 s. With <paramref name="bump"/> the drawn floor over the
         /// walk mesh rises and falls by it (cobbles, uneven ground); <paramref name="shape"/> (height at x, z;
         /// its bends on whole 4 units) is the walk mesh instead of the even slope, <paramref name="there"/> leaves out the floor's 4-unit
-        /// squares (by their middle) it is false for, and <paramref name="drawnToo"/> draws the same floor. Game time; <paramref name="speed"/> 2 is x2.
+        /// squares (by their middle) it is false for, and <paramref name="drawnToo"/> draws the same floor; <paramref name="cell"/> is the walk mesh's
+        /// square. Game time; <paramref name="speed"/> 2 is x2.
         /// </summary>
         internal static SlopeMotion SlopeTrain(float deg, Facing facing, float walk = 30f, int speed = 1, float bump = 0f,
             string? trace = null, Func<float, float, float>? shape = null, Func<float, float, bool>? there = null,
-            bool drawnToo = false)
+            bool drawnToo = false, float cell = 4f)
         {
             // the slope runs down toward -z; she faces -z at yaw 0
             float tan = Mathf.Tan(deg * Mathf.Deg2Rad);
             float yaw0 = facing == Facing.Downhill ? 0f : facing == Facing.Uphill ? 180f : 90f;
             float Walk(float x, float z) => shape != null ? shape(x, z) : z * tan;
             float Drawn(float x, float z) => z * tan + bump * (1f + Mathf.Sin(x * 0.55f) * Mathf.Sin(z * 0.7f));
-            Vector3[] Grid(Func<float, float, float> h, float cell, float half)
+            Vector3[] Grid(Func<float, float, float> h, float size, float half)
             {
                 var t = new List<Vector3>();
-                int n = Mathf.CeilToInt(half / cell);
+                int n = Mathf.CeilToInt(half / size);
                 for (int i = -n; i < n; i++)
                     for (int k = -n; k < n; k++)
                     {
-                        if (there != null && !there((i + 0.5f) * cell, (k + 0.5f) * cell)) continue;
-                        Vector3 At(int a, int c) => new Vector3(a * cell, h(a * cell, c * cell), c * cell);
+                        if (there != null && !there((i + 0.5f) * size, (k + 0.5f) * size)) continue;
+                        Vector3 At(int a, int c) => new Vector3(a * size, h(a * size, c * size), c * size);
                         t.Add(At(i, k)); t.Add(At(i + 1, k)); t.Add(At(i + 1, k + 1));
                         t.Add(At(i, k)); t.Add(At(i + 1, k + 1)); t.Add(At(i, k + 1));
                     }
                 return t.ToArray();
             }
             float half = 40f + walk * 1.75f;
-            var walkTris = Grid(Walk, 4f, half);
-            var drawnTris = bump > 0f ? Grid(Drawn, 2f, half) : drawnToo ? Grid(Walk, 4f, half) : null;
+            var walkTris = Grid(Walk, cell, half);
+            var drawnTris = bump > 0f ? Grid(Drawn, 2f, half) : drawnToo ? Grid(Walk, cell, half) : null;
             var owner = new object();
             var b = WeddingTrainBody();
             FFXU.Runtime.Rooms3D.WalkFloor.ResetForTest();
@@ -91,6 +95,9 @@ namespace FFXU.Tests.EditMode
             if (drawn != null) FFXU.Runtime.Rooms3D.WalkFloor.SetDrawn(owner, drawn);
             float FloorAt(Vector3 p)
             {
+                // past a drawn floor's edge there is nothing (past the walk mesh alone the ground goes on)
+                if (drawnToo && there != null && !there((Mathf.Floor(p.x / cell) + 0.5f) * cell, (Mathf.Floor(p.z / cell) + 0.5f) * cell))
+                    return float.NegativeInfinity;
                 float h = Walk(p.x, p.z);
                 if (drawn == null) return h;
                 Vector3[]? arr = null;
@@ -157,7 +164,7 @@ namespace FFXU.Tests.EditMode
                                 front = Mathf.Max(front, -q.z);
                                 // square to the floor: straight up, one height is more over a steeper floor
                                 float h = FloorAt(w), hx = FloorAt(w + Vector3.right * 0.1f) - h, hz = FloorAt(w + Vector3.forward * 0.1f) - h;
-                                over = Mathf.Max(over, (w.y - h) / Mathf.Sqrt(1f + 100f * (hx * hx + hz * hz)));
+                                if (float.IsFinite(h + hx + hz)) over = Mathf.Max(over, (w.y - h) / Mathf.Sqrt(1f + 100f * (hx * hx + hz * hz)));
                             }
                             r.Path = Fold(Fold(Fold(r.Path, w.x), w.y), w.z);
                             Vector3 dq = q - last[p, j];
@@ -181,6 +188,12 @@ namespace FFXU.Tests.EditMode
                     else if (walking) { r.WalkBehind = Mathf.Min(r.WalkBehind, mean); r.WalkFront = Mathf.Max(r.WalkFront, front); }
                     else if (t > tStop && t <= tTurn) { r.StopBehind = mean; r.StopFront = front; r.StopDownhill = down; }
                     else if (t > tTurn) { r.TurnBehind = mean; r.TurnFront = front; }
+                    if (f == Mathf.RoundToInt(tTurn / dt))
+                        for (int p = 0; p < panels; p++)
+                        {
+                            Vector3 w = J[p, joints - 1].position;
+                            r.TipOver = Mathf.Max(r.TipOver, w.y - Walk(w.x, w.z));
+                        }
                     if (f == Mathf.RoundToInt(stand / dt) || f == Mathf.RoundToInt(tTurn / dt)) r.Over = Mathf.Max(r.Over, over);
                     if (walking) r.WalkOver = Mathf.Max(r.WalkOver, over);
                     if (t > tTurn - 1.5f && t <= tTurn)
@@ -214,7 +227,7 @@ namespace FFXU.Tests.EditMode
         private static ulong Fold(ulong h, float v) => (h ^ (uint)BitConverter.SingleToInt32Bits(v)) * 1099511628211UL + 1UL;
 
         private static string Describe(SlopeMotion m) => FormattableString.Invariant(
-            $"behind cut {m.CutBehind:F1} walk {m.WalkBehind:F1} stop {m.StopBehind:F1} turned {m.TurnBehind:F1}; most in front {m.CutFront:F1}/{m.WalkFront:F1}/{m.StopFront:F1}/{m.TurnFront:F1}; downhill {m.StopDownhill:F1}; creep {m.Creep:F3} twitch {m.Twitch:F3}; under {m.Under:F3} ({m.UnderAt}), turning {m.UnderTurn:F3}; links +{m.LinkMax:P1}, seams +{m.SeamMax:P1}; walk there-and-back {m.WalkBack:F3}; over the floor {m.Over:F2}, walking {m.WalkOver:F2}");
+            $"behind cut {m.CutBehind:F1} walk {m.WalkBehind:F1} stop {m.StopBehind:F1} turned {m.TurnBehind:F1}; most in front {m.CutFront:F1}/{m.WalkFront:F1}/{m.StopFront:F1}/{m.TurnFront:F1}; downhill {m.StopDownhill:F1}; creep {m.Creep:F3} twitch {m.Twitch:F3}; under {m.Under:F3} ({m.UnderAt}), turning {m.UnderTurn:F3}; links +{m.LinkMax:P1}, seams +{m.SeamMax:P1}; walk there-and-back {m.WalkBack:F3}; over the floor {m.Over:F2}, walking {m.WalkOver:F2}, hem {m.TipOver:F2}");
 
         /// <summary>Lane B616: the train on a slope as it was, for the "before" side of these tests. Dispose restores.</summary>
         private readonly struct SlopeOff : IDisposable
@@ -346,8 +359,8 @@ namespace FFXU.Tests.EditMode
         {
             // Lane B616 review: (1) up a slope steeper than 27 degrees the footprint's uphill end found no floor, and the
             // plane under her feet stood in for it: past a break to a gentler slope that lifted the tip half a unit off the
-            // floor. (2) The footprint's rise over a level tread was added again once the tip was over the tread. Rule: a
-            // lying joint is as high over its floor as on an even one, over a break in a slope and on a stepped ramp.
+            // floor. (2) A stepped ramp, level treads and slopes in turn (it never showed a fault). Rule: a resting joint is
+            // as high over its floor as on an even one.
             float level = SlopeTrain(0f, Facing.Downhill, 15f).Over;
             float t35 = Mathf.Tan(35f * Mathf.Deg2Rad), t30 = Mathf.Tan(30f * Mathf.Deg2Rad);
             float Break(float x, float z) => z < 4f ? z * t35 : 4f * t35 + (z - 4f) * t30;
@@ -387,6 +400,51 @@ namespace FFXU.Tests.EditMode
             BehindHer(fails, $"{deg} degrees past the mesh", m);
             if (m.Under > 0.05f) fails.Add($"the train is {m.Under:F2} under the ground ({m.UnderAt})");
             if (m.Twitch > 0.02f) fails.Add($"the resting train twitches {m.Twitch:F3}");
+            Assert.IsEmpty(fails, string.Join("; ", fails));
+        }
+
+        [TestCase(1f)]
+        [TestCase(0.5f)]
+        public void ATrainStaysBehindHerOnAFinelyMeshedSlope(float cell)
+        {
+            // Lane B616 review: a floor that slopes for less than 1.25 units is taken for a plate's bevel, one triangle at a
+            // time; a hill in triangles smaller than that was all bevels, and the train slid down in front of her on it.
+            // Rule: what counts is how far the slope goes on, not how it is cut up.
+            SlopeMotion was;
+            using (SlopeOff.Begin()) was = SlopeTrain(20f, Facing.Downhill, 5f, cell: cell);
+            var m = SlopeTrain(20f, Facing.Downhill, 5f, cell: cell);
+            TestContext.WriteLine($"20 degrees in {cell} squares, before: {Describe(was)}");
+            TestContext.WriteLine($"20 degrees in {cell} squares: {Describe(m)}");
+            Assert.Less(was.StopBehind, 0f, "without the slope rules the train slides down in front of her (the case lost its fault)");
+            var fails = new List<string>();
+            BehindHer(fails, $"20 degrees in {cell} squares", m);
+            if (m.Twitch > 0.02f) fails.Add($"the resting train twitches {m.Twitch:F3}");
+            if (m.Under > 0.02f) fails.Add($"the train is {m.Under:F2} under the slope ({m.UnderAt})");
+            Assert.IsEmpty(fails, string.Join("; ", fails));
+        }
+
+        [TestCase(8f)]
+        [TestCase(12f)]
+        [TestCase(16f)]
+        public void ATrainOnALandingAboveARampLiesStill(float end)
+        {
+            // Lane B616 review: she stands on a ramp and the train lies on the level landing above it. Past the landing's far
+            // end there is no floor, and the ramp's plane under her feet, carried there, passes far over the landing: as
+            // the footprint's floor it threw the hem up, and refused altogether the hem fell off the edge and was put back.
+            // Rule: past the edge the landing goes on, as level ground does past its own edge.
+            float t20 = Mathf.Tan(20f * Mathf.Deg2Rad);
+            float level = SlopeTrain(0f, Facing.Downhill, 0f).Over;
+            string? dir = Environment.GetEnvironmentVariable("FFXU_CHAIN_TRACE_DIR");
+            var m = SlopeTrain(0f, Facing.Downhill, 0f, 1, 0f, dir != null ? System.IO.Path.Combine(dir, $"landing-{end:F0}.csv") : null,
+                (x, z) => Mathf.Min(z, 4f) * t20, (x, z) => z < end, drawnToo: true);
+            TestContext.WriteLine($"landing to {end}: {Describe(m)} (level {level:F2})");
+            var fails = new List<string>();
+            if (m.Twitch > 0.05f) fails.Add($"a joint goes {m.Twitch:F2} to and fro");
+            if (m.Creep > 0.3f) fails.Add($"a joint moves {m.Creep:F2} in a second and a half");
+            if (m.StopBehind < 7f) fails.Add($"the train lies {m.StopBehind:F1} behind her");
+            if (m.Over > level + 0.15f) fails.Add($"a resting joint is {m.Over:F2} over the landing, on the level {level:F2}");
+            if (m.TipOver > level + 0.15f) fails.Add($"a hem joint past the landing is {m.TipOver:F2} over it");
+            if (m.Under > 0.05f) fails.Add($"the train is {m.Under:F2} under the landing ({m.UnderAt})");
             Assert.IsEmpty(fails, string.Join("; ", fails));
         }
 

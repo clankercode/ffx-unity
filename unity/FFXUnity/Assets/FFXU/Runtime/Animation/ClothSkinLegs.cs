@@ -607,6 +607,7 @@ namespace FFXU.Runtime.Animation
         {
             float dRoot = _floor.GetDistanceToPoint(p);
             if (dRoot >= 0f && dRoot >= _nearTopAboveRoot) return;
+            _stand = _floor;
             Plane plane = FloorUnder(null, 0, p, p.y + Rooms3D.WalkFloor.StepUp);
             if (plane.GetDistanceToPoint(p) < -SkinUnderReport * scale) LastSkinUnderFloor++;
         }
@@ -619,6 +620,7 @@ namespace FFXU.Runtime.Animation
             float clear = FloorClearance * scale;
             float dRoot = _floor.GetDistanceToPoint(p);
             if (dRoot >= clear && dRoot >= _nearTopAboveRoot + clear) return;
+            _stand = _floor;
             Plane plane = FloorUnder(null, 0, p, Mathf.Min(ceiling, p.y + Rooms3D.WalkFloor.StepUp));
             float n = clear - plane.GetDistanceToPoint(p);
             if (n <= need) return;
@@ -700,7 +702,13 @@ namespace FFXU.Runtime.Animation
                 float mostLift = (slope ? 2f : 1f) * DrawLiftMax * scale, over = slope ? mostLift : 0f;
                 if (p.y >= ceiling + clear + over && (slope || p.y >= HeightAt(_floor, p) + clear)) continue;
                 Plane plane;
-                if (!slope) plane = FloorUnder(null, 0, p, ceiling);
+                var carrier = bones[sm.B0];
+                _stand = _slopedNear && carrier.Chain >= 0 && carrier.Link >= 0 ? _chains[carrier.Chain].Stand[carrier.Link] : _floor;
+                if (!slope)
+                {
+                    plane = FloorUnder(null, 0, p, ceiling);
+                    if (StandsOver(plane, p, ceiling)) continue;
+                }
                 // the ground under a sample that lies still is the ground it was
                 else if (sm.GroundGather == _nearGather && !_movingNear
                     && (p - sm.GroundAt).sqrMagnitude < GroundStill * GroundStill * scale * scale) plane = sm.Ground;
@@ -709,6 +717,8 @@ namespace FFXU.Runtime.Animation
                     plane = FloorUnder(null, 0, p, Mathf.Max(ceiling, p.y + over), true);
                     // a level floor higher than the joints' is a ledge, not the ground between them (SkinCeiling)
                     if (plane.normal.y >= LevelNormal && HeightAt(plane, p) > ceiling) plane = FloorUnder(null, 0, p, ceiling, true);
+                    // no ground under it at all: remembered as none (its height is -inf)
+                    if (StandsOver(plane, p, ceiling)) plane = default;
                     sm.GroundGather = _nearGather;
                     sm.GroundAt = p;
                     sm.Ground = plane;

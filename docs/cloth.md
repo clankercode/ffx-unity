@@ -199,13 +199,12 @@ Which side of a bone a link is pushed to is the part that has broken most:
   `ClothSlope.cs`; `--no-cloth-slope` for the before picture. Not on a ragdoll.
   - **Which links** (`OnSlope`, `Survey`). The rules are a link's own: they run only while a slope lies under its
     joint, its tip or between them, within its reach. A slope is a floor tilted 3 degrees or more whose triangle runs
-    at least `SlopeMinRun` (1.25) along the slope; below 7 degrees it must also rise 0.3 (`SlopeMinRise`). So a deck
-    plate's bevel is still met as a plate, and level floor beside a ramp is untouched to the last bit
+    at least `SlopeMinRun` (1.25) along the slope; below 7 degrees it must also rise 0.3 (`SlopeMinRise`). A shorter
+    triangle counts only if the floor goes on tilted the same way for that far (`GoesOn`: a hill in small triangles).
+    So a deck plate's bevel is still met as a plate, and level floor beside a ramp is untouched to the last bit
     (`ATrainOnLevelFloorBesideASlopeIsNotTouched`). The first version switched the whole train on for one tilted
     triangle anywhere near: on hiku19's deck the train moved more at rest and the cloth cost 1.2 ms more. A link that
-    has moved less than `GroundStill` (0.03) keeps what it found, as do the skin samples of the drawing lift. Where
-    there is no floor (past the walk mesh, over an edge) the plane under her feet stands in, as it does for the floor
-    rule.
+    has moved less than `GroundStill` (0.03) keeps what it found, as do the skin samples of the drawing lift.
   - **Friction** (`HoldOnSlope`). A link the floor carries was still pulled straight down, and the only way down along
     a slope is downhill: at 10 degrees the whole train lay in front of her from the first frame. The pull is now what
     Coulomb friction (`FloorFriction` = 1, 45 degrees) does not hold: into the floor, with a downhill part only on a
@@ -217,6 +216,10 @@ Which side of a bone a link is pushed to is the part that has broken most:
     not a floor to climb). Where the floor slopes up, it is followed from under the joint to under the tip in steps of
     1.7 units, each going on from the last (`MaxClimb` = 1.2 rise over run). A level floor above a level one is still
     a ledge. The gather takes those higher walk triangles too, but only such a link may use them (`NearTris.High`).
+  - **No floor there** (`_stand`). Past the walk mesh or over an edge the plane under her feet stands in for the
+    missing floor, as before. When she stands on a slope that plane, carried past the far edge of a landing above it,
+    passes over the train and threw the hem up; there the floor under the link's own joint goes on instead, or the
+    link above's (`ChainState.Stand`), and one that passes over the link is none (`StandsOver`).
   - **Tip in a dip** (`OnFloorCapsule`). A tip was refused its floor when that triangle's plane, carried back to the
     joint, passed over the joint: right for the root's plane standing in for no floor, wrong for a triangle that is
     under the tip. On uneven ground tips sank up to 6 units.
@@ -291,10 +294,11 @@ EditMode (run the filter for what you touched):
   keep their skin out of the leg.
 - `ClothChainRulesTests.Fabric` (B594): the wedding train through a walk-turn-stop at ×1/×2 and three speeds stretches
   no more than fabric (links ≤ 3 %, seams ≤ 20 %) and settles with at most one overshoot.
-- `ClothChainRulesTests.Slope` (B616): the wedding train on slopes of 10, 20 and 35 degrees, facing down, up and across,
-  standing, walking, stopped and turned round: behind her; not under the floor and seams ≤ 20 % up to the turn; still
-  once it lies. On uneven ground the same with wider limits (a walking joint may go 0.8 to and fro over the bumps, and
-  after the turn the train need only lie 5 behind). A break in a slope, a stepped ramp, a slope's edge and the end of the walk mesh; a level floor, and a level
+- `ClothChainRulesTests.Slope` (B616): the wedding train on slopes of 10, 20 and 35 degrees, facing down, up and
+  across, standing, walking, stopped and turned round: behind her; not under the floor and seams ≤ 20 % up to the
+  turn; still once it lies. On uneven ground the same with wider limits (a walking joint may go 0.8 to and fro over
+  the bumps, and after the turn the train need only lie 5 behind). A break in a slope, a stepped ramp, a slope in
+  small triangles, a landing above a ramp, a slope's edge and the end of the walk mesh; a level floor, and a level
   floor beside ramps, unchanged to the last bit; no allocation.
 - `ClothChainCensusTests` (B507, needs `FFXU_HD_CENSUS_DIR` with the exported glbs): every FFX-2 model on its own and on
   another member's motions, plus the wedding dress: crown move (≤ 0.05 of a head radius), the deepest cloth vertex in

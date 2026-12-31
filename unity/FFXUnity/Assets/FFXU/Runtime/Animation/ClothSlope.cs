@@ -56,7 +56,8 @@ namespace FFXU.Runtime.Animation
                 var st = _chains[c];
                 for (int j = 0; j < st.Lift.Length; j++)
                 {
-                    float now = Mathf.Max(st.Lift[j], 0f), held = st.LiftHeld[j] * keep;
+                    bool slope = (j > 0 && st.Sloped[j - 1]) || (j < st.LinkCount && st.Sloped[j]);
+                    float now = Mathf.Max(st.Lift[j], 0f), held = slope ? st.LiftHeld[j] * keep : 0f;
                     // under a hundredth of the clearance a lift is gone
                     st.LiftHeld[j] = held > now && held > 0.01f * FloorClearance ? held : now;
                     if (st.LiftHeld[j] <= 0f) continue;
@@ -91,11 +92,28 @@ namespace FFXU.Runtime.Animation
         /// <summary>Lane B616: the last <see cref="FloorUnder"/> found a floor (else it gave the root's plane).</summary>
         private bool _floorFound;
 
+        /// <summary>
+        /// Lane B616: the ground that stands in where a search finds no floor (past the walk mesh, over an edge), for the
+        /// link being worked on. On level floor it is the plane under her feet, as before. A slope's plane carried past the
+        /// far edge of a landing above it passes over the link (it threw the hem up, or held it in the air): when she
+        /// stands on a slope it is the floor under the link's joint, and with none there the link above's
+        /// (<see cref="ChainState.Stand"/>).
+        /// </summary>
+        private Plane _stand;
+        /// <summary>Lane B616: the last <see cref="TryFloor"/> found no floor and gave <see cref="_stand"/>.</summary>
+        private bool _stoodIn;
+
+        /// <summary>Lane B616: she stands on a slope and the last <see cref="FloorUnder"/> found no floor, and what stood in for
+        /// it passes over <paramref name="ceiling"/> at <paramref name="p"/>: that is not under it. (On level floor the plane
+        /// under her feet stands in whatever its height, as before.)</summary>
+        private bool StandsOver(Plane plane, Vector3 p, float ceiling) => !_floorFound && _slopedNear
+            && _floor.normal.y < SlopeMinTilt && HeightAt(plane, p) > ceiling + Rooms3D.WalkFloor.TieHeight;
+
         /// <summary>The highest floor under <paramref name="p"/> no higher than <paramref name="ceiling"/>, the floors up a
         /// slope among them; false with none. <paramref name="slope"/>: it slopes for at least <see cref="SlopeMinRun"/>.
         /// </summary>
-        /// <param name="standIn">Where there is none (past the walk mesh, over an edge) the plane under her feet stands in, as
-        /// it does for the floor rule (<see cref="FloorUnder"/>): else a link lying on it had no slope under it.</param>
+        /// <param name="standIn">Where there is none <see cref="_stand"/> does, as it does for the floor rule
+        /// (<see cref="FloorUnder"/>): else a link lying on it had no slope under it.</param>
         private bool TryFloor(Vector3 p, float ceiling, float worldScale, out Plane floor, out float y, out bool slope,
             bool standIn = true)
         {
@@ -110,33 +128,66 @@ namespace FFXU.Runtime.Animation
                 tris = _nearTris;
             }
             if (Rooms3D.WalkFloor.TryDrawnAbove(p, ceiling, ref y, ref floor, out var drawn, out int hit)) { tris = drawn; at = hit; }
-            if (tris == null || !float.IsFinite(y))
+            _stoodIn = tris == null || !float.IsFinite(y);
+            if (_stoodIn)
             {
-                floor = _floor;
-                y = HeightAt(_floor, p);
-                slope = _floor.normal.y < SlopeMinTilt;
+                floor = _stand;
+                y = HeightAt(_stand, p);
+                // its triangle is not at hand to ask how far it rises, so it counts from the tilt that needs no rise
+                slope = _stand.normal.y < SlopeGentleTilt;
                 return standIn && y <= ceiling;
             }
             float up = floor.normal.y;
             if (up >= SlopeMinTilt) return true;
-            float run = Rooms3D.FloorTris.SlopeRun(tris[at], tris[at + 1], tris[at + 2]);
+            float run = Rooms3D.FloorTris.SlopeRun(tris![at], tris[at + 1], tris[at + 2]);
             slope = run >= SlopeMinRun * worldScale
-                && (up < SlopeGentleTilt || run * Mathf.Sqrt(1f - up * up) >= SlopeMinRise * worldScale * up);
+                ? up < SlopeGentleTilt || run * Mathf.Sqrt(1f - up * up) >= SlopeMinRise * worldScale * up
+                : up < SlopeGentleTilt && GoesOn(p, y, floor.normal, worldScale);
             return true;
+        }
+
+        /// <summary>
+        /// Lane B616: whether the slope of a triangle too short to be one goes on past it, up or down, for
+        /// <see cref="SlopeMinRun"/>, tilted the same way: a hillside in small triangles does; a plate's bevel ends in a
+        /// level, and a flight of plates only climbs as much.
+        /// </summary>
+        private bool GoesOn(Vector3 p, float y, Vector3 n, float worldScale)
+        {
+            float h = Mathf.Sqrt(n.x * n.x + n.z * n.z), run = SlopeMinRun * worldScale, rise = run * h / n.y;
+            Vector3 up = new Vector3(-n.x / h, 0f, -n.z / h) * run;
+            return (Same(0.5f) && Same(1f)) || (Same(-0.5f) && Same(-1f));
+
+            bool Same(float share)
+            {
+                Vector3 at = p + up * share;
+                float want = y + rise * share, slack = 0.2f * rise, best = float.NegativeInfinity;
+                Plane found = default;
+                if (_nearCount > 0 && _nearGrid.TryPlaneUnder(at, want + slack, -1, out found, out _, high: true))
+                    best = HeightAt(found, at);
+                Rooms3D.WalkFloor.TryDrawnAbove(at, want + slack, ref best, ref found);
+                // within about ten degrees
+                return best >= want - slack && Vector3.Dot(found.normal, n) > 0.985f;
+            }
         }
 
         /// <summary>
         /// Lane B616: whether the slope rules are for this link: a slope lies under its joint <paramref name="o"/>, its tip
         /// <paramref name="x"/> or between them, near enough for it to touch. Looked for (<see cref="Survey"/>) when the link
-        /// has moved since the last tick, and within one when its tip has gone a quarter unit. No allocation.
+        /// has moved since the last tick, and within one when its tip has gone a quarter unit (on no slope,
+        /// <see cref="SlopeMinRun"/>). No allocation.
         /// </summary>
         private bool OnSlope(ChainState st, int link, Vector3 x, Vector3 o, float len, float worldScale)
         {
+            _stand = _floor;
             if (!_slopedNear) return false;
             Vector3 dx = x - st.SurveyX[link], d0 = o - st.SurveyO[link];
             bool same = st.SurveyGather[link] == _nearGather;
             if (same && st.SurveyTick[link] == _floorTick)
-                same = dx.x * dx.x + dx.z * dx.z <= 0.0625f * worldScale * worldScale;
+            {
+                // a link on no slope looks again only when it could have come onto one: walking, each looked four times a tick
+                float far = (st.Sloped[link] ? 0.25f : SlopeMinRun) * worldScale;
+                same = dx.x * dx.x + dx.z * dx.z <= far * far;
+            }
             else if (same)
             {
                 float still = GroundStill * GroundStill * worldScale * worldScale;
@@ -148,8 +199,11 @@ namespace FFXU.Runtime.Animation
                 st.SurveyTick[link] = _floorTick;
                 st.SurveyO[link] = o;
                 st.SurveyX[link] = x;
+                if (link > 0 && st.SurveyGather[link - 1] == _nearGather) _stand = st.Stand[link - 1];
                 Survey(o, x, len, worldScale, out st.JointFloor[link], out st.TipFloor[link], out st.Sloped[link], out st.Rises[link]);
+                st.Stand[link] = _stand;
             }
+            _stand = st.Stand[link];
             if (st.Sloped[link]) _slopeLinks++;
             return st.Sloped[link];
         }
@@ -181,6 +235,9 @@ namespace FFXU.Runtime.Animation
         {
             joint = tip = default;
             sloped = rises = false;
+            // she stands on level floor: that plane stands in for every link, as it always did
+            bool carry = _floor.normal.y < SlopeMinTilt;
+            if (!carry) _stand = _floor;
             // the tip is at most the link's length under the joint: a slope further down is not one it lies on (hiku19: a
             // panel over the deck's edge, the hull 55 units under it)
             float reach = o.y - len - worldScale;
@@ -193,15 +250,16 @@ namespace FFXU.Runtime.Animation
                 }
                 return;
             }
-            joint = last;
-            // and the floor under the tip at most that much climb higher than the one under the joint
-            if (lastY < reach - MaxClimb * len) return;
+            if (carry && !_stoodIn) _stand = last;
+            // and the floor under the tip at most that much climb higher than the one under the joint: over a deep gap the
+            // joint has no floor, and the tip may still lie on one
+            bool followed = lastY >= reach - MaxClimb * len;
+            if (followed) joint = last;
             sloped = slope && lastY >= reach;
             float run = Mathf.Sqrt((x.x - o.x) * (x.x - o.x) + (x.z - o.z) * (x.z - o.z));
             int steps = Mathf.Clamp(Mathf.CeilToInt(run / (1.7f * worldScale)), 1, 4);
             float stride = run / steps;
             Vector3 from = o;
-            bool followed = true;
             for (int s = 1; s <= steps && followed; s++)
             {
                 Vector3 p = Vector3.Lerp(o, x, s / (float)steps);
@@ -305,7 +363,7 @@ namespace FFXU.Runtime.Animation
             }
             Vector3 n = Vector3.zero, contact = Vector3.zero;
             float w = 0f;
-            Plane under = st.JointFloor[link];
+            Plane under = st.JointFloor[link].normal.y > 0f ? st.JointFloor[link] : st.TipFloor[link];
             if (slope && under.normal.y > 0f)
             {
                 n = contact = under.normal;
