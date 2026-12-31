@@ -141,7 +141,8 @@ shared and the room is told whose game it is.
   acts on instinct.
 - **The host may play for who does not answer.** FFXU's host takes a silent player's characters for the rest of the battle. A
   desktop host plays single turns for them instead, and FFXU takes those commands too: the first command for a turn counts in every
-  game, and a player whose menu closes for it is told that the host played.
+  game, and a player whose menu closes for it is told that the host played. Should that character get a second menu in the same
+  turn, the host answers it too.
 - **The games are compared** at every turn. When two differ the players are told, and the host's result counts.
 - **Auto-battle mods step aside by themselves.** While battles are shared F4 is the game's own auto-battle. A mod that plays it,
   the bundled "Smarter Autobattle" too, pauses when the sharing begins and goes on when it ends: nothing has to be switched off

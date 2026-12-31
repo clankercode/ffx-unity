@@ -136,6 +136,7 @@ function battle:reset()
   self.read_ms, self.settled = -SETTINGS_MS, false
   self.why_ms = nil
   self.alive, self.pulses, self.last = {}, {}, nil -- when somebody was last heard of, and by what
+  self.went = {} -- who left the room: did they play FFXU?
   self.clock, self.ms, self.look_ms, self.deadlines_ms = Turns.clock(), 0, 0, 0
 end
 
@@ -554,8 +555,8 @@ function battle:heard(member, payload)
 end
 
 -- A member is gone from the room.
-function battle:gone(id)
-  self.said[id] = nil
+function battle:gone(id, ffxu)
+  self.said[id], self.went[id] = nil, ffxu == true
   if self.open then self:put(id, { kind = "left" }) end
 end
 
@@ -622,12 +623,23 @@ end
 local function new_battle(self, id, host)
   -- held[turn]: the commands that wait for it, in their order; counts[turn][player]: how many came; sifted: the turns before
   -- it are over; heard: the turn the host's game was at when it last spoke
-  -- mode: the room's; moving: whose seats we, the host, have given away; stood[turn and actor]: the host stood in for whose
-  -- turn it was, and from then on only its word counts there
+  -- mode: the room's; moving: whose seats we, the host, have given away; stood[turn and actor]: only the host's word counts
+  -- there from now on, since it stood in for whose turn it was, or since there was a command and not all games are FFXU's
+  -- (alike); shut[actor]: such a menu point of this turn is behind us, and no menu of ours opens at another
   -- row[row_at...]: what waits for it behind the last one, row_of[player]: how many of theirs; told: which splits were said
   return { id = id, host = host, mode = self.room.mode, turn = 0, since = self.ms, gone = {}, names = {}, given = {},
     held = {}, counts = {}, sifted = 0, near = {}, row = {}, row_at = 1, row_of = {}, watching = {}, holds = {}, heard = 0, told = {},
-    moving = {}, stood = {}, ledger = Turns.ledger() }
+    moving = {}, stood = {}, shut = {}, ledger = Turns.ledger() }
+end
+
+-- Do all of these play FFXU? Every game has to say the same of a battle, so it is asked once, of those whom the Start names:
+-- one of them may have left the room since.
+function battle:alike(players)
+  for id in pairs(players) do
+    local m = self.room.members[id]
+    if id ~= self.room.me and not (m and m.ffxu or not m and self.went[id]) then return false end
+  end
+  return true
 end
 
 -- The seats are known: who takes part, and the turn's limit.
@@ -636,7 +648,7 @@ local function seat(self, b, seats)
   local players, own = { [b.host] = true }, seats.owners
   for slot = 0, Proto.MONSTER_LAST do players[own[slot]] = true end
   players[0] = nil
-  b.players, b.holds[b.host] = players, true
+  b.players, b.holds[b.host], b.alike = players, true, self:alike(players)
   for id in pairs(b.players) do
     local m = self.room.members[id]
     b.names[id], b.holds[id] = m and m.name or "Somebody", true
@@ -650,6 +662,7 @@ end
 function battle:seat_game(b, up)
   b.up = up == true
   b.here = b.seats:here(self.room.me, b.up)
+  for actor in pairs(b.shut) do if b.here[actor] == "local" then b.here[actor] = "remote" end end
   self.sync.set_seats(b.here)
 end
 
@@ -657,12 +670,7 @@ end
 -- they are not shared here: then the battle is not either, since the others would wait for scores that never come, or we.
 function battle:score(b)
   if not self.od then return true end
-  local ffxu_only = true
-  for id in pairs(b.players) do
-    local m = self.room.members[id]
-    if id ~= self.room.me and m and not m.ffxu then ffxu_only = false end
-  end
-  return self.od:on_battle_start(b.id, self.room.me, b.seats, b.seats.take_turns, b.host, ffxu_only)
+  return self.od:on_battle_start(b.id, self.room.me, b.seats, b.seats.take_turns, b.host, b.alike)
 end
 
 -- A battle is over here, or shared no more, however that came: FFXU is to let go of its Overdrives, which it does not by itself.
@@ -828,18 +836,32 @@ end
 
 local function key(turn, actor) return turn * 32 + actor end
 
+-- Is a command for the menu point the battle stands at (`b.wait`, or the host's to answer: `b.free`)?
+local function stands_at(point, m) return point and point.turn == m.turn and point.actor == m.actor end
+
 -- Does this command still count at its menu point? Not a player's own once the host stood in for them there: the first of the
 -- two is played in every game, and what a slow player still sends is for nothing. (Of the host's all do. One that came when the
 -- player's was here already waits: it is for the actor's next menu point in that turn, or for none.)
 local function counts_still(b, m) return m.from == b.host or not b.stood[key(m.turn, m.actor)] end
 
+-- The menu point the battle stood at has its command. An actor may come to another in the same turn (switched out and in
+-- again, or the game gave the command back). Among FFXU's games that is a player's again; a desktop game takes nothing but
+-- the host's word there, so with one of those none does.
+function battle:decided(b, turn, actor)
+  local k = key(turn, actor)
+  if not b.alike then b.stood[k] = true end
+  if turn == b.turn and b.stood[k] and b.here[actor] == "local" then
+    b.shut[actor] = true
+    self:seat_game(b)
+  end
+end
+
 -- Another player's command that may be played, for a turn that may still be ahead. The game takes them early and uses each
 -- at its turn; but taking turns, whose turn it will be is known only there: so they are kept here, with the places in the
 -- round their sender had when they came. (hear.command has counted them: they are a few for each player and turn.)
 function battle:give(b, m, places)
-  local wait = b.wait
   if places then
-    if wait and wait.turn == m.turn and wait.actor == m.actor and places[b.seats:place()] and counts_still(b, m) then
+    if (stands_at(b.wait, m) or stands_at(b.free, m)) and places[b.seats:place()] and counts_still(b, m) then
       return self:play(b, m)
     end
     m.places = places
@@ -854,9 +876,6 @@ function battle:give(b, m, places)
     b.held[m.turn] = of
   end
 end
-
--- Is a command for the menu point the battle stands at (`b.wait`, or nobody's `b.free`)?
-local function stands_at(point, m) return point and point.turn == m.turn and point.actor == m.actor end
 
 -- Our player hears why no menu came, or why it closed: the host stood in for them.
 local function say_played(self) self.say("Time ran out: the host played your turn.") end
@@ -887,13 +906,14 @@ function battle:play(b, m, own)
     return false
   end
   if m.from == b.host and m.from ~= self.room.me then
-    local round, who = b.seats:round(m.actor), b.seats:whose(m.actor)
-    if round and who ~= b.host then b.stood[key(m.turn, m.actor)] = true end
-    if who == self.room.me and (round or stands_at(b.wait, m)) then say_played(self) end -- (else event.menu does)
+    local k, round, who = key(m.turn, m.actor), b.seats:round(m.actor), b.seats:whose(m.actor)
+    if who == self.room.me and (round and not b.stood[k] or stands_at(b.wait, m)) then say_played(self) end -- (else event.menu does)
+    if round and who ~= b.host then b.stood[k] = true end
   end
   if stands_at(b.wait, m) then
     b.wait = nil
     b.timer:stop()
+    self:decided(b, m.turn, m.actor)
     self.changed()
   elseif stands_at(b.free, m) then b.free = nil
   else
@@ -994,22 +1014,24 @@ function battle:act(b)
   wait.again = self.ms + AGAIN_MS
 end
 
--- The battle stands at a menu point (its turn, actor and point) of a fiend whose player is gone: the host's to answer.
+-- The battle stands at a menu point (its turn, actor and point) that is the host's to answer: of a fiend whose player is gone,
+-- or one where only its word counts (b.stood).
 function battle:free_at(b, at)
   b.free = { turn = at.turn, actor = at.actor, point = at.point, who = b.host, since = self.ms }
 end
 
--- A fiend whose player is gone is at its menu point: it acts on instinct, and that is the host's word to give, once for all
--- games. The others wait for it as for any player's (who sees the player go a moment later than the rest would else have the
--- fiend act by itself, at a turn that is still somebody's elsewhere). A host's game that does not take it is asked again.
+-- It is answered with the instinct, and that is the host's word to give, once for all games. The others wait for it as for any
+-- player's (who sees a fiend's player go a moment later than the rest would else have it act by itself, at a turn that is still
+-- somebody's elsewhere). A host's game that does not take it is asked again.
 function battle:let_be(b)
   local free = b.free
   free.acts = free.acts or self.ms
   if self.sync.plain(free.turn, free.actor, { point = free.point }) then
     b.free = nil
+    self:tell_instinct(b) -- (the one of the menu point before this)
     return self:tell(OTHERS, { kind = "command", battle = b.id, turn = free.turn, actor = free.actor, plain = true })
   end
-  if self.ms - free.acts >= ACT_MS then return self:quit(b, Proto.LEFT, "your game does not take the fiend's turn") end
+  if self.ms - free.acts >= ACT_MS then return self:quit(b, Proto.LEFT, "your game does not take the instinct") end
   free.again = self.ms + AGAIN_MS
 end
 
@@ -1054,18 +1076,18 @@ function event.menu(self, b, e)
     if self.od then self.od:on_turn(who) end
     local m = kept(b, e.turn, e.actor)
     if m and m.caller and b.calls then b.calls:apply(m.caller) end
-    if m and self:play(b, m) then return end
+    if m and self:play(b, m) then return self:decided(b, e.turn, e.actor) end
   else
     -- the game has a command for it already, from who had the seat before: it uses that one
     local k = key(e.turn, e.actor)
     if b.given[k] then
       b.given[k] = b.given[k] > 1 and b.given[k] - 1 or nil
-      if who == self.room.me and b.stood[k] then say_played(self) end
+      if who == self.room.me and b.host ~= who and e.point == 1 and b.stood[k] then say_played(self) end
       if b.calls and b.callers[k] then
         b.calls:apply(b.callers[k])
         b.callers[k] = nil
       end
-      return
+      return self:decided(b, e.turn, e.actor)
     end
     if who == 0 then
       -- (one that nobody ever commanded has gone on by itself)
@@ -1073,6 +1095,7 @@ function event.menu(self, b, e)
       return
     end
   end
+  if e.point > 1 and b.stood[key(e.turn, e.actor)] then return self:free_at(b, e) end
   self:turn_of(b, e.turn, e.actor, who, e.point)
 end
 
@@ -1105,6 +1128,7 @@ event["local"] = function(self, b, e)
   self:tell(OTHERS, { kind = "command", battle = b.id, turn = e.turn, actor = e.actor, block = e.block, gil = e.gil or 0 })
   -- the next turn may be another's: no menu may open here before that is known
   if b.up then self:seat_game(b) end
+  self:decided(b, e.turn, e.actor)
   self.changed()
 end
 
@@ -1115,7 +1139,10 @@ function event.turn(self, b, e)
   for k in pairs(b.given) do if k < e.turn * 32 then b.given[k] = nil end end
   for k in pairs(b.stood) do if k < e.turn * 32 then b.stood[k] = nil end end
   self:sift(b)
-  if b.up then self:seat_game(b) end
+  if b.up or next(b.shut) then
+    b.shut = {}
+    self:seat_game(b)
+  end
   if b.several then b.rows = nil end
   -- (the host's comes back to it: from there on it, too, counts how far ahead a command may be)
   self:tell(b.host == self.room.me and EVERYONE or OTHERS, { kind = "hash", battle = b.id, turn = e.turn, hash = e.hash })
@@ -1216,8 +1243,9 @@ function hear.command(self, b, from, m)
   counts[from] = (counts[from] or 0) + 1
   if counts[from] > MOST_A_TURN then return end
   if not seats:round(m.actor) and not counts_still(b, m) then
-    return self.log("a command of " .. (b.names[from] or from) .. "'s for turn " .. m.turn .. " came after the host's: not used")
+    return self.log("a command of " .. (b.names[from] or from) .. "'s for turn " .. m.turn .. " came too late: not used")
   end
+  if not b.alike and not seats:round(m.actor) then b.stood[key(m.turn, m.actor)] = true end -- (the first one's: as decided())
   if from == b.host and seats:stands_in(from, m.actor) then
     b.stood[key(m.turn, m.actor)] = true
     -- (nobody can tell which of the two the others had first: ours is played here, and the hashes show whether it was theirs)

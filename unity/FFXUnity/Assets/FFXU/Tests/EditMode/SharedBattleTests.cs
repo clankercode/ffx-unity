@@ -521,11 +521,11 @@ namespace FFXU.Tests
             _battle.Tick(null, ++_now);
         }
 
-        /// <summary>Two minutes from the Start on, as the desktop mod has it, and not from when this game had loaded.</summary>
+        /// <summary>For a mod that forgot: from the Start on, and not from when this game had loaded.</summary>
         [Test]
         public void ABattleNobodyLetsBeginIsPlayedAlone([Values(false, true)] bool host)
         {
-            Assert.That(SharedBattle.BarrierSeconds, Is.EqualTo(120));
+            Assert.That(SharedBattle.BarrierSeconds, Is.EqualTo(180), "well behind the mod's own 120 s, whose clock leaves pauses out");
             double start = _now;
             if (host)
             {
@@ -538,7 +538,7 @@ namespace FFXU.Tests
             else GuestTo(SharedBattle.Phases.Loading);
             Tick(25); // (a slow load)
             _game.Loaded();
-            Tick(119 - (_now - start));
+            Tick(179 - (_now - start));
             Assert.That(_battle.Phase, Is.EqualTo(SharedBattle.Phases.Loaded));
             Tick(2);
             Assert.That(Taken().Last().Text, Is.EqualTo("nobody let the battle begin"));

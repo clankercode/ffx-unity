@@ -472,6 +472,7 @@ battle_lib.new = function(o)
   local b = made(o)
   function LONG() return b.long end
   function ASIDES() return b.asides end
+  function ALIKE() return b.now and b.now.alike end
   return b
 end
 ";

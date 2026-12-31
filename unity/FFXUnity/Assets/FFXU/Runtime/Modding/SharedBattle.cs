@@ -82,9 +82,9 @@ namespace FFXU.Modding
         /// <summary>The events that wait for a mod that does not poll.</summary>
         public const int MostEvents = 1024;
         /// <summary>How long a battle waits for Go before it is played alone, counted from its start (a guest's: from when it was
-        /// handed over): as long as the protocol has it, since a host in a browser may have to fetch the battle first. For a mod
-        /// that forgot: it counts the same time itself, from a moment earlier.</summary>
-        public const double BarrierSeconds = 120;
+        /// handed over). For a mod that forgot. The protocol has 120 s, which the mod counts itself, and it tells the others; its
+        /// clock leaves out what a pause or a long load takes, so this one has to be well behind it.</summary>
+        public const double BarrierSeconds = 180;
         private const double RetrySeconds = 0.25;
         private const int Members = 7;
         internal const string NoBattle = "no shared battle runs", NotArmed = "nothing is armed", NoGame = "the game is not running",

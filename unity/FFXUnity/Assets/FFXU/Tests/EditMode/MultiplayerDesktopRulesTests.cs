@@ -133,25 +133,163 @@ namespace FFXU.Tests
         }
 
         /// <summary>
-        /// A slow player's own command, after the host's, is for no later menu point of that actor either: a Switch out and in again in
-        /// the same turn asks anew, and the one that came too late does not answer it.
+        /// After the host's word another player's command is for no later menu point of that actor either: a Switch out and in again in
+        /// the same turn asks anew, and only the host answers there. (Taking turns it is the next player's: theirs came too early.)
         /// </summary>
         [Test]
         public void ACommandAfterTheHostsAnswersNoSecondMenuPoint([Values(false, true)] bool takeTurns)
         {
-            using var t = new Table_(_dir, 3, Rules(takeTurns), before: p => p.Game.TwiceAt = 2);
+            using var t = new Table_(_dir, 4, Rules(takeTurns), before: p => p.Game.TwiceAt = 2);
+            var lulu = t["Lulu"];
             t["Yuna"].Idle = true;
             t.Fight();
-            t.Until(() => t["Tidus"].Game.Waits == 1 && t["Wakka"].Game.Waits == 1, "her turn");
-            t["Yuna"].Frozen = true;
-            t["Tidus"].Idle = t["Wakka"].Idle = true;
-            t["Wakka"].Deaf = true;
+            t.Until(() => t.Players.All(p => p.Game.Waits == 1), "her turn");
+            foreach (string name in new[] { "Tidus", "Yuna", "Wakka" }) t[name].Frozen = true;
+            lulu.Deaf = true;
             t.Relay(9, 0, 3, Cmd(First, 2, 1));
+            t.Relay(takeTurns ? 12u : 7u, 0, 3, Cmd(First, 2, 1, Attack(1, 0x3A)));
+            lulu.Deaf = false;
+            t.Frames(30);
+            Assert.That(In(lulu, 2), Is.EqualTo(new[] { "2:1:instinct" }), "the second one waits");
+            Assert.That(lulu.Game.Waits, Is.EqualTo(1));
+            t.Relay(9, 0, 3, Cmd(First, 2, 1, Attack(1, 0x3B)));
+            t.Frames(5);
+            Assert.That(In(lulu, 2), Is.EqualTo(new[] { "2:1:instinct", "2:1:3b" }), "for the host's word");
+        }
+
+        /// <summary>
+        /// Whoever's that second menu point would be, no menu opens for them: what they chose there no other game would play.
+        /// </summary>
+        [Test]
+        public void NoMenuOpensAtASecondMenuPointOfATurnTheHostPlayed([Values(false, true)] bool takeTurns)
+        {
+            using var t = new Table_(_dir, 3, Rules(takeTurns), before: p => p.Game.TwiceAt = 2);
+            var guests = t.Players.Where(p => p.Name != "Tidus").ToList();
+            t["Yuna"].Idle = true;
+            t.Fight();
+            t.Until(() => t.Players.All(p => p.Game.Waits == 1), "her turn");
+            t["Wakka"].Idle = true;
+            t.Relay(9, 0, 3, Cmd(First, 2, 1));
+            HostPlays(t, 2, 1);
+            t.Until(() => t.Players.All(p => In(p, 2).Length == 1 && p.Game.Waits == 1), "the second one", 20);
+            Assert.That(guests.Select(p => p.Game.Menu), Is.All.EqualTo(-1));
+            t["Yuna"].Idle = t["Wakka"].Idle = false;
+            for (int i = 0; i < 40; i++)
+            {
+                t.Frame();
+                Assert.That(guests.Select(p => p.Game.Menu), Is.All.EqualTo(-1));
+            }
+            t.Relay(9, 0, 3, Cmd(First, 2, 1));
+            HostPlays(t, 2, 1);
+            t.Until(() => t.Players.All(p => p.Game.Over), "it ends for all");
+            t.Same();
+            Split(t);
+            foreach (var p in guests) Assert.That(In(p, 2), Is.EqualTo(new[] { "2:1:instinct", "2:1:instinct" }), p.Name);
+            Assert.That(guests.Sum(p => p.Services.Toasts.Count(x => x == HostPlayed)), Is.EqualTo(1), "her time ran out, and nobody else's");
+            Assert.That(t.Of(9).Count, Is.EqualTo(0));
+        }
+
+        // ---- a battle with a desktop game in it ----------------------------------------------------------------------------------
+
+        /// <summary>The gates are shut, so no such battle can begin yet: the mod is told that one player's game is no FFXU.</summary>
+        private static void WithADesktopGame(Table_ t)
+        {
+            foreach (var p in t.Players) p.Mod.Script.DoString("require('lib.battle').alike = function() return false end");
+        }
+
+        /// <summary>
+        /// An actor whose command was played comes to a menu point again in the same turn. To a desktop game that is a command given
+        /// back: no menu opens anywhere, and the host gives the instinct at once. (Among FFXU's games it is a player's to choose.)
+        /// </summary>
+        [Test]
+        public void WithADesktopGameASecondMenuPointInATurnIsTheHosts([Values(false, true)] bool takeTurns, [Values(1, 2)] int turn, [Values(false, true)] bool behind)
+        {
+            using var t = new Table_(_dir, 3, Rules(takeTurns), before: p => (p.Game.TwiceAt, p.Game.TurnFrames) = (turn, behind && p.Name == "Wakka" ? 30 : 0));
+            WithADesktopGame(t);
+            byte pick = 0x30;
+            foreach (var p in t.Players) p.Pick = pick++;
+            t.Fight();
+            t.Until(() => t.Players.All(p => p.Game.Over), "it ends for all");
+            t.Same();
+            Split(t);
+            int actor = turn - 1;
+            foreach (var p in t.Players) Assert.That(In(p, turn), Is.EqualTo(new[] { $"{turn}:{actor}:{0x30 + actor:x}", $"{turn}:{actor}:instinct" }), p.Name);
+            Assert.That(t.Of(4).Where(m => U32(m.Payload, 5) == turn).Select(m => m.From), Is.EqualTo(new[] { t.Players[actor].Id, 9u }));
+            Assert.That(t.Players.All(p => p.Said.IndexOf("host played", StringComparison.Ordinal) < 0), Is.True, "nobody was late");
+            Assert.That((t.Of(9).Count, t.Of(10).Count), Is.EqualTo((0, 0)));
+            // the round went on at the second one too
+            var next = t["Tidus"].Game.Played.First(x => x.StartsWith((turn == 1 ? 2 : 4) + ":")).Split(':');
+            Assert.That(next[2], Is.EqualTo((0x30 + (takeTurns ? (actor + 2) % 3 : turn == 1 ? 1 : 2)).ToString("x")));
+        }
+
+        /// <summary>A game that is behind has both of the host's words for its own player's character before it comes to that turn: the
+        /// player hears once that time ran out, for the first.</summary>
+        [Test]
+        public void WithADesktopGameWhoIsBehindHearsOnceThatTheHostPlayed()
+        {
+            using var t = new Table_(_dir, 3, Rules(false), before: p => (p.Game.TwiceAt, p.Game.TurnFrames) = (2, p.Name == "Yuna" ? 60 : 0));
+            WithADesktopGame(t);
+            var yuna = t["Yuna"];
+            t.Fight();
+            t.Until(() => t["Tidus"].Game.Waits == 1 && t["Wakka"].Game.Waits == 1 && yuna.Game.Turn == 1, "hers is behind");
+            t.Relay(9, 0, 3, Cmd(First, 2, 1));
+            HostPlays(t, 2, 1);
+            // (a desktop host answers the second one at once; the made-up one here has to be told)
+            t.Until(() => In(t["Tidus"], 2).Length == 1 && t["Tidus"].Game.Waits == 1, "the second one", 20);
+            t.Relay(9, 0, 3, Cmd(First, 2, 1));
+            HostPlays(t, 2, 1);
+            Assert.That(yuna.Game.Turn, Is.EqualTo(1), "still behind");
+            t.Until(() => t.Players.All(p => p.Game.Over), "it ends for all");
+            t.Same();
+            Split(t);
+            Assert.That(In(yuna, 2), Is.EqualTo(new[] { "2:1:instinct", "2:1:instinct" }));
+            Assert.That(t.Players.Select(p => p.Services.Toasts.Count(x => x == HostPlayed)), Is.EqualTo(new[] { 0, 1, 0 }));
+        }
+
+        /// <summary>What the host said for a menu point that had its command already waits there for the actor's next one in that turn.</summary>
+        [Test]
+        public void WithADesktopGameTheHostsLateCommandIsForTheSecondMenuPoint([Values(false, true)] bool takeTurns, [Values(false, true)] bool twice)
+        {
+            using var t = new Table_(_dir, 3, Rules(takeTurns), before: p => p.Game.TwiceAt = twice ? 2 : -1);
+            WithADesktopGame(t);
+            t["Yuna"].Idle = true;
+            t.Fight();
+            t.Until(() => t.Players.All(p => p.Game.Waits == 1), "her turn");
+            t["Tidus"].Frozen = t["Yuna"].Frozen = true;
+            t["Wakka"].Idle = true;
+            t["Wakka"].Deaf = true;
             t.Relay(7, 0, 3, Cmd(First, 2, 1, Attack(1, 0x3A)));
+            t.Relay(9, 0, 3, Cmd(First, 2, 1, Attack(1, 0x3B)));
             t["Wakka"].Deaf = false;
             t.Frames(30);
-            Assert.That(In(t["Wakka"], 2), Is.EqualTo(new[] { "2:1:instinct" }), "the second one waits");
-            Assert.That(t["Wakka"].Game.Waits, Is.EqualTo(1));
+            Assert.That(In(t["Wakka"], 2), Is.EqualTo(twice ? new[] { "2:1:3a", "2:1:3b" } : new[] { "2:1:3a" }));
+            Assert.That(t["Wakka"].Game.Turn, Is.GreaterThan(2));
+        }
+
+        /// <summary>
+        /// Whether all play FFXU decides some of the rules, so every game has to say the same: of those the Start names, also when one
+        /// of them has left before this game reads it.
+        /// </summary>
+        [Test]
+        public void WhoLeftBeforeTheStartWasReadStillCountsForItsRules()
+        {
+            using var t = new Table_(_dir, 3);
+            t.Until(() => t.Players.All(p => p.Game.Role != null), "armed");
+            t["Yuna"].Deaf = true;
+            t["Tidus"].Game.Encounter();
+            t.Until(() => t.Of(1).Count == 1, "the Start");
+            t.ToAll(FakeRelay.MemberLeft(12, 0), 12);
+            t["Yuna"].Deaf = false;
+            t.Until(() => Lua(t["Yuna"].Mod.Script, "ALIKE()") != "nil", "she has read it", 60);
+            Assert.That((Lua(t["Tidus"].Mod.Script, "ALIKE()"), Lua(t["Yuna"].Mod.Script, "ALIKE()")), Is.EqualTo(("true", "true")));
+
+            string Asked(string members, string went) => Lua(t["Yuna"].Mod.Script,
+                "require('lib.battle').alike({ room = { me = 7, members = " + members + " }, went = " + went + " }, { [7] = true, [9] = true })");
+            Assert.That(Asked("{ [7] = {}, [9] = { ffxu = {} }, [12] = {} }", "{}"), Is.EqualTo("true"), "who only watches counts for nothing");
+            Assert.That(Asked("{ [7] = {}, [9] = {} }", "{}"), Is.EqualTo("false"));
+            Assert.That(Asked("{ [7] = {} }", "{ [9] = true }"), Is.EqualTo("true"));
+            Assert.That(Asked("{ [7] = {} }", "{ [9] = false }"), Is.EqualTo("false"));
+            Assert.That(Asked("{ [7] = {} }", "{}"), Is.EqualTo("false"), "never seen");
         }
 
         /// <summary>
@@ -327,16 +465,20 @@ namespace FFXU.Tests
         }
 
         /// <summary>What a desktop host's End says is compared with our own save, whichever comes first; a Game Over's is not.</summary>
-        [TestCase(0u, false)]
-        [TestCase(1u, true)]
-        [TestCase(null, false)]
-        public void ADesktopHostsEndIsComparedWithOurSave(uint? other, bool differs)
+        [TestCase(0u, false, false)]
+        [TestCase(1u, true, false)]
+        [TestCase(null, false, false)]
+        [TestCase(0u, false, true)]
+        [TestCase(1u, true, true)]
+        public void ADesktopHostsEndIsComparedWithOurSave(uint? other, bool differs, bool first)
         {
             using var t = new Table_(_dir, 2, before: p => p.Game.Turns = p.Name == "Tidus" ? 100 : 12);
             t.Fight();
             var yuna = t["Yuna"];
-            t.Until(() => yuna.Game.Over, "hers is over");
+            if (first) t.Until(() => yuna.Game.Turn == 11, "hers is nearly over");
+            else t.Until(() => yuna.Game.Over, "hers is over");
             t.Relay(9, 0, 3, Small(7, First, 1, other ?? yuna.Game.SaveHash));
+            t.Until(() => yuna.Game.Over, "hers is over");
             t.Frames(5);
             Assert.That(yuna.Said.Contains("The games ended this battle differently"), Is.EqualTo(differs), yuna.Said);
         }
