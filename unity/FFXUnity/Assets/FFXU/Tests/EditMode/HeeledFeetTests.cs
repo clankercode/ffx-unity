@@ -162,6 +162,88 @@ namespace FFXU.Tests.EditMode
             finally { batch.Dispose(); Object.DestroyImmediate(node); }
         }
 
+        /// <summary>The flat-footed person with its root bone at the hips, as n238's and n250's rest is.</summary>
+        private static Vector3[] Hung(out Vector3 hips)
+        {
+            Vector3 up = hips = FlatGame[Array.IndexOf(Names, CanonicalRig.Hips)];
+            var at = Array.ConvertAll(FlatGame, p => p - up);
+            at[0] = Vector3.zero;
+            return at;
+        }
+
+        /// <summary>Lane B618: most of the story's people hang from their root at the hips (Jecht, Braska), and their own motions
+        /// lift it. On a leader who stands on his root they stood in the ground up to the waist.</summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public void AModelThatHangsFromItsHipsStandsOnTheLeadersGround(bool turned)
+        {
+            var game = Map("c902", FlatGame);
+            var hung = Hung(out _);
+            var (inst, node, bones) = Shown(hung, turned);
+            var batch = new PoseBatch();
+            try
+            {
+                var driver = Drive(game, inst, out _);
+                float Up(int bone) => node.transform.InverseTransformPoint(bones[bone].position).y;
+                float ankle = Up(8) - Up(12);
+                batch.BeginFrame();
+                batch.Enqueue(driver, Pose(FlatGame, Quaternion.identity), null, 1, 1f, null, retarget: true);
+                batch.Execute();
+                Assert.That(Up(12), Is.EqualTo(0f).Within(0.02f), "the toes are on the ground");
+                Assert.That(Up(8), Is.EqualTo(ankle).Within(0.02f), "the ankle over them as the model has it");
+            }
+            finally { batch.Dispose(); Object.DestroyImmediate(node); }
+        }
+
+        /// <summary>Lane B618: such a model's own clips lift its root. Under the leader's motion its own bones take their
+        /// rest clip after the hips are placed, so that lift must not be added to the placed body.</summary>
+        [Test]
+        public void ItsOwnBonesUnderTheLeadersMotionDoNotLiftItAgain()
+        {
+            var game = Map("c902", FlatGame);
+            var hung = Hung(out Vector3 hips);
+            var (inst, node, bones) = Shown(hung);
+            var batch = new PoseBatch();
+            try
+            {
+                var driver = Drive(game, inst, out var rig);
+                var pose = new RetargetClipPose(rig, GameSkeletonTopology.FromParents(Parents));
+                var track = new int[driver.BoneCount];
+                for (int i = 0; i < track.Length; i++) track[i] = rig.Bones[i].Slot < 0 ? driver.RawElements[i] : -1;
+                Assert.That(track, Does.Contain(0), "the root is one of its own bones");
+                pose.SetOwnTracks(track, null, null, clipPositions: true);
+                var vals = new float[Names.Length * ReserveIdle.Clip.Stride];
+                for (int b = 0; b < Names.Length; b++)
+                {
+                    int o = b * ReserveIdle.Clip.Stride;
+                    Vector3 p = b == 0 ? hips : hung[b] - hung[Parents[b]];
+                    vals[o] = p.x; vals[o + 1] = p.y; vals[o + 2] = p.z;
+                    vals[o + 6] = vals[o + 7] = vals[o + 8] = vals[o + 9] = 1f;
+                }
+                batch.BeginFrame();
+                batch.Enqueue(driver, Pose(FlatGame, Quaternion.identity), null, 1, 1f, null, retarget: true);
+                batch.Execute();
+                Vector3 toes = bones[12].position;
+                pose.PoseOwnBones(new ReserveIdle.Clip(1, Names.Length, 30f, vals), 0f, driver);
+                Assert.That(Vector3.Distance(bones[12].position, toes), Is.LessThan(0.01f), "the body stays where it was put");
+            }
+            finally { batch.Dispose(); Object.DestroyImmediate(node); }
+        }
+
+        /// <summary>Lane B618: played by its own clips (which lift the root themselves) it keeps their place exactly.</summary>
+        [Test]
+        public void AModelThatHangsFromItsHipsKeepsItsOwnMotionsPlace()
+        {
+            var hung = Hung(out _);
+            var (inst, node, _) = Shown(hung);
+            try
+            {
+                Drive(Map("n902", hung), inst, out var rig);
+                Assert.That(((Vector3)rig.AlignOffset).magnitude, Is.LessThan(1e-3f));
+            }
+            finally { Object.DestroyImmediate(node); }
+        }
+
         [TestCase(false)]
         [TestCase(true)]
         public void AHeeledSwapsFootStillFollowsTheGamesFoot(bool turned)

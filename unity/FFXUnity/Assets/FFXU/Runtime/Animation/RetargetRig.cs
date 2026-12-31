@@ -359,6 +359,15 @@ namespace FFXU.Runtime.Animation
                     if (ratio > 0f)
                     {
                         bones[hipsBone].PositionScale = ratio;
+                        // Lane B618: a shown model that hangs from its root (Jecht, Braska) driven by one that stands on
+                        // its root: its own clips would lift that root, the leader's do not. Its soles go to the root.
+                        if (Hangs(sHips.y, sAnkle.y) && !Hangs(gHips.y, gAnkle.y))
+                        {
+                            float sole = math.min(math.rotate(rA, gPos[sl]).y, math.rotate(rA, gPos[sr]).y);
+                            if (byName.TryGetValue(CanonicalRig.LeftToes, out int tl)) sole = math.min(sole, math.rotate(rA, gPos[tl]).y);
+                            if (byName.TryGetValue(CanonicalRig.RightToes, out int tr)) sole = math.min(sole, math.rotate(rA, gPos[tr]).y);
+                            sAnkle.y -= sole;
+                        }
                         // rotate(K⁻¹, game − offset)·ratio puts the game's ankle on the shown ankle
                         alignOffset = gAnkle - sAnkle / ratio;
                         anchoredFromAnkles = true;
@@ -543,6 +552,9 @@ namespace FFXU.Runtime.Animation
             }
             return followers;
         }
+
+        /// <summary>Whether a rest with these heights over its model root hangs from the root (nearer its hips than its ankles).</summary>
+        private static bool Hangs(float hips, float ankles) => math.abs(hips) < math.abs(ankles);
 
         private static bool IsAncestor(NativeBoneDesc[] descs, int ancestor, int bone)
         {
