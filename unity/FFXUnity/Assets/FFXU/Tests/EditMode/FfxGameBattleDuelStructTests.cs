@@ -2,6 +2,7 @@
 // the same sizes), and a game without the calls says so.
 using System;
 using System.Linq;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using FFXU.Interop;
 using FFXU.Modding;
@@ -62,6 +63,33 @@ namespace FFXU.Tests
             var duel = SharedBattle.Native(s.Opponent, PvpApply.Field(s.Save, s.Opponent, out _));
             Assert.That(duel.TeamA.Concat(duel.TeamB), Is.EqualTo(new byte[] { 6, 0xFF, 0xFF, 0, 3, 0xFF }));
             Assert.That(duel.Given, Is.EqualTo(0x49));
+        }
+
+        /// <summary>A wrong name in an import would only ever look like an older library. So each is called in the installed one,
+        /// without a game, with everything it is given marshalled on the way.</summary>
+        [Test]
+        public void TheImportsFindTheLibrarysExports()
+        {
+            object Call(string name, params object[] args)
+            {
+                var import = typeof(FfxGame).GetMethod(name, BindingFlags.NonPublic | BindingFlags.Static);
+                Assert.That(import, Is.Not.Null, name);
+                try { return import.Invoke(null, args); }
+                catch (TargetInvocationException e) when (e.InnerException is EntryPointNotFoundException)
+                {
+                    Assert.Ignore("the installed native library has no " + name + ": tools/native.sh build, install-unity");
+                    return null;
+                }
+            }
+            var s = DuelSamples.Start();
+            var field = PvpApply.Field(s.Save, s.Opponent, out _);
+            var start = new FfxGame.BattleSyncStart { Scene = s.Label, FirstStrike = s.FirstStrike, Rules = s.Rules, Brnd = s.Brnd, Rnd = s.Rnd, Rnd2 = s.Rnd2, RandFixed = s.RandFixed };
+            Assert.That(Call("ffxu_battle_sync_drive_duel", IntPtr.Zero, start, SharedBattle.Native(s.Opponent, field), field.Save, (uint)field.Save.Length, 1u),
+                Is.EqualTo((int)Refusal.NoGame));
+            Assert.That(Call("ffxu_battle_sync_duel", IntPtr.Zero, default(FfxGame.BattleDuelStatus)), Is.Zero);
+            Assert.That(Call("ffxu_battle_sync_duel_forfeit", IntPtr.Zero, 0u), Is.Zero);
+            byte[] save = new byte[FfxGame.BattleSyncBlock], tables = new byte[FfxGame.DuelTablesBytes];
+            Assert.That(Call("ffxu_battle_sync_duel_facts", IntPtr.Zero, save, (uint)save.Length, tables, (uint)tables.Length), Is.Zero);
         }
 
         [Test]
