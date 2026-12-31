@@ -3,11 +3,14 @@
 --
 -- Payload: "FFXU", u8 version, u8 count and as many names (u16 length, UTF-8) of battle features, u8 length and the bytes
 -- of the game data's hash. A later version only adds to the end: what follows is ignored.
+--
+-- Version 2: shared battles go by the desktop mod's rules, and are named "coop2" for it (lib/battle_proto.lua, which also says
+-- who may share a battle with whom). The payload is the same.
 local bytes = ffxu.bytes
 local announce = {}
 announce.__index = announce
 
-announce.MAGIC, announce.VERSION = "FFXU", 1
+announce.MAGIC, announce.VERSION = "FFXU", 2
 -- The battle features this game can play and its data's hash, as lib/battle_proto.lua sets them: none without
 -- ffxu.battle_sync, so nobody may count on one.
 announce.FEATURES, announce.DATA_HASH = {}, ""

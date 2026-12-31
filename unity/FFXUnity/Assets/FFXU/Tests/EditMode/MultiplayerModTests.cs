@@ -560,8 +560,8 @@ function hear(id, payload) return announce:heard(room.members[id], payload) end
             Assert.That(Sent(lua), Is.Empty, "not in a room");
             Feed(lua, Joined());
             lua.DoString("announce:say()");
-            // Relay, channel 0xF0, to the others, sticky; "FFXU", version 1, no features, no data hash
-            Assert.That(Sent(lua), Is.EqualTo(new[] { "06" + "f0" + "00000000" + "01" + "07000000" + "46465855" + "01" + "00" + "00" }));
+            // Relay, channel 0xF0, to the others, sticky; "FFXU", version 2, no features, no data hash
+            Assert.That(Sent(lua), Is.EqualTo(new[] { "06" + "f0" + "00000000" + "01" + "07000000" + "46465855" + "02" + "00" + "00" }));
         }
 
         [Test]
@@ -572,7 +572,7 @@ function hear(id, payload) return announce:heard(room.members[id], payload) end
             foreach (string bad in new[] { "''", "'FFX'", "'FFXU'", "'XFFU\\1\\0\\0'", "'FFXU\\0\\0\\0'", "'FFXU\\1\\1\\0'", "'FFXU\\1\\1\\1\\0\\255\\0'", "'FFXU\\1\\0\\4abc'", "'FFXU\\1\\255\\0\\0'" })
                 Assert.That(Lua(lua, "hear(7, " + bad + ") or room.members[7].ffxu ~= nil"), Is.EqualTo("false"), bad);
             Assert.That(Lua(lua, "hear(7, Announce.encode({ 'coop', 'jagd-ü' }, '\\0\\255') .. 'more')"), Is.EqualTo("true"));
-            Assert.That(Lua(lua, "room.members[7].ffxu.version .. tostring(room.members[7].ffxu.features['jagd-ü']) .. #room.members[7].ffxu.data_hash"), Is.EqualTo("1true2"));
+            Assert.That(Lua(lua, "room.members[7].ffxu.version .. tostring(room.members[7].ffxu.features['jagd-ü']) .. #room.members[7].ffxu.data_hash"), Is.EqualTo("2true2"));
             Assert.That(Lua(lua, "room.members[9].ffxu"), Is.EqualTo("nil"));
             Feed(lua, FakeRelay.MemberUpdated(new FakeRelay.Member(7, "Yuna")));
             Assert.That(Lua(lua, "room.members[7].ffxu ~= nil"), Is.EqualTo("true"), "an update keeps the mark");
@@ -729,14 +729,14 @@ function hear(id, payload) return announce:heard(room.members[id], payload) end
         };
 
         private static readonly string ListRooms = "02";
-        /// <summary>This version's announce: "FFXU", version 1, what this FFXU can share (API 61) and no hash (the tests' game
+        /// <summary>This version's announce: "FFXU", version 2, what this FFXU can share (API 61) and no hash (the tests' game
         /// has not read its battle data); sticky, to the others.</summary>
         private static string Announce
         {
             get
             {
-                var b = new List<byte> { 0x46, 0x46, 0x58, 0x55, 1, 6 };
-                foreach (string name in new[] { "coop", "parity1", "parity2", "hash_no_cues", "fiend_seats", "overdrives" })
+                var b = new List<byte> { 0x46, 0x46, 0x58, 0x55, 2, 6 };
+                foreach (string name in new[] { "coop2", "parity1", "parity2", "hash_no_cues", "fiend_seats", "overdrives" })
                 {
                     b.Add((byte)name.Length); b.Add(0);
                     b.AddRange(System.Text.Encoding.ASCII.GetBytes(name));

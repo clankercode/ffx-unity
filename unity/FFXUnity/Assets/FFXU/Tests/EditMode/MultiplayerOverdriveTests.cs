@@ -77,8 +77,9 @@ namespace FFXU.Tests
             return body;
         }
 
-        /// <summary>Whether a player's game makes such a message, as the notes have it: for everything a test makes up.</summary>
-        private static bool Fits(byte[] b)
+        /// <summary>Whether a player's game makes such a message, as the notes have it: for everything a test makes up.
+        /// <paramref name="wide"/>: by FFXU's rule for the reels, else by the desktop mod's (ReelSymbols.Check).</summary>
+        private static bool Fits(byte[] b, bool wide)
         {
             bool Finite(int at) { float f = BitConverter.ToSingle(b, at); return !float.IsNaN(f) && !float.IsInfinity(f); }
             if (b.Length != 22 && b.Length != 302 || b[0] != (b.Length == 22 ? 11 : 12)) return false;
@@ -90,7 +91,9 @@ namespace FFXU.Tests
                 return b[5] is 0 or 2 or 5 && count >= 0 && count <= (b[5] == 5 ? 16 : 1) && Finite(14) && Finite(18);
             }
             var spins = Enumerable.Range(0, 4).Select(i => b.Skip(10 + 3 * i).Take(3).ToArray()).ToList();
-            return b[5] == 4 && Finite(22) && Finite(26) && spins.All(s => s.All(x => x == 0xFF) || s.All(x => x <= 10)) && spins.Any(s => s[0] <= 10);
+            bool stops = wide ? spins.All(s => s.All(x => x == 0xFF) || s.All(x => x <= 10)) && spins.Any(s => s[0] <= 10)
+                : b.Skip(10).Take(12).All(x => x <= 10 || x == 0xFF) && !spins[0].Contains((byte)0xFF);
+            return b[5] == 4 && Finite(22) && Finite(26) && stops;
         }
 
         private static readonly byte[][] NotNumbers =
@@ -104,8 +107,11 @@ namespace FFXU.Tests
         {
             private readonly Script _lua;
             private readonly Table _module;
-            public Codec(string dir)
+            private readonly bool _wide;
+            /// <summary><paramref name="wide"/>: as in a battle of FFXU players alone.</summary>
+            public Codec(string dir, bool wide = false)
             {
+                _wide = wide;
                 _lua = Load(dir, "").Find(Id).Script;
                 _module = _lua.DoString("return require('lib.overdrive')").Table;
             }
@@ -120,7 +126,7 @@ namespace FFXU.Tests
             {
                 string Why(string name)
                 {
-                    var got = Call(name, body);
+                    var got = Call(name, body, DynValue.NewBoolean(_wide));
                     if (got.ToScalar().Type == DataType.Table) return null;
                     Assert.That((got.Type, got.Tuple?.Length, got.ToScalar().IsNil(), got.Tuple?[1].Type), Is.EqualTo((DataType.Tuple, (int?)2, true, (DataType?)DataType.String)), name);
                     Assert.That(got.Tuple[1].String, Is.Not.Empty, name);
@@ -131,11 +137,11 @@ namespace FFXU.Tests
                 return why;
             }
 
-            public void Agrees(byte[] body, string what) => Assert.That(Refusal(body) == null, Is.EqualTo(Fits(body)), what + ": " + FakeRelay.Hex(body));
+            public void Agrees(byte[] body, string what) => Assert.That(Refusal(body) == null, Is.EqualTo(Fits(body, _wide)), what + ": " + FakeRelay.Hex(body));
 
             public byte[] Encode(string name, DynValue message)
             {
-                var got = Call(name, message);
+                var got = Call(name, message, DynValue.NewBoolean(_wide));
                 Assert.That(got.Type, Is.EqualTo(DataType.String), got.ToString());
                 return got.String.Select(c => checked((byte)c)).ToArray();
             }
@@ -169,9 +175,10 @@ namespace FFXU.Tests
         {
             // Attack, Status and Aurochs Reels leave the first three at 0xFF; -1: all four spins ran
             byte[] symbols = reel >= 0 ? Spin(reel, 0, 10, 9) : new byte[] { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 0 };
-            var codec = new Codec(_dir);
+            // (only among FFXU players: the desktop's rule has no reels but Element's)
+            var codec = new Codec(_dir, wide: reel > 0);
             byte[] body = Reel(3, symbols, 17.433332f);
-            var got = codec.Call("decode_reel", DynValue.NewString(FakeRelay.Text(body)));
+            var got = codec.Call("decode_reel", DynValue.NewString(FakeRelay.Text(body)), DynValue.NewBoolean(reel > 0));
             Assert.That(got.Type, Is.EqualTo(DataType.Table), got.ToString());
             var t = got.Table;
             Assert.That((t.Get("battle").Number, t.Get("chr").Number, t.Get("seq").Number, t.Get("time").Number, t.Get("start").Number),
@@ -179,7 +186,7 @@ namespace FFXU.Tests
             Assert.That(t.Get("symbols").Table.Values.Select(v => (byte)v.Number), Is.EqualTo(symbols));
             Assert.That(t.Get("brnd").Table.Values.Select(v => (uint)v.Number), Is.EqualTo(Enumerable.Range(1, 68).Select(i => unchecked(0x9E3779B9u * (uint)i))));
             Assert.That(FakeRelay.Hex(codec.Encode("encode_reel", got)), Is.EqualTo(FakeRelay.Hex(body)));
-            var head = codec.Call("inspect", DynValue.NewString(FakeRelay.Text(body))).Table;
+            var head = codec.Call("inspect", DynValue.NewString(FakeRelay.Text(body)), DynValue.NewBoolean(reel > 0)).Table;
             Assert.That((head.Get("kind").Number, head.Get("chr").Number, head.Get("seq").Number), Is.EqualTo((12.0, 4.0, 3.0)));
         }
 
@@ -191,8 +198,8 @@ namespace FFXU.Tests
             var limit = codec.Lua("return overdrive.encode_limit{ battle = 0x30001, chr = 5, seq = 2, count = 7, x = 1.5, y = 4 }").String;
             Assert.That(FakeRelay.Hex(limit), Is.EqualTo("0b" + "01000300" + "05" + "02000000" + "07000000" + "0000c03f" + "00008040"));
             var reel = codec.Lua("local words = {} for i = 1, 68 do words[i] = i end return overdrive.encode_reel{ battle = 0x30001, chr = 4, seq = 1, "
-                + "symbols = { 255, 255, 255, 6, 6, 5, 255, 255, 255, 255, 255, 255 }, time = 7.5, start = 20, brnd = words }").String;
-            Assert.That(FakeRelay.Hex(reel).Substring(0, 76), Is.EqualTo("0c" + "01000300" + "04" + "01000000" + "ffffff060605ffffffffffff" + "0000f040" + "0000a041" + "01000000" + "02000000"));
+                + "symbols = { 2, 3, 0, 255, 255, 255, 255, 255, 255, 255, 255, 255 }, time = 7.5, start = 20, brnd = words }").String;
+            Assert.That(FakeRelay.Hex(reel).Substring(0, 76), Is.EqualTo("0c" + "01000300" + "04" + "01000000" + "020300ffffffffffffffffff" + "0000f040" + "0000a041" + "01000000" + "02000000"));
             Assert.That((reel.Length, FakeRelay.Hex(reel).Substring(596)), Is.EqualTo((302, "44000000")));
         }
 
@@ -240,10 +247,32 @@ namespace FFXU.Tests
                 Assert.That((codec.Refusal(Limit(x: f, y: f)), codec.Refusal(Reel(time: f, start: f))), Is.EqualTo(((string)null, (string)null)), "" + f);
         }
 
+        /// <summary>
+        /// The desktop mod's rule, to the byte: every symbol is 0 to 10 or 255, and none of the first spin's is 255. What a desktop
+        /// game drops must not count here either, and what it plays must: with a spin half run behind the first, too.
+        /// </summary>
         [Test]
-        public void EachSpinRanWholeOrNotAtAllAndOneOfThemDid()
+        public void WithOtherGamesAReelsFirstSpinRanAndNoSymbolIsMadeUp()
         {
             var codec = new Codec(_dir);
+            for (int k = 0; k < 12; k++)
+                for (int v = 0; v < 256; v++)
+                    Assert.That(codec.Refusal(Reel(symbols: With(Spin(0), k, (byte)v))) == null, Is.EqualTo(v <= 10 || v == 255 && k >= 3), $"{v} at {k}");
+            Assert.That(codec.Refusal(Reel(symbols: Enumerable.Repeat((byte)0xFF, 12).ToArray())), Is.EqualTo("the first spin did not run"));
+            for (int reel = 1; reel < 4; reel++) Assert.That(codec.Refusal(Reel(symbols: Spin(reel))), Is.EqualTo("the first spin did not run"), "reel " + reel);
+            foreach (string live in new[] { "020300", "030200", "020102" }) // (stops the desktop's notes tell of)
+                Assert.That(codec.Refusal(Reel(symbols: FakeRelay.FromHex(live + "ffffffffffffffffff"))), Is.Null, live);
+            const string Unspun = "local words = {} for i = 1, 68 do words[i] = i end return overdrive.encode_reel({ battle = 1, chr = 4, seq = 1, time = 7.5, start = 20, brnd = words, "
+                + "symbols = { 255, 255, 255, 6, 6, 5, 255, 255, 255, 255, 255, 255 } }";
+            Assert.That(codec.Lua(Unspun + ")").Tuple?[1].String, Is.EqualTo("the first spin did not run"), "and none is written");
+            Assert.That(codec.Lua(Unspun + ", true)").Type, Is.EqualTo(DataType.String), "but among FFXU players");
+        }
+
+        /// <summary>Among FFXU players it is what the game itself makes: Attack, Status and Aurochs Reels fill only their own spin.</summary>
+        [Test]
+        public void AmongFfxuPlayersEachSpinRanWholeOrNotAtAllAndOneOfThemDid()
+        {
+            var codec = new Codec(_dir, wide: true);
             Assert.That(codec.Refusal(Reel(symbols: Enumerable.Repeat((byte)0xFF, 12).ToArray())), Is.Not.Null, "no spin ran: a game that takes it crashes");
             for (int reel = 0; reel < 4; reel++)
             {
@@ -260,9 +289,9 @@ namespace FFXU.Tests
         }
 
         [Test]
-        public void NoiseIsReadAsTheNotesSayOrRefusedAndNeverRaises()
+        public void NoiseIsReadAsTheNotesSayOrRefusedAndNeverRaises([Values(false, true)] bool wide)
         {
-            var codec = new Codec(_dir);
+            var codec = new Codec(_dir, wide);
             var random = new System.Random(64);
             int good = 0;
             for (int i = 0; i < 8000; i++)
@@ -276,7 +305,7 @@ namespace FFXU.Tests
                     default: body = With(Reel(symbols: Spin(random.Next(4))), random.Next(30), (byte)random.Next(256)); break;
                 }
                 codec.Agrees(body, "noise " + i);
-                if (Fits(body)) good++;
+                if (Fits(body, wide)) good++;
             }
             Assert.That(good, Is.InRange(1000, 7000), "both sorts were there");
         }
@@ -328,7 +357,7 @@ namespace FFXU.Tests
             foreach (string bad in new[] { "m.count = 17", "m.count = -1", "m.count = 1.5", "m.count = nil", "m.chr = 0", "m.chr = 2", "m.chr = 4", "m.x = nil", "m.x = '1'", "m.x = 0/0",
                          "m.x = 1/0", "m.y = -1/0", "m.y = 1e300" })
                 Assert.That(Why("limit", bad), Is.Not.Null.And.Not.Empty, bad);
-            foreach (string bad in new[] { "m.symbols = nil", "m.symbols[1] = 255", "m.symbols[3] = 11", "m.symbols[4] = 1", "m.symbols[12] = 254", "m.symbols[12] = nil", "m.symbols[13] = 255",
+            foreach (string bad in new[] { "m.symbols = nil", "m.symbols[1] = 255", "m.symbols[3] = 11", "m.symbols[4] = 11", "m.symbols[12] = 254", "m.symbols[12] = nil", "m.symbols[13] = 255",
                          "m.symbols[1] = 'x'", "m.symbols[1] = 0.5", "for i = 1, 3 do m.symbols[i] = 255 end", "m.time = 0/0", "m.start = 1/0", "m.start = nil", "m.brnd = nil", "m.brnd[68] = nil",
                          "m.brnd[69] = 1", "m.brnd[1] = -1", "m.brnd[1] = 2^32", "m.brnd[34] = 'x'", "m.chr = 5" })
                 Assert.That(Why("reel", bad), Is.Not.Null.And.Not.Empty, bad);
@@ -503,7 +532,7 @@ namespace FFXU.Tests
                 Call("apply_result", 32, a =>
                 {
                     byte[] body = a[0].String.Select(c => checked((byte)c)).ToArray();
-                    string why = !Held ? "this mod does not hold the overdrives" : !Fits(body) ? "no overdrive gives that"
+                    string why = !Held ? "this mod does not hold the overdrives" : !Fits(body, wide: true) ? "no overdrive gives that"
                         : !Running || _named is not { } n || n.Native != Battles || n.Room != BitConverter.ToUInt32(body, 1) ? "that battle is not shared here" : Inject(body);
                     Applied.Add((FakeRelay.Hex(body), why));
                     return Answer(why);
@@ -566,7 +595,7 @@ namespace FFXU.Tests
                 t.Set("y", DynValue.NewNumber(BitConverter.ToSingle(e.Raw, e.Chr == 4 ? 26 : 18)));
                 t.Set("send", DynValue.NewBoolean(send));
                 if (send && room is { } number)
-                    if (Fits(e.Body(number))) t.Set("body", DynValue.NewString(FakeRelay.Text(e.Body(number))));
+                    if (Fits(e.Body(number), wide: true)) t.Set("body", DynValue.NewString(FakeRelay.Text(e.Body(number))));
                     else t.Set("why", DynValue.NewString("no overdrive gives that"));
                 return t;
             }
@@ -638,8 +667,11 @@ namespace FFXU.Tests
 
             private static (bool, string) Answer(DynValue v) => (v.ToScalar().CastToBool(), v.Type == DataType.Tuple && v.Tuple.Length > 1 ? v.Tuple[1].String : null);
 
+            /// <summary>Everybody in its battles plays FFXU, as lib/battle.lua says it. Else a desktop game is in them.</summary>
+            public bool Alike = true;
+
             public (bool Ok, string Why) Start(uint[] owners, uint host, bool turns = false, uint battle = Battle) =>
-                Answer(Call("on_battle_start", DynValue.NewNumber(battle), DynValue.NewNumber(Id), Seats(owners), DynValue.NewBoolean(turns), DynValue.NewNumber(host)));
+                Answer(Call("on_battle_start", DynValue.NewNumber(battle), DynValue.NewNumber(Id), Seats(owners), DynValue.NewBoolean(turns), DynValue.NewNumber(host), DynValue.NewBoolean(Alike)));
             /// <summary>A battle begins, as the mod says it: a guest before its game begins it, a host that stood by after.</summary>
             public (bool Ok, string Why) Begin(uint[] owners, uint host, bool turns = false, uint battle = Battle)
             {
@@ -1036,6 +1068,18 @@ namespace FFXU.Tests
             Assert.That(g.Native.Applied, Is.EqualTo(counts && !turns ? new[] { (FakeRelay.Hex(body), (string)null) } : new (string, string)[0]));
             // the character's own player is still heard
             Assert.That(g.Wire(Seven, Limit(0)).Ok, Is.EqualTo(!(counts && chr == 0) || turns));
+        }
+
+        /// <summary>A desktop game in the battle: a result it drops counts here neither, whoever sent it, and is not sent.</summary>
+        [Test]
+        public void WithADesktopGameInTheBattleReelsWhoseFirstSpinDidNotRunCountNowhere([Values(false, true)] bool alike)
+        {
+            var g = new Game(_dir, Ours) { Alike = alike };
+            Assert.That(g.Begin(Seats(), Host).Ok, Is.True);
+            var (ok, why) = g.Wire(Twelve, Reel(symbols: Spin(1)));
+            Assert.That((ok, why), Is.EqualTo(alike ? (true, null) : (false, "the first spin did not run")));
+            Assert.That(g.Native.Applied.Count, Is.EqualTo(alike ? 1 : 0));
+            if (!alike) Assert.That(g.Wire(Twelve, Reel(symbols: Spin(0))).Ok, Is.True, "a real one of Element Reels still does");
         }
 
         /// <summary>

@@ -23,9 +23,23 @@ local MOST_F32 = 3.4028234663852886e38
 
 local function whole(v, least, most) return type(v) == "number" and v >= least and v <= most and v % 1 == 0 end
 
--- Why no reels stop like this, or nil. Three symbols for each kind of reels (Element, Attack, Status, Aurochs), all of them
--- or none: 0xFF is a spin that did not run. One did, or the game that takes the result crashes on it.
-local function spins(symbols)
+-- Why no reels stop like this, or nil. Three symbols for each kind of reels (Element, Attack, Status, Aurochs): 0xFF is a spin
+-- that did not run.
+--
+-- The rule is the desktop mod's, byte for byte, since a result that one game plays and another drops splits the battle: each
+-- symbol is one a reel has or 0xFF, and none of the first three is 0xFF (all twelve crashed the game that took them).
+-- wide: every game in the battle is FFXU. Then it is what the game itself makes. Attack, Status and Aurochs Reels fill only
+-- the spin of their own number and leave the first at 0xFF: the desktop's rule drops all of those, and FFXU's players would
+-- lose three of Wakka's four Overdrives by it. A spin ran whole or not at all then, and one of them did.
+local function spins(symbols, wide)
+  if not wide then
+    for i = 1, SYMBOLS do
+      local s = symbols[i]
+      if s > LAST_SYMBOL and s ~= NO_SYMBOL then return "a spin has symbols no reel has" end
+      if i <= 3 and s == NO_SYMBOL then return "the first spin did not run" end
+    end
+    return nil
+  end
   local ran = false
   for i = 1, SYMBOLS, 3 do
     local a, b, c = symbols[i], symbols[i + 1], symbols[i + 2]
@@ -40,8 +54,8 @@ end
 -- Whose result a body is: its kind, battle, chr and seq, and a Reel's symbols; or nil and why no player's game makes it. All
 -- of it is checked, and it never raises, whatever a stranger sent. (The bytes are looked at as characters, since a call for
 -- every field takes four times the work. A float whose exponent is all ones, its last byte 0x7F or 0xFF and the top bit of
--- the one before, is infinite or no number.)
-local function check(body)
+-- the one before, is infinite or no number.) wide: as for spins().
+local function check(body, wide)
   if type(body) ~= "string" then return nil, "it is no message" end
   local size = #body
   if size ~= LIMIT_BYTES and size ~= REEL_BYTES then return nil, "it has " .. size .. " bytes" end
@@ -59,7 +73,7 @@ local function check(body)
   else
     if chr ~= WAKKA then return nil, "character " .. chr .. " has no reels" end
     b = { body:unicode(11, 30) }
-    local why = spins(b)
+    local why = spins(b, wide)
     if why then return nil, why end
     x2, x3, y2, y3 = b[15], b[16], b[19], b[20]
   end
@@ -67,16 +81,17 @@ local function check(body)
   return kind, b0 + b1 * 0x100 + b2 * 0x10000 + b3 * 0x1000000, chr, seq, b
 end
 
--- What a body says of itself, { kind, battle, chr, seq }, or nil and why it is no Limit and no Reel.
-function overdrive.inspect(body)
-  local kind, battle, chr, seq = check(body)
+-- What a body says of itself, { kind, battle, chr, seq }, or nil and why it is no Limit and no Reel. wide, here and below: as
+-- for spins(), nil for the rule all games have.
+function overdrive.inspect(body, wide)
+  local kind, battle, chr, seq = check(body, wide)
   if not kind then return nil, battle end
   return { kind = kind, battle = battle, chr = chr, seq = seq }
 end
 
 -- A reader of a body of this kind that is past its head, and the head; or nil and why.
-local function open(body, wanted, name)
-  local head, why = overdrive.inspect(body)
+local function open(body, wanted, name, wide)
+  local head, why = overdrive.inspect(body, wide)
   if not head then return nil, why end
   if head.kind ~= wanted then return nil, "it is no " .. name end
   local r = bytes.reader(body)
@@ -94,8 +109,8 @@ function overdrive.decode_limit(body)
 end
 
 -- { battle, chr = 4, seq, symbols, time, start, brnd }, or nil and why.
-function overdrive.decode_reel(body)
-  local r, m = open(body, REEL, "reel")
+function overdrive.decode_reel(body, wide)
+  local r, m = open(body, REEL, "reel", wide)
   if not r then return nil, m end
   m.symbols, m.brnd = {}, {}
   for i = 1, SYMBOLS do m.symbols[i] = r:u8() end
@@ -132,10 +147,10 @@ local function list_ok(list, count, most)
 end
 
 -- The body of what decode_reel gives, or nil and why no reels give that.
-function overdrive.encode_reel(m)
+function overdrive.encode_reel(m, wide)
   if type(m) ~= "table" or m.chr ~= WAKKA then return nil, "chr is not 4" end
   if not list_ok(m.symbols, SYMBOLS, 0xFF) then return nil, "symbols are not " .. SYMBOLS .. " bytes" end
-  local bad = spins(m.symbols)
+  local bad = spins(m.symbols, wide)
   if bad then return nil, bad end
   if not time_ok(m.time) or not time_ok(m.start) then return nil, "time and start are not two numbers" end
   if not list_ok(m.brnd, WORDS, 0xFFFFFFFF) then return nil, "brnd is not " .. WORDS .. " u32" end
@@ -392,17 +407,17 @@ function overdrive:standby(on)
   return true
 end
 
--- A shared battle: its number, our player's id, the seats, whether the party's turns go round the players, and the host's
--- id. A guest says so before its game begins the battle (again at each try), a host as soon as it has begun. Answers true,
+-- A shared battle: its number, our player's id, the seats, whether the party's turns go round the players, the host's id, and
+-- whether every game in it is FFXU (spins()' `wide`). A guest says so before its game begins the battle (again at each try), a host as soon as it has begun. Answers true,
 -- or false and why the Overdrives are not shared; the battle may go on all the same.
-function overdrive:on_battle_start(battle, me, seats, take_turns, host)
+function overdrive:on_battle_start(battle, me, seats, take_turns, host, wide)
   local held, new = true, false -- were they held before this? Only since a moment ago?
   if self.battle ~= battle then
     self:drain(ALL_EVENTS)
     held, new = self.held, self.left > 0
     self:forget()
   elseif self.off and host == me then return false, self.off end -- (it runs already: too late for this one)
-  self.battle, self.me, self.take_turns, self.off = battle, me, take_turns == true, nil
+  self.battle, self.me, self.take_turns, self.off, self.wide = battle, me, take_turns == true, nil, wide == true
   self.mark = bytes.writer():u32(battle):str()
   seat(self, seats, host)
   local ok, why = ask(self, self:local_actors(), battle)
@@ -493,7 +508,7 @@ local function judge(self, m)
   if seq <= self.done[chr] or last and not spun or spun and seen(spun, body) then
     return false, "that Overdrive has its result"
   end
-  local kind, why, _, _, symbols = check(body)
+  local kind, why, _, _, symbols = check(body, self.wide)
   if not kind then
     local flaws = (self.flaws[m.from] or 0) + 1
     self.flaws[m.from], self.spent = flaws, true
@@ -503,7 +518,7 @@ local function judge(self, m)
   if symbols then
     spun = spun or {}
     self.spun[at] = spun
-    for i = 1, 4 do if symbols[3 * i] ~= NO_SYMBOL then spun[i] = true end end
+    for i = 1, 4 do if symbols[3 * i - 2] ~= NO_SYMBOL then spun[i] = true end end -- (as seen() asks)
   end
   local up = self.waiting_for_overdrive
   if up and up.remote and up.chr == chr and self.opened[chr] == seq and (not self.take_turns or at == self:place(chr, seq)
@@ -612,7 +627,7 @@ function event.overdrive_result(self, e)
   if e.send and theirs then
     self.log("an Overdrive of character " .. chr .. " had another player's result already: ours is not sent")
   elseif e.send then
-    local kind, battle, whose, which = check(e.body)
+    local kind, battle, whose, which = check(e.body, self.wide)
     if not kind or battle ~= self.battle or whose ~= chr or which ~= seq then
       local why = e.why or not kind and battle or "it is another's"
       self.log("our result for an Overdrive of character " .. chr .. " cannot be sent: " .. tostring(why))

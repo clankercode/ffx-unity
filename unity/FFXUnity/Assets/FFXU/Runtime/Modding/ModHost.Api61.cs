@@ -473,6 +473,7 @@ namespace FFXU.Modding
                     Text("result", e.Text);
                     Number("turn", e.Turn);
                     Number("hash", e.Hash);
+                    Number("save_hash", e.SaveHash);
                     break;
                 case "restored":
                     Text("exit", e.Text);

@@ -54,6 +54,8 @@ namespace FFXU.Modding
     {
         public string Kind = "", Text = "";
         public uint Battle, Label, Rules, Turn, Actor, Point, Hash;
+        /// <summary>Of the save the battle left, 0 for none (<c>ended</c>).</summary>
+        public uint SaveHash;
         public int FirstStrike, Gil;
         /// <summary>A command's bytes (<c>local</c>).</summary>
         public byte[] Block;
@@ -79,9 +81,11 @@ namespace FFXU.Modding
         public const uint TurnsAhead = 64;
         /// <summary>The events that wait for a mod that does not poll.</summary>
         public const int MostEvents = 1024;
-        /// <summary>How long a loaded battle waits for Go before it is played alone. The mod's own limit is shorter; this one
-        /// is for a mod that forgot.</summary>
-        public const double BarrierSeconds = 60;
+        /// <summary>How long a battle waits for Go before it is played alone, counted from its start (a guest's: from when it was
+        /// handed over). For a mod that forgot. The protocol has 120 s, which the mod counts itself, and it tells the others; its
+        /// clock stands still for up to 60 s for each player whose link is quiet, and while the host changes (lib/turns.lua). So
+        /// this one has to be well behind it: 300 s leave room for two quiet players, and a minute more.</summary>
+        public const double BarrierSeconds = 300;
         private const double RetrySeconds = 0.25;
         private const int Members = 7;
         internal const string NoBattle = "no shared battle runs", NotArmed = "nothing is armed", NoGame = "the game is not running",
@@ -96,7 +100,7 @@ namespace FFXU.Modding
         private uint _native, _digest;
         // a guest's start on its way
         private BattleStart _start;
-        private double _deadline, _next, _loadedAt;
+        private double _deadline, _next, _startedAt;
         private bool _asked, _lent, _driven, _go;
         private string _why;
         /// <summary>The borrows asked for and not answered yet, each by its battle's number: an answer is the oldest one's.
@@ -235,7 +239,7 @@ namespace FFXU.Modding
             _digest = SeedDigest(s);
             _asked = _lent = _driven = _go = false;
             _why = null;
-            _next = now;
+            _next = _startedAt = now;
             _deadline = now + StartSeconds;
             (Battle, Turn, Actor, Hash) = (s.Battle, 0, 0, 0);
             Phase = Phases.Asked;
@@ -442,7 +446,7 @@ namespace FFXU.Modding
             if (Role == Roles.None) return;
             if (Phase == Phases.Asked) Ask(game, now);
             ReadTap(game, now);
-            if (Phase == Phases.Loaded && !_go && now >= _loadedAt + BarrierSeconds) Drop(game, "nobody let the battle begin");
+            if (Phase == Phases.Loaded && !_go && now >= _startedAt + BarrierSeconds) Drop(game, "nobody let the battle begin");
             if (_events.Count >= MostEvents) End(game, "the mod does not read its events");
         }
 
@@ -584,6 +588,7 @@ namespace FFXU.Modding
                 (Turn, Actor, Hash) = (0, 0, 0);
                 uint rules = Role == Roles.Guest ? _start.Rules : game.TryStart(out var from, null) ? from.Rules : Rules;
                 _start = null;
+                if (Role == Roles.Host) _startedAt = now;
                 Push(new SharedBattleEvent { Kind = "starting", Battle = Battle, Label = e.A, FirstStrike = (int)e.B, Rules = rules });
                 return;
             }
@@ -592,7 +597,6 @@ namespace FFXU.Modding
             {
                 case TapEvent.Ready:
                     Phase = Phases.Loaded;
-                    _loadedAt = now;
                     Push(new SharedBattleEvent { Kind = "loaded", Battle = Battle });
                     break;
                 case TapEvent.Began:
@@ -629,7 +633,7 @@ namespace FFXU.Modding
                 case TapEvent.End:
                     // not one the game threw away (another battle started over it, say): the borrow is not done with
                     _over = _held && (e.A == TapEvent.Victory || e.A == TapEvent.Escape || e.A == TapEvent.Defeat);
-                    Over(ResultName(e.A));
+                    Over(ResultName(e.A), e.MenuPoint);
                     break;
                 case TapEvent.Abandoned:
                     Over("left");
@@ -637,9 +641,9 @@ namespace FFXU.Modding
             }
         }
 
-        private void Over(string result)
+        private void Over(string result, uint saveHash = 0)
         {
-            Push(new SharedBattleEvent { Kind = "ended", Battle = Battle, Text = result, Turn = Turn, Hash = Hash });
+            Push(new SharedBattleEvent { Kind = "ended", Battle = Battle, Text = result, Turn = Turn, Hash = Hash, SaveHash = saveHash });
             Clear(Phases.Armed);
         }
 

@@ -357,11 +357,13 @@ fn play_turns(folder: &Path) {
         }
     }
     assert!(p.auto_battle(), "auto-battle never came on");
-    let (mut last, mut turns, mut queued) = (p.status(), Vec::new(), Vec::new());
+    let (mut last, mut turns, mut queued, mut save) = (p.status(), Vec::new(), Vec::new(), Vec::new());
     for _ in 0..9000 {
         p.step();
         let s = p.status();
         if s.running == 0 {
+            // parked in the update it ended in: the results have paid nothing yet
+            save = p.memory(SAVE_BLOCK, BLOCK);
             break;
         }
         if s.turn == last.turn {
@@ -397,8 +399,12 @@ fn play_turns(folder: &Path) {
     let end = events[events.len() - 1];
     eprintln!("menu points: {menus:?}; end {end:?}");
     assert_eq!(events.iter().filter(|e| e.kind == END).count(), 1, "one end");
-    assert_eq!((end.kind, end.turn, end.point), (END, told.len() as u32, 0));
+    assert_eq!((end.kind, end.turn), (END, told.len() as u32));
     assert!((1..=3).contains(&end.a), "won, fled or fell, as the game told it: {end:?}");
+    // the protocol's End hash, of the live save but for its clock; a game over (c) has none
+    let hashed = save[..0xbc].iter().chain(&save[0xc0..0x3d0c]);
+    let hash = hashed.fold(0x811c_9dc5u32, |h, &b| (h ^ u32::from(b)).wrapping_mul(0x0100_0193));
+    assert_eq!(end.point, if end.c == 1 { 0 } else { hash }, "the save hash: {end:?}");
     p.stop();
 }
 

@@ -226,6 +226,22 @@ fn hash_tail(h: u32, rules: u8, tail: Tail) -> u32 {
     h
 }
 
+/// What the hash of a battle's end covers of the save block: all before the config word, but for the play time (`+0xbc`,
+/// u32), which runs by each game's own clock.
+const SAVE_HASHED: [std::ops::Range<u32>; 2] = [0..0xbc, 0xc0..0x3d0c];
+
+/// The protocol's End hash (lane mp-coop-rules-parity): FNV-1a over [`SAVE_HASHED`] of the live save block, once the field
+/// has it back and before the results screen pays anything out. Two games that played the same battle have the same one.
+fn save_hash(mem: &impl ffx_bridge::Mem) -> u32 {
+    let mut block = [0u8; SAVE_HASHED[1].end as usize];
+    mem.read_bytes(SAVE_BLOCK, &mut block);
+    hash_save(&block)
+}
+
+fn hash_save(block: &[u8]) -> u32 {
+    SAVE_HASHED.iter().fold(FNV_OFFSET, |h, r| fnv1a(h, &block[r.start as usize..r.end as usize]))
+}
+
 /// The per-turn state hash over a whole table of actor records (`docs/multiplayer-battle-tap.md`).
 #[cfg(test)]
 fn state_hash(records: &[u8], rules: u8, tail: Tail) -> u32 {
@@ -317,7 +333,7 @@ pub struct Event {
     pub a: u32,
     pub b: u32,
     pub c: u32,
-    /// Lane B606: a menu point's number, for the kinds that have one; else 0.
+    /// Lane B606: a menu point's number, for the kinds that have one. An END's: [`save_hash`], 0 for none. Else 0.
     pub point: u32,
 }
 
@@ -511,7 +527,7 @@ impl Recorder {
             }),
             _ => serde_json::json!({
                 "kind": "end", "battle": battle, "update": update, "turn": turn, "result": a,
-                "end_kind": b, "game_over": c != 0,
+                "end_kind": b, "game_over": c != 0, "save_hash": (point != 0).then(|| format!("{point:08x}")),
             }),
         };
         line.to_string() + "\n"
@@ -621,10 +637,11 @@ impl State {
         }
     }
 
-    /// The running tapped battle is over.
-    fn end(&mut self, update: u32, result: u32, raw_kind: u32, game_over: u32) {
+    /// The running tapped battle is over. `save`: [`save_hash`], or 0 when no save is to be compared.
+    fn end(&mut self, update: u32, result: u32, raw_kind: u32, game_over: u32, save: u32) {
         if std::mem::take(&mut self.running) {
-            self.event(EVENT_END, update, [result, raw_kind, game_over]);
+            let save = if result == RESULT_ABORTED { 0 } else { save };
+            self.event_at(EVENT_END, update, [result, raw_kind, game_over], save);
         }
     }
 }
@@ -669,7 +686,7 @@ pub fn disarm() {
         ARMED.store(false, Ordering::Release);
         s.generation += 1;
         let update = s.turn.update.max(s.start.update);
-        s.end(update, RESULT_UNKNOWN, 0, 0);
+        s.end(update, RESULT_UNKNOWN, 0, 0, 0);
     });
     drive::disarmed();
 }
@@ -816,7 +833,7 @@ fn on_battle_exe(e: &mut Exec, args: &Args, next: Next) -> Ret {
     let not_here = ai_stream::rule_without_stream();
     tell(|s| {
         // the game freed a battle still running to start this one
-        s.end(start.update, RESULT_ABORTED, 0, 0);
+        s.end(start.update, RESULT_ABORTED, 0, 0, 0);
         // armed or disarmed by another thread while the game's function ran: this battle had begun already
         if s.generation != generation {
             return;
@@ -875,27 +892,38 @@ fn on_set_btl_active_chr(e: &mut Exec, args: &Args, next: Next) -> Ret {
 }
 
 fn on_battle_end_callback(e: &mut Exec, args: &Args, next: Next) -> Ret {
-    if ARMED.load(Ordering::Acquire) && e.is_main() {
-        // read before the field takes over
-        let mem = e.mem();
-        let (forced, kind) = (END_FORCED.get(&mem), END_KIND.get(&mem));
-        let how = args.arg(Conv::Cdecl, 3) as i8;
-        let raw = if forced != 0 { u32::from(forced) } else { u32::from(kind.max(how).max(0) as u8) };
-        let over = u32::from(END_GAME_OVER.get(&mem) != 0);
-        let update = e.shared().clock.frame();
+    if !ARMED.load(Ordering::Acquire) || !e.is_main() {
+        return next.call(e, args);
+    }
+    // read before the field takes over
+    let mem = e.mem();
+    let (forced, kind) = (END_FORCED.get(&mem), END_KIND.get(&mem));
+    let how = args.arg(Conv::Cdecl, 3) as i8;
+    let raw = if forced != 0 { u32::from(forced) } else { u32::from(kind.max(how).max(0) as u8) };
+    let over = u32::from(END_GAME_OVER.get(&mem) != 0);
+    let update = e.shared().clock.frame();
+    let end = |save| {
         tell(|s| {
             let result = if s.abandoned { RESULT_ABORTED } else { result_of(forced, kind.max(how)) };
-            s.end(update, result, raw, over);
+            s.end(update, result, raw, over, save);
         });
+    };
+    if over != 0 {
+        // the game's function goes to the title, where no save is left to compare (a guest's own is back by then)
+        end(0);
+        return next.call(e, args);
     }
-    next.call(e, args)
+    // the game's function writes how it ended into the save, and that is hashed too
+    let ret = next.call(e, args);
+    end(save_hash(&e.mem()));
+    ret
 }
 
 /// The frame boundary: a tapped battle the game freed without its end callback.
 fn on_animate(e: &mut Exec, args: &Args, next: Next) -> Ret {
     if ARMED.load(Ordering::Acquire) && e.is_main() && STATUS.get(&e.mem()) == 0 {
         let update = e.shared().clock.frame();
-        tell(|s| s.end(update, RESULT_ABORTED, 0, 0));
+        tell(|s| s.end(update, RESULT_ABORTED, 0, 0, 0));
     }
     next.call(e, args)
 }
@@ -1199,6 +1227,63 @@ mod tests {
         assert_eq!(told(19), [(EVENT_END, 5, 1, [RESULT_UNKNOWN, 0, 0])]);
     }
 
+    /// The newest event's save hash.
+    fn told_save() -> u32 {
+        let mut out = vec![Event::default(); 64];
+        let (n, _) = events_into(0, &mut out);
+        assert_eq!(out[n - 1].kind, EVENT_END);
+        out[n - 1].point
+    }
+
+    #[test]
+    fn the_end_hash_covers_the_save_before_the_config_but_not_its_clock() {
+        let mut block: Vec<u8> = (0..SAVE_BLOCK_LEN).map(|k| (k * 31 % 251) as u8).collect();
+        // the desktop's rule, spelled out: [0, 0xbc) and [0xc0, 0x3d0c) in one go
+        let want = fnv1a(FNV_OFFSET, &[&block[..0xbc], &block[0xc0..0x3d0c]].concat());
+        assert_eq!(hash_save(&block), want);
+        for (at, counts) in [(0, true), (0xbb, true), (0xbc, false), (0xbf, false), (0xc0, true), (0xd0, true),
+            (0x3d0b, true), (0x3d0c, false), (0x3d48, false), (0x68bf, false)]
+        {
+            block[at] ^= 1;
+            assert_eq!(hash_save(&block) != want, counts, "{at:#x}");
+            block[at] ^= 1;
+        }
+    }
+
+    #[test]
+    fn an_end_tells_the_save_the_battle_left_and_a_game_over_none() {
+        let _one = fresh();
+        let mut e = game();
+        assert!(arm(0));
+        for k in 0..SAVE_BLOCK_LEN as u32 {
+            e.mem().write(SAVE_BLOCK + k, (k * 7 % 253) as u8);
+        }
+        let end = |e: &mut Exec, how: u8, over: u8| {
+            e.call_cdecl(BATTLE_EXE, &[0, 0, 0, 0]).unwrap();
+            END_FORCED.set(&mut e.mem(), how);
+            END_KIND.set(&mut e.mem(), how as i8);
+            END_GAME_OVER.set(&mut e.mem(), over);
+            e.call_cdecl(BATTLE_END_CALLBACK, &[1, 0, 0, how.into()]).unwrap();
+            told_save()
+        };
+        let live = |e: &Exec| {
+            let mut block = vec![0u8; SAVE_BLOCK_LEN];
+            e.mem().read_bytes(SAVE_BLOCK, &mut block);
+            assert_eq!(block[0xd0], 2, "the game's function wrote how it ended first");
+            hash_save(&block)
+        };
+        let won = end(&mut e, 2, 0);
+        assert_eq!(won, live(&e));
+        // another game's clock is another one
+        e.mem().write(SAVE_BLOCK + 0xbc, 0x1234_5678u32);
+        assert_eq!(end(&mut e, 2, 0), won);
+        // a battle the story wants lost has a save to go on with; a Game Over has not
+        let lost = end(&mut e, 1, 0);
+        assert!(lost != 0 && lost != won);
+        assert_eq!(end(&mut e, 1, 1), 0);
+        assert_eq!(end(&mut e, 6, 0), 0, "a soft reset is no end the others have");
+    }
+
     /// 31 records: a pattern in slots 0, 1, 2 and 30, of which 1 holds no actor.
     fn records() -> Vec<u8> {
         let mut t = vec![0u8; RECORD * SLOTS as usize];
@@ -1397,7 +1482,10 @@ mod tests {
         );
         for (at, name, port) in [
             (SET_BTL_ACTIVE_CHR, "test_set_btl_active_chr", game_set_btl_active_chr as fn(&mut Exec, &Args) -> Ret),
-            (BATTLE_END_CALLBACK, "test_battle_end_callback", |_, _| Ret::eax(1)),
+            (BATTLE_END_CALLBACK, "test_battle_end_callback", |e, args| {
+                e.mem().write(SAVE_BLOCK + 0xd0, args.arg(Conv::Cdecl, 3) as u8);
+                Ret::eax(1)
+            }),
             (crate::hidden::ANIMATE, "test_animate", |_, _| Ret::eax(0)),
         ] {
             table.register(at, Entry { name, conv: Conv::Cdecl, words: 4, port: Port::Exec(port) });

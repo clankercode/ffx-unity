@@ -139,7 +139,7 @@ namespace FFXU.Tests
             _game.Over();
             Tick();
             var over = Taken().Single();
-            Assert.That((over.Kind, over.Text, over.Turn, over.Hash), Is.EqualTo(("ended", "victory", 1u, 0xABu)));
+            Assert.That((over.Kind, over.Text, over.Turn, over.Hash, over.SaveHash), Is.EqualTo(("ended", "victory", 1u, 0xABu, 0x9BB2809Fu)), "the last turn's hash, and the save's");
             Assert.That(_battle.Phase, Is.EqualTo(SharedBattle.Phases.Armed), "armed for the next one");
             Assert.That(_game.Calls, Has.None.EqualTo("borrow").And.None.EqualTo("return"), "a host plays on its own save");
         }
@@ -521,11 +521,24 @@ namespace FFXU.Tests
             _battle.Tick(null, ++_now);
         }
 
+        /// <summary>For a mod that forgot: from the Start on, and not from when this game had loaded.</summary>
         [Test]
-        public void ABattleNobodyLetsBeginIsPlayedAlone()
+        public void ABattleNobodyLetsBeginIsPlayedAlone([Values(false, true)] bool host)
         {
-            GuestTo(SharedBattle.Phases.Loaded);
-            Tick(SharedBattle.BarrierSeconds - 1);
+            Assert.That(SharedBattle.BarrierSeconds, Is.EqualTo(300), "well behind the mod's own 120 s, whose clock leaves out up to 60 s for each quiet player");
+            double start = _now;
+            if (host)
+            {
+                Assert.That(_battle.Arm(_game, SharedBattle.Roles.Host, 0), Is.Null);
+                Assert.That(_battle.Seat(_game, Seats(true)), Is.Null);
+                _game.OwnBattle();
+                Tick();
+                start = _now;
+            }
+            else GuestTo(SharedBattle.Phases.Loading);
+            Tick(25); // (a slow load)
+            _game.Loaded();
+            Tick(299 - (_now - start));
             Assert.That(_battle.Phase, Is.EqualTo(SharedBattle.Phases.Loaded));
             Tick(2);
             Assert.That(Taken().Last().Text, Is.EqualTo("nobody let the battle begin"));

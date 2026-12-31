@@ -3854,10 +3854,13 @@ Every event has `kind` and `battle` (0 while a host has not numbered it).
 | `menu` | `turn`, `actor`, `point`, `seat` | that turn needs a command, from who has the `seat` |
 | `local` | `turn`, `actor`, `point`, `block`, `gil` | this player chose in the game's menu. Send it to the others |
 | `unfit` | `turn`, `actor`, `point`, `why` | the command given for that menu point is none the actor could have been given then. It was not used: the game chose, in every game alike. Nothing is to be sent |
-| `ended` | `result` (`victory`, `escape`, `defeat`, `aborted`, `left`, `unknown`), `turn`, `hash` | the battle is over |
+| `ended` | `result` (`victory`, `escape`, `defeat`, `aborted`, `left`, `unknown`), `turn`, `hash` (the last turn's), `save_hash` | the battle is over. `save_hash` is for the protocol's End: of the save as the battle left it, before the results pay, without the play time; 0 where there is none to compare (a game over, `aborted`, `left`, `unknown`) |
 | `restored` | `exit`, `spoils` (`gil`, `items[id]`, `ap[character]`) | a guest's own save is back, with what it won |
 | `fault` | `why` | the battle is shared no more. The player was told |
 | `refused` | `why` | the battle `begin` had answered `true` for did not begin after all |
+
+`save_hash` came during [API 72](#api-version-72), after progress build 303, and mods of every version get it. An older
+FFXU leaves it out (nil), API 72 or not: take `e.save_hash or 0`.
 
 A `local` seat for a monster gives a `menu` event and no window, as the game has none for monsters: draw one from
 `bs.fiend`, then give the block to `bs.command` with `{ own = true }` and send it.
@@ -3891,7 +3894,8 @@ and puts it back whole after the battle, with the gil, the items and the AP of a
 - **The sharing ends**, every seat is the game's again and the player plays the battle on alone, when the mod stops, fails
   or is reloaded; when its link closes or comes back as another session (a connection that resumes ends nothing); when
   **Allow network mods** is turned off; when the player picks Esc › Quit… › **Leave the shared battle**; when the mod has
-  not said `go` 60 s after `loaded`; when it leaves 1,024 events unread.
+  not said `go` 300 s after the start (`apply_start`, a host's `starting`; a mod gives up itself, at the protocol's 120 s);
+  when it leaves 1,024 events unread.
 - **A win stays won.** When the sharing ends after the battle, with its results still open, or the host's next Start comes
   then, the player's own save is back once they are closed, with what the battle brought. That Start is tried for 12 s, like
   any other.
@@ -3999,8 +4003,8 @@ ffxu.on("frame", function()           -- not "update", which waits while a room 
 end)
 ```
 
-A real mod also checks who a message is `from`, puts a limit on every wait (the protocol's are 12 s for a start, 60 s for
-the loads and the player's own time for a turn, after which `bs.plain` goes to all), and compares the hash the other game
+A real mod also checks who a message is `from`, puts a limit on every wait (the protocol's are 12 s for a start, 120 s from
+it for `go` and the player's own time for a turn, after which `bs.plain` goes to all), and compares the hash the other game
 sent first too.
 
 ## API version 62

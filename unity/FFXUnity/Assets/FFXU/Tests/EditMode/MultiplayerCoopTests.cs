@@ -207,28 +207,28 @@ namespace FFXU.Tests
         {
             var lua = Libraries("Proto = require('lib.battle_proto') Announce = require('lib.ffxu_announce')");
             string Said() => FakeRelay.Hex(lua.DoString("return Announce.encode(Announce.FEATURES, Announce.DATA_HASH)").String);
-            Assert.That(Said(), Is.EqualTo("46465855" + "01" + "00" + "00"), "no battle_sync: no feature, no hash");
+            Assert.That(Said(), Is.EqualTo("46465855" + "02" + "00" + "00"), "no battle_sync: no feature, no hash");
             Assert.That(Lua(lua, "Announce.plays(1, 4)"), Is.EqualTo("false"));
             lua.DoString("Proto.advertise(Announce, " + Able + ")");
-            var names = new[] { "coop", "parity1", "parity2", "hash_no_cues" };
+            var names = new[] { "coop2", "parity1", "parity2", "hash_no_cues" };
             Assert.That(Said(), Is.EqualTo(FakeRelay.Hex(Bytes(w =>
             {
-                w.Write(new byte[] { 0x46, 0x46, 0x58, 0x55, 1, (byte)names.Length });
+                w.Write(new byte[] { 0x46, 0x46, 0x58, 0x55, 2, (byte)names.Length });
                 foreach (string name in names) FakeRelay.Str(w, name);
                 w.Write(new byte[] { 4, 1, 2, 255, 0 });
             }))));
             // Overdrives are named only when both FFXU and the mod share them, Rally never, whatever FFXU says
             lua.DoString("Proto.advertise(Announce, { parity1 = true, parity2 = true, overdrives = true, rally = true, rally_call = true })");
-            Assert.That(Lua(lua, "table.concat(Announce.FEATURES, ' ')"), Is.EqualTo("coop parity1 parity2"));
+            Assert.That(Lua(lua, "table.concat(Announce.FEATURES, ' ')"), Is.EqualTo("coop2 parity1 parity2"));
             lua.DoString("Proto.advertise(Announce, { parity1 = true, parity2 = true, overdrives = true, rally = true, rally_call = true }, true)");
-            Assert.That(Lua(lua, "table.concat(Announce.FEATURES, ' ')"), Is.EqualTo("coop parity1 parity2 overdrives"));
+            Assert.That(Lua(lua, "table.concat(Announce.FEATURES, ' ')"), Is.EqualTo("coop2 parity1 parity2 overdrives"));
             lua.DoString("Proto.advertise(Announce, " + Able + ")");
             Assert.That(Lua(lua, "table.concat({ tostring(Announce.plays(1, 4)), tostring(Announce.plays(2, 4)), tostring(Announce.plays(3, 4)), tostring(Announce.plays(4, 4)) }, ' ')"),
                 Is.EqualTo("true false false true"), "Co-op and Wander, no fiend modes");
             lua.DoString("Proto.advertise(Announce, { parity1 = true, parity2 = true })");
             Assert.That(Lua(lua, "#Announce.DATA_HASH"), Is.EqualTo("0"), "the game has not read its battle data yet");
             lua.DoString("Proto.advertise(Announce, nil)");
-            Assert.That(Said(), Is.EqualTo("46465855" + "01" + "00" + "00"), "and nothing any more");
+            Assert.That(Said(), Is.EqualTo("46465855" + "02" + "00" + "00"), "and nothing any more");
         }
 
         [TestCase("nil", "false")]
@@ -244,10 +244,11 @@ namespace FFXU.Tests
 
         [TestCase("nil", "Yuna does not play FFXU")]
         [TestCase("{ features = {}, data_hash = '' }", "Yuna's FFXU cannot share battles")]
-        [TestCase("{ features = { coop = true, parity1 = true }, data_hash = '\\1\\2\\255\\0' }", "Yuna's FFXU cannot share battles")]
-        [TestCase("{ features = { coop = true, parity1 = true, parity2 = true }, data_hash = '\\9' }", "Yuna's game data is not the same as yours")]
-        [TestCase("{ features = { coop = true, parity1 = true, parity2 = true }, data_hash = '' }", "Yuna's game has not read its battle data yet")]
-        [TestCase("{ features = { coop = true, parity1 = true, parity2 = true }, data_hash = '\\1\\2\\255\\0' }", "")]
+        [TestCase("{ features = { coop = true, parity1 = true, parity2 = true }, data_hash = '\\1\\2\\255\\0' }", "Yuna's FFXU is older and plays shared battles by other rules: both need the same version")]
+        [TestCase("{ features = { coop2 = true, parity1 = true }, data_hash = '\\1\\2\\255\\0' }", "Yuna's FFXU cannot share battles")]
+        [TestCase("{ features = { coop2 = true, parity1 = true, parity2 = true }, data_hash = '\\9' }", "Yuna's game data is not the same as yours")]
+        [TestCase("{ features = { coop2 = true, parity1 = true, parity2 = true }, data_hash = '' }", "Yuna's game has not read its battle data yet")]
+        [TestCase("{ features = { coop2 = true, parity1 = true, parity2 = true }, data_hash = '\\1\\2\\255\\0' }", "")]
         public void AMemberSharesBattlesOnlyWithFfxuAndTheSameData(string said, string why)
         {
             var lua = Libraries("Proto = require('lib.battle_proto')");
@@ -259,7 +260,7 @@ namespace FFXU.Tests
         public void AGameThatHasNotReadItsDataSharesNoBattles()
         {
             var lua = Libraries("Proto = require('lib.battle_proto')");
-            Assert.That(lua.DoString("return Proto.bars({ parity1 = true, parity2 = true }, { name = 'Yuna', ffxu = { features = { coop = true, parity1 = true, parity2 = true }, data_hash = '' } })").String,
+            Assert.That(lua.DoString("return Proto.bars({ parity1 = true, parity2 = true }, { name = 'Yuna', ffxu = { features = { coop2 = true, parity1 = true, parity2 = true }, data_hash = '' } })").String,
                 Is.EqualTo("your game has not read its battle data yet"));
         }
 
@@ -319,8 +320,8 @@ function game(players, host, take_turns) return assert(Seats.new(Seats.plan(play
             var lua = Libraries(WithSeats + "s = game({ 9, 7, 12 }, 9, true)");
             // the same character over and over, a monster and an aeon between: only the party's turns count
             Assert.That(Lua(lua, "table.concat({ s:point(1, 0), s:point(2, 0), s:point(3, 0x14), s:point(4, 0), s:point(5, 8), s:point(6, 4) }, ' ')"), Is.EqualTo("9 7 0 12 9 7"));
-            // a Switch comes to a second menu in the same turn: the same player's, and it is not counted
-            Assert.That(Lua(lua, "table.concat({ s:point(7, 1), s:point(7, 5), s:point(8, 5) }, ' ')"), Is.EqualTo("12 12 9"));
+            // a Switch comes to a second menu in the same turn: that is the next player's, as in the desktop mod
+            Assert.That(Lua(lua, "table.concat({ s:point(7, 1), s:point(7, 5), s:point(8, 5) }, ' ')"), Is.EqualTo("12 9 7"));
         }
 
         [Test]
@@ -340,7 +341,7 @@ function game(players, host, take_turns) return assert(Seats.new(Seats.plan(play
         {
             var lua = Libraries(WithSeats + "a, b = game({ 9, 7, 12 }, 9, false), game({ 9, 7, 12 }, 9, true) function may(s, who, actor) return s:may(who, actor, 9) and 1 or 0 end");
             string Row_(string s, int actor) => Lua(lua, $"may({s}, 9, {actor}) .. may({s}, 7, {actor}) .. may({s}, 12, {actor}) .. may({s}, 44, {actor})");
-            Assert.That((Row_("a", 0), Row_("a", 1), Row_("a", 2), Row_("a", 8), Row_("a", 7)), Is.EqualTo(("1000", "0100", "0010", "0100", "1000")));
+            Assert.That((Row_("a", 0), Row_("a", 1), Row_("a", 2), Row_("a", 8), Row_("a", 7)), Is.EqualTo(("1000", "1100", "1010", "1100", "1000")), "its player, and the host for whoever does not answer");
             Assert.That((Row_("b", 0), Row_("b", 1), Row_("b", 8)), Is.EqualTo(("1110", "1110", "1110")), "any of the round, never a stranger");
             Assert.That((Row_("a", 0x14), Row_("b", 0x14), Row_("a", 0x12), Row_("a", 31)), Is.EqualTo(("1000", "1000", "0000", "0000")), "a monster is the host's to decide; an empty slot nobody's");
             lua.DoString("a:move(7, 9) b:move(7, 9)");
@@ -471,6 +472,7 @@ battle_lib.new = function(o)
   local b = made(o)
   function LONG() return b.long end
   function ASIDES() return b.asides end
+  function ALIKE() return b.now and b.now.alike end
   return b
 end
 ";
@@ -517,6 +519,14 @@ end
             public int SplitAt = -1;
             /// <summary>This turn's actor comes to a second menu point in it, as after a Switch out and in again.</summary>
             public int TwiceAt = -1;
+            /// <summary>In this turn a Switch brings another actor, who comes to a menu point of their own in it.</summary>
+            public int SwitchAt = -1, SwitchTo = 5;
+            private bool _switched;
+            /// <summary>How its battles end. A Game Over leaves no save to compare, and its end says so.</summary>
+            public string Ends = "victory";
+            public bool GameOver;
+            /// <summary>Of the save the battle left: another number than the turns' hash, and the same in games that played the same.</summary>
+            public uint SaveHash => GameOver ? 0 : Hash ^ 0x5AFE5AFE;
 
             /// <summary>One move of a fiend: its choices are bits, one for every slot it would hit.</summary>
             public sealed class Move
@@ -841,7 +851,7 @@ end
             /// <summary>The player loads a save or goes to the title: the battle is left, and a guest's own save is back at once.</summary>
             public void Leave()
             {
-                Tell("ended", ("result", "aborted"), ("turn", (double)Turn), ("hash", (double)Hash));
+                Tell("ended", ("result", "aborted"), ("turn", (double)Turn), ("hash", (double)Hash), ("save_hash", 0.0));
                 (Shared, Battle, Menu, Waits, Aborted) = (false, 0, -1, -1, "left");
                 Finish();
             }
@@ -927,18 +937,19 @@ end
                 if (Waits < 0)
                 {
                     if (Turn == TwiceAt && _point == 1) { Point(Order[(Turn - 1) % Order.Length]); return; }
+                    if (Turn == SwitchAt && !_switched) { (_switched, _point) = (true, 0); Point(SwitchTo); return; }
                     if (--_playing > 0) return;
                     _playing = TurnFrames;
                     if (Turn == Turns)
                     {
-                        Tell("ended", ("result", "victory"), ("turn", (double)Turn), ("hash", (double)Hash));
+                        Tell("ended", ("result", Ends), ("turn", (double)Turn), ("hash", (double)Hash), ("save_hash", (double)SaveHash));
                         (Shared, InBattle, Over, Battle) = (false, false, true, 0);
                         Scores?.Over();
                         if (Borrowed) { Borrowed = false; Tell(_lent, "restored", ("exit", "win"), ("spoils", 250)); }
                         return;
                     }
                     Turn++;
-                    _point = 0;
+                    (_point, _switched) = (0, false);
                     int next = Order[(Turn - 1) % Order.Length];
                     if (Turn == SplitAt) Hash ^= 1;
                     Hashes.Add(Hash);
@@ -1630,9 +1641,10 @@ end
             Assert.That(t["Wakka"].Log, Does.Contain("No shared battle: this game does not play by the rules 0x02."));
         }
 
-        /// <summary>A Switch out and in again: the same actor chooses twice in one turn, and the same player both times.</summary>
+        /// <summary>A Switch out and in again: the same actor chooses twice in one turn. It is their player both times; taking turns it is
+        /// the next player's.</summary>
         [Test]
-        public void ASecondMenuPointInATurnIsTheSamePlayers([Values(false, true)] bool takeTurns, [Values(false, true)] bool idle)
+        public void ASecondMenuPointInATurnIsItsCharactersPlayersOrTheNextOnes([Values(false, true)] bool takeTurns, [Values(false, true)] bool idle)
         {
             using var t = new Table_(_dir, 3, "{\"turn_timeout_s\":5,\"take_turns\":" + (takeTurns ? "true}" : "false}"), before: p => p.Game.TwiceAt = 2);
             t["Yuna"].Idle = idle;
@@ -1642,23 +1654,26 @@ end
             var second = t["Tidus"].Game.Played.Where(x => x.StartsWith("2:")).ToList();
             Assert.That(second.Count, Is.EqualTo(2), string.Join(" ", t["Tidus"].Game.Played));
             t.Same("Tidus", "Wakka");
-            if (!idle) Assert.That(second, Is.All.EqualTo("2:1:3a"));
+            if (!idle || takeTurns) Assert.That(second, Is.EqualTo(new[] { idle ? "2:1:instinct" : "2:1:3a", takeTurns ? "2:1:30" : "2:1:3a" }));
             Assert.That(t.Players.All(p => !p.Log.Contains("DESYNC")), Is.True);
         }
 
-        /// <summary>The time ran out at an actor's first menu point; at the second one in that turn the player chooses in time.</summary>
+        /// <summary>The time ran out at an actor's first menu point; at the second one in that turn its player chooses in time: the same
+        /// one, or taking turns the next.</summary>
         [Test]
-        public void AfterAnInstinctTheSecondMenuPointIsStillThePlayers([Values(false, true)] bool takeTurns, [Values(0, 400)] int waits)
+        public void AfterAnInstinctTheSecondMenuPointIsStillAPlayers([Values(false, true)] bool takeTurns, [Values(0, 400)] int waits)
         {
             using var t = new Table_(_dir, 2, "{\"turn_timeout_s\":10,\"take_turns\":" + (takeTurns ? "true}" : "false}"), before: p => p.Game.TwiceAt = 2);
-            var yuna = t["Yuna"];
+            Player yuna = t["Yuna"], next = takeTurns ? t["Tidus"] : yuna;
             yuna.Idle = true;
             t.Fight();
+            t.Until(() => yuna.Game.Turn == 2, "her turn");
+            next.Idle = true;
             t.Until(() => yuna.Game.Played.Contains("2:1:instinct"), "her time runs out", 1000);
-            t.Until(() => yuna.Game.Menu >= 0 && yuna.Game.Turn == 2, "and her second menu opens", 20);
+            t.Until(() => next.Game.Menu >= 0 && next.Game.Turn == 2 && next.Game.Played.Count == 2, "and the second menu opens", 40);
             t.Frames(waits / 16);
-            yuna.Game.Choose(0x3A);
-            yuna.Idle = false;
+            next.Game.Choose(0x3A);
+            yuna.Idle = next.Idle = false;
             t.Until(() => t.Players.All(p => p.Game.Over || !p.Game.Shared), "it ends for both");
             t.Same();
             Assert.That(t["Tidus"].Game.Played.Where(x => x.StartsWith("2:")), Is.EqualTo(new[] { "2:1:instinct", "2:1:3a" }));
@@ -1857,7 +1872,7 @@ end
         private static byte[] Announce_(int i) => Bytes(w =>
         {
             w.Write(new byte[] { 0x46, 0x46, 0x58, 0x55, 1, 16 });
-            foreach (string name in new[] { "coop", "parity1", "parity2" }.Concat(Enumerable.Range(0, 13).Select(k => "feature number " + k))) FakeRelay.Str(w, name);
+            foreach (string name in new[] { "coop2", "parity1", "parity2" }.Concat(Enumerable.Range(0, 13).Select(k => "feature number " + k))) FakeRelay.Str(w, name);
             w.Write((byte)4); w.Write(i);
         });
 

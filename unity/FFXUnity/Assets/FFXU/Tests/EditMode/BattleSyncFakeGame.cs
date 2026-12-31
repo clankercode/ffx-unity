@@ -138,11 +138,14 @@ namespace FFXU.Tests
             _commands[seq] = new FfxGame.BattleSyncCommand { Seq = seq, Battle = _battle, TurnNumber = _turn, MenuPoint = At(actor, 1), Actor = actor, Gil = gil, Taken = 1, Block = block };
         }
 
+        /// <summary>Of the save its battles leave, as an End event has it.</summary>
+        public uint SaveHash = 0x9BB2809F;
+
         /// <summary>The battle is over. <paramref name="results"/>: its results screen stays open until <see cref="CloseResults"/>.</summary>
         public void Over(uint result = TapEvent.Victory, string exit = "win", bool results = false)
         {
             (InBattle, AtBarrier, _go, _shared) = (false, false, false, false);
-            if (_tapped) Tell(TapEvent.End, result);
+            if (_tapped) Tell(TapEvent.End, result, point: SaveHash);
             _tapped = false;
             if (_kept == null) return;
             _exit = _returning ? "abort" : exit;

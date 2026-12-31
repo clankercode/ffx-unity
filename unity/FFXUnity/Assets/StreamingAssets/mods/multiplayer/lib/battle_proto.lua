@@ -2,7 +2,8 @@
 -- writing: what a message means for a battle that runs is lib/battle.lua's.
 --
 -- Payloads, little-endian. Most are 13 bytes: u8 kind, u32 battle, u32 A, u32 B. A command is 86: u8 4, u32 battle, u32
--- turn, u8 actor, the 72 bytes the game's menu hands on, i32 gil. A Start is FFXU's own to read and write
+-- turn, u8 actor, the 72 bytes the game's menu hands on, i32 gil. An Away is 6: u8 13, u32 battle, u8 on. A Start is FFXU's
+-- own to read and write
 -- (ffxu.battle_sync): it holds a whole save block, and of it only the head is looked at here.
 local bytes = ffxu.bytes
 local proto = {}
@@ -12,6 +13,8 @@ proto.CHANNEL = 3
 proto.START_MOST = 34 * 1024
 -- The longest of all the others.
 proto.MOST = 86
+-- The shortest.
+proto.AWAY = 6
 -- An Overdrive's result, Limit and Reel: kind and length. What is in them is lib/overdrive.lua's.
 proto.SCORES = { [22] = 11, [302] = 12 }
 -- A command's block, and the actor slots: party and aeons, then the monsters.
@@ -29,14 +32,19 @@ proto.VICTORY, proto.ESCAPE, proto.DEFEAT, proto.ABORTED = 1, 2, 3, 4
 -- Why a game is out of a battle that the others go on with.
 proto.LEFT, proto.NO_FIELD, proto.LATE, proto.NO_END, proto.NO_LOAD, proto.NO_GO, proto.NO_SEAT, proto.REFUSED = 1, 2, 3, 4, 5, 6, 7, 9
 proto.WHY = { [1] = "left the battle", [2] = "was not in the field", [3] = "came too late", [4] = "lost the battle's end",
-  [5] = "could not load it", [6] = "never heard the host's go", [7] = "waited too long for the host", [9] = "cannot play it" }
+  [5] = "could not load it", [6] = "never heard the host's go", [7] = "waited too long for the host", [9] = "cannot play it",
+  -- (of duels, which other games have: whose Start this game did not take, and whose opponent said nothing any more)
+  [10] = "did not take the duel", [11] = "heard nothing from the other player in the duel" }
 
 -- kind = { name, what A is, what B is, the least and the most A may be }. A field nobody needs is 0.
 local SMALL = {
   [2] = { "ready" }, [3] = { "go" }, [5] = { "hash", "turn", "hash", 1 }, [7] = { "end", "result", "hash", 1, 4 },
   [9] = { "dropped", "reason", "detail", 1 }, [10] = { "seat", "from", "to", 1 },
+  -- (what a desktop game says besides: a member on the way cries out (chr: who they play), and the host's hash of the whole save
+  -- after the results, its rule's version in the lowest byte of `rule`, a digest of its parts in the others)
+  [14] = { "call", "chr", nil, 0, proto.PARTY_LAST }, [15] = { "after", "rule", "hash" },
 }
-local START, COMMAND = 1, 4
+local START, COMMAND, AWAY = 1, 4, 13
 local by_name = {}
 for id, t in pairs(SMALL) do by_name[t[1]] = id end
 
@@ -56,7 +64,16 @@ function proto.decode(payload)
     if not t then return nil, "unknown" end
     local m, a, b = { kind = t[1], battle = r:u32() }, r:u32(), r:u32()
     if t[4] and (a < t[4] or t[5] and a > t[5]) then return nil, t[1] .. ": " .. t[2] .. " is " .. a end
-    if t[2] then m[t[2]], m[t[3]] = a, b end
+    if t[2] then m[t[2]] = a end
+    if t[3] then m[t[3]] = b elseif t[2] and b ~= 0 then return nil, t[1] .. ": something follows" end
+    if m.kind == "call" then m.body = payload end -- (lib/rally.lua reads it as it came)
+    return m
+  elseif size == proto.AWAY then
+    local r = bytes.reader(payload)
+    if r:u8() ~= AWAY then return nil, "unknown" end
+    local m, on = { kind = "away", battle = r:u32() }, r:u8()
+    if on > 1 then return nil, "away: on is " .. on end
+    m.on = on == 1
     return m
   elseif size == proto.MOST then
     local r = bytes.reader(payload)
@@ -97,12 +114,17 @@ function proto.encode(m)
     if not pcall(w.bytes, w, block) then return nil, "block is not bytes" end
     return w:i32(gil):str()
   end
+  if m.kind == "away" then
+    if type(m.on) ~= "boolean" then return nil, "on is not true or false" end
+    return bytes.writer():u8(AWAY):u32(m.battle):u8(m.on and 1 or 0):str()
+  end
   local id = by_name[m.kind]
   if not id then return nil, "no battle message " .. tostring(m.kind) end
   local t = SMALL[id]
   local a, b = t[2] and m[t[2]] or 0, 0
   if t[3] then b = m[t[3]] end
   if not u32(a) or not u32(b) then return nil, m.kind .. ": a field is not a u32" end
+  if t[5] and a > t[5] then return nil, m.kind .. ": " .. t[2] .. " is " .. a end
   return bytes.writer():u8(id):u32(m.battle):u32(a):u32(b):str()
 end
 
@@ -131,13 +153,18 @@ local function our_digest(can)
   return answer
 end
 
+proto.SHARES, proto.SHARED_BEFORE = "coop2", "coop"
+
 -- What goes out on channel 0xF0 from now on (lib/ffxu_announce.lua). `can` is proto.able's; nil: nothing can be shared.
 -- The names of what this version does not play (rally, duels...) are never said, whatever FFXU can do. overdrives: they are
 -- shared.
+-- "coop2" is by which rules a shared battle is played: those of the desktop mod (whose turn the second menu point in one turn is,
+-- whose a leaver's fiends are, that the host may play for a player). FFXU had others before, under the name "coop". The two would
+-- drift apart, and an old one asks only for that name: so it is not said any more, and neither takes the other.
 function proto.advertise(announce, can, overdrives)
   announce.FEATURES, announce.DATA_HASH, announce.FIENDS = {}, "", false
   if not can then return end
-  local features = { "coop", "parity1", "parity2" }
+  local features = { proto.SHARES, "parity1", "parity2" }
   if can.hash_no_cues then features[#features + 1] = "hash_no_cues" end
   if can.fiend_seats then features[#features + 1] = "fiend_seats" end
   if overdrives then features[#features + 1] = "overdrives" end
@@ -152,7 +179,10 @@ function proto.bars(can, member, fiends, overdrives)
   local said = member.ffxu
   if not said then return member.name .. " does not play FFXU" end
   local f = said.features
-  if not (f.coop and f.parity1 and f.parity2) then return member.name .. "'s FFXU cannot share battles" end
+  if not f[proto.SHARES] and f[proto.SHARED_BEFORE] then
+    return member.name .. "'s FFXU is older and plays shared battles by other rules: both need the same version"
+  end
+  if not (f[proto.SHARES] and f.parity1 and f.parity2) then return member.name .. "'s FFXU cannot share battles" end
   if fiends and not f.fiend_seats then return member.name .. "'s FFXU has no fiend seats" end
   if (f.overdrives == true) ~= (overdrives == true) then
     return (overdrives and member.name .. "'s FFXU" or "your FFXU") .. " cannot share Overdrives"

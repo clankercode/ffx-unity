@@ -276,7 +276,7 @@ function on.member_left(member, why)
   marks:drop(member.id)
   whereabouts:drop(member.id)
   follow:drop(member.id)
-  battle:gone(member.id)
+  battle:gone(member.id, member.ffxu ~= nil)
   claimed = false
   ffxu.log(member.name .. " " .. why)
 end

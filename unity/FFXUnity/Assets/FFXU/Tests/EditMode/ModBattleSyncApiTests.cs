@@ -426,7 +426,7 @@ namespace FFXU.Tests
         [Test]
         public void AGuestPlaysTheHostsStart()
         {
-            GuestRuns("for _, e in ipairs(bs.poll()) do say('event', e.kind, e.result, e.exit, e.spoils and e.spoils.gil, e.spoils and e.spoils.items[0x2000], e.spoils and e.spoils.ap[0], e.spoils and e.spoils.ap[1]) end\n"
+            GuestRuns("for _, e in ipairs(bs.poll()) do if e.kind == 'ended' then say('saved', e.save_hash) end say('event', e.kind, e.result, e.exit, e.spoils and e.spoils.gil, e.spoils and e.spoils.items[0x2000], e.spoils and e.spoils.ap[0], e.spoils and e.spoils.ap[1]) end\n"
                 + "local s = bs.status() say('status', s.owner, s.role, s.phase, s.battle, s.borrowed)");
             Assert.That(Said("apply").Concat(Said("go")), Is.EqualTo(new[] { "apply true", "go true" }));
             Assert.That((Game.Seats[1], Game.Seats[0x14]), Is.EqualTo((Owner.Local, Owner.Host)));
@@ -435,6 +435,7 @@ namespace FFXU.Tests
             Game.Over();
             Tick();
             Update();
+            Assert.That(Said("saved"), Is.EqualTo(new[] { "saved 2612166815" }));
             Assert.That(Said("event"), Does.Contain("event ended victory nil nil nil nil nil").And.Contain("event restored nil win 120 2 12 34"));
             Assert.That(Said("status").Last(), Is.EqualTo("status a guest armed 0 false"));
             Assert.That(Game.Save, Is.EqualTo(Game.Own));
