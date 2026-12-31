@@ -1,4 +1,4 @@
--- FFXU's own Lua mod (API 69): multiplayer over an ffx-multiplayer relay: the lobby, presence, pings and waypoints, and chat.
+-- FFXU's own Lua mod (API 71): multiplayer over an ffx-multiplayer relay: the lobby, presence, pings and waypoints, and chat.
 -- This file joins the parts: the link (ffxu.net), the messages (lib/proto), the room (lib/room, lib/handover,
 -- lib/ffxu_announce), where the players are (lib/pose), their figures (lib/avatars), the names of their places (lib/place),
 -- the marks on the map (lib/marks), the shared battles (lib/battle and what it asks for) and the window (lib/lobby). Nothing connects before the player presses Connect.
@@ -235,6 +235,7 @@ function on.left(why, name)
   handover:reset()
   announce:reset()
   avatars:reset()
+  avatars:wear(nil)
   marks:reset()
   whereabouts:reset()
   follow:reset()
@@ -935,8 +936,10 @@ local function presence(now, work, most_work)
   owed = 0
   if not room:joined() or room.replaying then return work end
   -- (`leaving` alone does not tell: any refusal of the relay's ends it, and the room may still be one of shared battles)
-  if leaving or not app.up() or not Announce.plays(room.mode, Room.WANDER) then
+  local stay = not leaving and Announce.plays(room.mode, Room.WANDER)
+  if not stay or not app.up() then
     avatars:reset()
+    if not stay then avatars:wear(nil) end -- (a link that is tried again leaves us in the room, and as we look in it)
     marks:hide()
     return work
   end
@@ -976,7 +979,9 @@ local function presence(now, work, most_work)
   elseif marks:waits(now) then owed = owed + marks:cost(now) end
   whereabouts:tick(now, at, n)
   if not claimed then claim() end
-  sender:tick(now, ffxu.state, lobby:typing(now) or chat_ui.writing and chat_ui:typing(now), avatars:ours(lobby.avatar))
+  local key = avatars:ours(lobby.avatar)
+  if key ~= avatars.worn and key ~= 0 then avatars:wear(key) end
+  sender:tick(now, ffxu.state, lobby:typing(now) or chat_ui.writing and chat_ui:typing(now), key)
   return work
 end
 

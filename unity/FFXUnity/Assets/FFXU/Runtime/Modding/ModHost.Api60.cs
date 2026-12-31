@@ -4,6 +4,7 @@
 // save can see. A stopped mod's figures go with it.
 #nullable enable
 using System;
+using FFXU.Runtime;
 using FFXU.Runtime.Field;
 using MoonSharp.Interpreter;
 using UnityEngine;
@@ -101,8 +102,9 @@ namespace FFXU.Modding
             {
                 if (fiend != 0) { why = "this figure is a fiend"; return false; }
                 double n = FigureNumber(t, fn, "model", null);
-                model = n >= 1 && n <= 255 && n == Math.Floor(n) ? (int)n : 0;
-                if (!RemoteFigures.Supported(model)) { why = RemoteFigures.NoModel; return false; }
+                model = n >= 1 && n <= ushort.MaxValue && n == Math.Floor(n) ? (int)n : 0;
+                // API 71 (lane B618): the people of the story; a mod below it is told that there is none, as before
+                if (!RemoteFigures.Supported(model) || model > WalkModel.PartyMembers && m.Manifest.Api < 71) { why = RemoteFigures.NoModel; return false; }
             }
             var color = f.Color;
             if (!t.Get("color").IsNil())

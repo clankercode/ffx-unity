@@ -6,6 +6,7 @@ using System.IO;
 using System.Linq;
 using FFXU.Modding;
 using FFXU.Modding.Net;
+using FFXU.Runtime;
 using FFXU.Runtime.Field;
 using MoonSharp.Interpreter;
 using Newtonsoft.Json.Linq;
@@ -31,6 +32,7 @@ namespace FFXU.Tests
         public void RemoveFolder()
         {
             RemoteFigures.ResetForTest();
+            WalkModel.ResetForTest();
             if (Directory.Exists(_dir)) Directory.Delete(_dir, true);
         }
 
@@ -187,11 +189,11 @@ namespace FFXU.Tests
             private ulong _seq = 1;
             private int _read;
 
-            public Player(string dir, bool join = true, double now = 1000)
+            public Player(string dir, bool join = true, double now = 1000, bool walker = false)
             {
                 Now = now;
                 RemoteFigures.ClockForTest = () => Now;
-                Host = new ModHost(Services, State, id => id == Id, () => Now / 1000)
+                Host = new ModHost(Services, State, id => id == Id || walker && id == "walk-model", () => Now / 1000)
                 { StoreFolder = Path.Combine(dir, "stores"), MonotonicMs = () => Now };
                 Host.NetOpen = (address, hello) => Link = new NetLink(Dialer, hello, () => _linkMs, () => 0.5, false);
                 Host.LoadAll(Path.Combine(dir, "mods"), Bundled);
@@ -545,8 +547,13 @@ during, after = lobby:typing(7999), lobby:typing(8000)
             Assert.That(Figures(), Is.EqualTo("Yuna:1 Auron:3 P14:4 P15:5 P16:6 P17:7 P18:1 P19:2"), "one who watches is nobody and takes no place");
             p.Frame(1000);
             Assert.That(BitConverter.ToUInt16(p.Poses().Last(), 29), Is.EqualTo(2), "we are the second");
-            // a model FFXU has no figure for is no model; one of the seven is worn
-            p.Say(p.From(7, 1, Pose(model: 8)), p.From(12, 1, Pose(model: 0x20EE)), p.From(14, 1, Pose(model: 7)));
+            // a model FFXU has no figure for is no model (9 is nobody; Yunalesca, Cid, Kinoc and Botta the desktop mod has)
+            p.Say(p.From(7, 1, Pose(model: 9)), p.From(12, 1, Pose(model: 0x20F8)), p.From(14, 1, Pose(model: 7)));
+            Assert.That(Figures(), Does.StartWith("Yuna:1 Auron:3 P14:7 P15:5"));
+            // the story's people are worn as they are, and take nobody's turn in the round of the seven (lane B618)
+            p.Say(p.From(7, 1, Pose(model: 8)), p.From(12, 1, Pose(model: 0x20EE)), p.From(15, 1, Pose(model: 0x20FA)));
+            Assert.That(Figures(), Is.EqualTo($"Yuna:8 Auron:{0x20EE} P14:7 P15:{0x20FA} P16:6 P17:7 P18:1 P19:2"));
+            p.Say(p.From(7, 1, Pose()), p.From(12, 1, Pose()), p.From(15, 1, Pose()));
             Assert.That(Figures(), Does.StartWith("Yuna:1 Auron:3 P14:7 P15:5"));
             // one before them leaves: everybody moves up
             p.Say(FakeRelay.MemberLeft(7, 0));
@@ -639,7 +646,8 @@ during, after = lobby:typing(7999), lobby:typing(8000)
                 p.Leader(0);
                 p.Frame(250);
                 Assert.That(p.Item("avatar").Tabs.Concat(p.Item("avatar_2").Tabs).Select(t => t.Label + (t.Active ? "*" : "")),
-                    Is.EqualTo(new[] { "Auto*", "Tidus", "Yuna", "Auron", "Kimahri", "Wakka", "Lulu", "Rikku" }));
+                    Is.EqualTo(new[] { "Auto*", "Tidus", "Yuna", "Auron", "Kimahri", "Wakka", "Lulu", "Rikku",
+                        "Seymour", "Jecht", "Braska" }));
                 Assert.That(BitConverter.ToUInt16(p.Poses().Last(), 29), Is.EqualTo(2), "auto: the second in the room");
                 p.Pick("avatar_2", "7");
                 p.Frame(250);
@@ -653,6 +661,111 @@ during, after = lobby:typing(7999), lobby:typing(8000)
             again.Pick("avatar", "0");
             again.Frame(250);
             Assert.That(BitConverter.ToUInt16(again.Poses().Last(), 29), Is.EqualTo(2));
+        }
+
+        /// <summary>Lane B618: the story's people go out under the numbers the desktop mod has for them, all sixteen bits, and are kept.</summary>
+        [Test]
+        public void AnAvatarOfTheStorysPeopleGoesOutAndIsKept()
+        {
+            foreach (var (label, key) in new[] { ("Seymour", 8), ("Jecht", 0x20EE), ("Braska", 0x20FA) })
+            {
+                using (var p = new Player(_dir))
+                {
+                    p.Leader(0);
+                    p.Frame(250);
+                    p.Pick("avatar_2", p.Item("avatar_2").Tabs.Single(t => t.Label == label).Id);
+                    p.Frame(250);
+                    Assert.That(p.Item("avatar_2").Tabs.Single(t => t.Active).Label, Is.EqualTo(label));
+                    Assert.That(BitConverter.ToUInt16(p.Poses().Last(), 29), Is.EqualTo(key), label);
+                    Assert.That(WalkModel.ActiveMember, Is.EqualTo(label.ToLowerInvariant()), "and our own character is drawn so");
+                }
+                using var again = new Player(_dir);
+                again.Leader(0);
+                again.Frame(250);
+                Assert.That(BitConverter.ToUInt16(again.Poses().Last(), 29), Is.EqualTo(key), label + " again");
+            }
+            var lua = Libraries();
+            Assert.That(Decode(lua, Pose(model: 0x20EE)).Table.Get("model").Number, Is.EqualTo(0x20EE));
+        }
+
+        // ---- lane B618: our own character is drawn as the others see it -----------------------------------------------
+
+        private static string Drawn() => WalkModel.ActiveMember + (WalkModel.ActiveOutfit.Length > 0 ? ":" + WalkModel.ActiveOutfit : "");
+
+        /// <summary>In a room, connected, with the Walking model mod on Yuna's wedding dress (the owner's report of 2026-12-31).</summary>
+        private Player Dressed(bool join = true)
+        {
+            var p = new Player(_dir, join, walker: true);
+            Assert.That(p.Host.SetModSettingValue("walk-model", "walker", "yuna-wedding"), Is.True);
+            p.Leader(0);
+            p.Frame(250);
+            return p;
+        }
+
+        [Test]
+        public void InARoomWeAreDrawnAsTheOthersSeeUsAndNotAsAnotherModSays()
+        {
+            using var p = Dressed(join: false);
+            Assert.That(Drawn(), Is.EqualTo("yuna:wedding"), "connected, and in no room");
+            p.Join();
+            p.Frame(250);
+            Assert.That(Drawn(), Is.EqualTo("yuna"), "Auto, the second in the room: Yuna in her own clothes, as the others see her");
+            p.Pick("avatar_2", "7");
+            p.Frame(250);
+            Assert.That((Drawn(), WalkModel.ChosenOutfit), Is.EqualTo(("rikku", "wedding")), "the other mod's choice is kept");
+            p.Pick("avatar", "1");
+            p.Frame(250);
+            Assert.That(Drawn(), Is.EqualTo("tidus"), "Tidus too, though he is nobody's walking model");
+            p.Pick("avatar", "0");
+            p.Frame(250);
+            p.Say(FakeRelay.MemberLeft(7, 0));
+            p.Frame(250);
+            Assert.That(Drawn(), Is.EqualTo("tidus"), "Auto follows the round: we moved up");
+            Assert.That(p.Host.Find("walk-model").Running, Is.True);
+            Assert.That(p.Services.Logs.Where(l => l.Contains("walk-model")), Is.Empty);
+        }
+
+        [TestCase("left")]
+        [TestCase("kicked")]
+        [TestCase("closed")]
+        [TestCase("asked to leave")]
+        [TestCase("another mode")]
+        [TestCase("link closed")]
+        [TestCase("disconnected")]
+        [TestCase("mod off")]
+        public void OutOfTheRoomTheWalkingModelIsBack(string how)
+        {
+            using var p = Dressed();
+            p.Pick("avatar_2", "7");
+            p.Frame(250);
+            Assert.That(Drawn(), Is.EqualTo("rikku"));
+            switch (how)
+            {
+                case "left": p.Say(FakeRelay.RoomLeft(0)); break;
+                case "kicked": p.Say(FakeRelay.RoomLeft(2)); break;
+                case "closed": p.Say(FakeRelay.RoomLeft(4)); break;
+                case "asked to leave": p.Click("Leave the room"); p.Frame(); break;
+                case "another mode": p.Say(FakeRelay.RoomUpdated(9, "{}")); break;
+                case "link closed": p.Heard = false; p.Frames(200, 1000); break;
+                case "disconnected": p.Click("Disconnect"); p.Frames(3); break;
+                case "mod off": p.Host.SetEnabled(Id, false); break;
+            }
+            Assert.That(Drawn(), Is.EqualTo("yuna:wedding"));
+            Assert.That(WalkModel.Overridden, Is.False);
+        }
+
+        /// <summary>A link that is lost and comes back leaves us in the room: nobody changes their looks for that while.</summary>
+        [Test]
+        public void ALinkThatIsTriedAgainChangesNobodysLooks()
+        {
+            using var p = Dressed();
+            p.Pick("avatar_2", "7");
+            p.Frame(250);
+            p.Heard = false;
+            for (int i = 0; i < 60 && p.Link.State != NetState.Resuming; i++) p.Frame(1000);
+            Assert.That(p.Link.State, Is.EqualTo(NetState.Resuming));
+            p.Frame();
+            Assert.That(Drawn(), Is.EqualTo("rikku"));
         }
 
         /// <summary>What the busiest frame may take of the steps a call is never stopped under: a tenth stays for what no test thought of.</summary>

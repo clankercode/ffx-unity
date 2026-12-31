@@ -83,8 +83,10 @@ namespace FFXU.Tests.EditMode
             Assert.That(WalkModel.TrySet("yuna", "wedding", "m", out _), Is.True);
             Assert.That(WalkModel.Revision, Is.EqualTo(r1), "the same choice again changes nothing");
 
-            Assert.That(WalkModel.TrySet("seymour", null, "m", out var e1), Is.False);
-            Assert.That(e1, Does.Contain("seymour"));
+            Assert.That(WalkModel.TrySet("yunalesca", null, "m", out var e1), Is.False);
+            Assert.That(e1, Does.Contain("yunalesca").And.Contain("braska"));
+            Assert.That(WalkModel.TrySet("seymour", null, "m", out e1, partyOnly: true), Is.False, "a mod below API 71 knows the party alone");
+            Assert.That(e1, Is.EqualTo("no member 'seymour' (tidus, yuna, auron, wakka, lulu, kimahri, rikku)"));
             Assert.That(WalkModel.TrySet("auron", "wedding", "m", out var e2), Is.False);
             Assert.That(e2, Does.Contain("auron"));
             Assert.That(WalkModel.ChosenMember, Is.EqualTo("yuna"), "a refused choice keeps the last one");
@@ -122,6 +124,56 @@ namespace FFXU.Tests.EditMode
             Assert.That(WalkModel.IsCrossCharacter("c002", "c043"), Is.False);
             Assert.That(WalkModel.IsCrossCharacter("c007", "x2_c026"), Is.False);
             Assert.That(WalkModel.IsCrossCharacter("c001", "c999"), Is.False, "not a party model");
+        }
+
+        /// <summary>Lane B618: the people of the story who can be walked as beside the party, and what each needs for it.</summary>
+        private static readonly (string Id, int Key, string Model, string Motions, int Stand, int Walk, int Run)[] People =
+        {
+            ("seymour", 8, "c008", "c008", 0x103e, 0x1050, 0x103f), ("jecht", 0x20EE, "n238", "k505", 0x1004, 0x1005, 0x1006),
+            ("braska", 0x20FA, "n250", "k503", 0x1002, 0x1003, 0x1004),
+        };
+
+        [Test]
+        public void TheStorysPeopleWalkInTheirOwnModelWithTheirOwnMoves()
+        {
+            foreach (var p in People)
+            {
+                Assert.That(WalkModel.TryByKey(p.Key, out var member), Is.True, p.Id);
+                Assert.That((member.Id, member.Standard, member.Motions), Is.EqualTo((p.Id, p.Model, p.Motions)));
+                Assert.That(WalkModel.VisualFor("c001", p.Id, "", false, false, false), Is.EqualTo(p.Model));
+                string hd = p.Key == 8 ? "c108" : p.Model; // the others' only model is a detailed one
+                Assert.That(WalkModel.VisualFor("c001", p.Id, "", true, false, false), Is.EqualTo(hd));
+                foreach (string shown in new[] { p.Model, hd })
+                {
+                    Assert.That(WalkModel.CharacterOf(shown), Is.EqualTo(p.Key), shown);
+                    Assert.That(WalkModel.IsCrossCharacter("c001", shown), Is.True, "posed through the canonical rig: " + shown);
+                    Assert.That(WalkModel.IsCrossCharacter(p.Model, shown), Is.False, "in a scene of their own: " + shown);
+                    Assert.That(WalkModel.PoolKey("c001", shown), Is.EqualTo("c001>" + shown));
+                    Assert.That(WalkModel.IsWalkerOf("c101", shown), Is.True);
+                    Assert.That(WalkModel.WalkerHiddenParts(shown, true) | WalkModel.WalkerHiddenParts(shown, false), Is.Zero);
+                    foreach (var (tidus, own) in new[] { (0x1040, p.Stand), (0x1094, p.Walk), (0x1093, p.Run) })
+                    {
+                        Assert.That(WalkModel.TryOwnMotion(shown, Tidus(tidus), out string model, out int motion), Is.True, shown);
+                        Assert.That((model, motion), Is.EqualTo((p.Model, own)), "the skeleton is the model's own");
+                        Assert.That(WalkModel.MotionsOf(model), Is.EqualTo(p.Motions), "and the clip where the game keeps it");
+                    }
+                    Assert.That(WalkModel.TryOwnRest(shown, WalkModel.PoseSet.Battle, out string rest, out int at), Is.True, shown);
+                    Assert.That((rest, at), Is.EqualTo((p.Model, p.Key == 8 ? 0x1000 : p.Stand)), "without a battle idle they rest in their stand");
+                }
+            }
+            Assert.That(WalkModel.MotionsOf("c002"), Is.EqualTo("c002"));
+            // (Yunalesca cannot run; the shared clips of Cid, Kinoc and Botta number the bones otherwise than their models)
+            foreach (int none in new[] { 0, -1, 9, 0x20F8, 0x2101, 0x211B, 0x20AF, 0x2085, 0x120EE }) Assert.That(WalkModel.TryByKey(none, out _), Is.False, none.ToString());
+        }
+
+        /// <summary>The clip of a walker whose motions are a shared skeleton group's is read from that group.</summary>
+        [Test]
+        public void ASharedSkeletonsClipIsReadFromItsGroup()
+        {
+            var asked = new System.Collections.Generic.List<string>();
+            ReserveIdle.ReadOverride = (model, motion) => { asked.Add($"{model} {motion:x4}"); return System.Array.Empty<byte>(); };
+            WalkModel.WalkerClips("n238", Tidus(0x1093), true, null, out _, out _, out _, out _);
+            Assert.That(asked, Is.EqualTo(new[] { "k505 1006", "k505 1004" }), "the run, and with none the stand to rest in");
         }
 
         [Test]
