@@ -444,12 +444,15 @@ int32_t ffxu_battle_sync_status(ffxu_game *g, ffxu_battle_sync_state *out);
  *   TURN   a the actor's slot, b the state hash; turn is its number, from 1
  *   MENU   a the actor whose command window opened; turn is the newest accepted turn
  *   END    a the result, b the game's own end kind (1 fell, 2 and 4 won, 3 and 5 fled, 6 soft reset, 0
- *          none), c 1 at a game over
+ *          none), c 1 at a game over, point the save hash (below), 0 for none
  * A battle's end always follows its start. ABORTED is a battle thrown away: left for a load
  * (ffxu_request_battle_leave, b 3, or ffxu_request_battle_force_end, b 5: a real flee has the same b but
  * is ESCAPE), the soft reset (b 6), or freed without the game's end (b 0). UNKNOWN is one the tap was
  * disarmed in. The end comes when the field takes over: a game over's only once the player dismissed its
- * screen. */
+ * screen.
+ * The save hash is the desktop multiplayer mod's of its End message: FNV-1a 32 of the live save block's bytes
+ * [0, 0xbc) and [0xc0, 0x3d0c), all but the play time, before the results pay anything out. A game over, an
+ * ABORTED and an UNKNOWN have none. */
 #define FFXU_BATTLE_EVENT_START 1u
 #define FFXU_BATTLE_EVENT_TURN 2u
 #define FFXU_BATTLE_EVENT_MENU 3u
@@ -466,7 +469,7 @@ typedef struct ffxu_battle_event {
     uint32_t update;    /* the game update */
     uint32_t turn;
     uint32_t a, b, c;
-    uint32_t point;     /* POINT, COMMAND, UNFIT: the menu point's number; else 0 */
+    uint32_t point;     /* POINT, COMMAND, UNFIT: the menu point's number; END: the save hash; else 0 */
 } ffxu_battle_event;
 /* Copies up to max events with seq > after into out, oldest first, and into *lost (may be null) how many
  * after `after` are gone already. Returns the events copied, 0 without a game, -1 for a null out. Poll

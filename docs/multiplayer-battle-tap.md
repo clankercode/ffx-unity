@@ -16,6 +16,7 @@ Code: `native/ffx-unity-core/src/battle_sync.rs`, exports in `src/abi/battle_syn
 | Turn: number, actor, state hash | `MsRegistInputCue` `0x007b2430` | right after it accepted the cue (it returned non-zero) |
 | Menu point: actor | `TOSetBtlActiveChr` `0x0089bb10` | after it opened a command window |
 | End: result | `AtelBattleEndCallback` `0x00861160` | before it gives the field back; after a game over, once the player dismissed its screen |
+| End: save hash | the same | after it ran, since it writes how the battle ended into the save (`+0xd0`); before the results pay anything |
 
 - **Seed:** the 68 `brnd` words at `0x01135ee0`, `rnd`'s two words at `0x00c42200`, and `g_BtlRandFixed` (u16) at
   `0x01136410`. As bytes that is the protocol's 282-byte SeedBlock, little-endian, in that order.
@@ -27,6 +28,10 @@ Code: `native/ffx-unity-core/src/battle_sync.rs`, exports in `src/abi/battle_syn
   call when ParityV1 is off: compared with such a recording, every turn after a refused cue is one behind.
 - **Results** are the protocol's: 1 victory, 2 escape, 3 defeat, 4 aborted, 0 unknown. The game's own end kinds map to
   them as 2 and 4 victory (4: every monster left or was removed), 3 and 5 escape, 1 defeat, anything else aborted.
+- **The save hash** is the one the protocol's End carries (the desktop mod's `save_hash`): FNV-1a 32 of the live save block's
+  bytes 0 to 0xBB and 0xC0 to 0x3D0B in one go. Left out are the play time (`+0xBC`, u32), which runs by each game's own
+  clock, and all from the config word on: names, gil and items. An End event has it in `point`. It is 0 for a game over,
+  which leaves no save to compare, and for an aborted or unknown end; a battle that the story wants lost has one.
 
 **A load from a battle is aborted, not an escape.** FFXU leaves the battle first, through the game's own end path and
 with a flee's end kind (`ffxu_request_battle_leave`: 3; `ffxu_request_battle_force_end`: 5). The tap notes that a load
@@ -109,7 +114,7 @@ slows the game; it does not hold up who polls the tap. A recording stops, with o
 | `unfit` | `battle`, `update`, `turn`, `actor`, `why`, `point` (a command that was not used, see Drive) |
 | `began` | `battle`, `update`, `turn`, `seed_digest` (the seed it begins with), `restored`, `before_go` |
 | `abandoned` | `battle`, `update`, `turn` (a held battle was left here, see Drive) |
-| `end` | `battle`, `update`, `turn` (the last), `result`, `end_kind` (the game's own), `game_over` |
+| `end` | `battle`, `update`, `turn` (the last), `result`, `end_kind` (the game's own), `game_over`, `save_hash` (null for none) |
 
 Hashes and digests are 8 lower-case hex digits; digests are FNV-1a 32 too. `update` is this run's own game update: it
 can differ between two runs of the same battle, even on one machine, so do not compare it. Two recordings of the same
@@ -367,8 +372,8 @@ written, so a later turn of a monster whose seat went back to 0 is its own mind'
 handed back with the plain command, told as a `COMMAND` event from `here`.
 
 - The game's menu has nothing for a monster. Whoever plays it needs their own menu.
-- **A fiend whose master left** gets seat 3, not 0. It then still comes to its menu point in every game, and the host's
-  plain command lets the game choose for it.
+- **A fiend whose master left** gets seat 3, not 0, and keeps it to the battle's end. It then still comes to its menu point in
+  every game, and the host's plain command, one word for all games, lets the game choose for it.
 - Tested on the real game, all monsters seated:
   - Each fiend turn waited (the first for 120 updates) and then got the plain command. All 13 turn hashes were those of
     the battle recorded with the fiends left to themselves, so the detour through the menu point draws nothing.

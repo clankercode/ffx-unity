@@ -351,7 +351,7 @@ namespace FFXU.Tests
             foreach (var p in t.Players)
                 Assert.That(p.Mod.Script.DoString("local B = require('lib.battle_proto') local A = require('lib.ffxu_announce') "
                     + "return bit32.band(B.FLAGS, 64) .. ' ' .. bit32.band(B.RULES, 4) .. ' ' .. table.concat(A.FEATURES, ' ')").String,
-                    Is.EqualTo("0 0 coop parity1 parity2 hash_no_cues fiend_seats overdrives"), p.Name);
+                    Is.EqualTo("0 0 coop2 parity1 parity2 hash_no_cues fiend_seats overdrives"), p.Name);
             t.Until(() => t.Players.All(p => p.Game.Role != null), "armed");
             t.Frames(100);
             foreach (var p in t.Players)

@@ -58,8 +58,8 @@ namespace FFXU.Interop
             /// where from (see <see cref="BattleSyncCommand.From"/>), 1 when the game took it. Unfit: actor, a
             /// <see cref="BattleSyncUnfit"/>.</summary>
             public uint A, B, C;
-            /// <summary>Point, Command and Unfit: how often the actor came to a menu point in this turn, from 1. Else 0.
-            /// </summary>
+            /// <summary>Point, Command and Unfit: how often the actor came to a menu point in this turn, from 1. End: the
+            /// save hash, 0 for none (<c>ffx_unity_core.h</c> says what it covers). Else 0.</summary>
             public uint MenuPoint;
         }
 

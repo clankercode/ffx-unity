@@ -93,19 +93,19 @@ namespace FFXU.Tests
             string Plays() => Lua(lua, "table.concat({ tostring(Announce.plays(1, 4)), tostring(Announce.plays(2, 4)), tostring(Announce.plays(3, 4)), tostring(Announce.plays(4, 4)) }, ' ')");
             Assert.That(Plays(), Is.EqualTo("false false false true"));
             lua.DoString("Proto.advertise(Announce, " + Able + ")");
-            Assert.That(Lua(lua, "table.concat(Announce.FEATURES, ' ')"), Is.EqualTo("coop parity1 parity2 hash_no_cues fiend_seats"));
+            Assert.That(Lua(lua, "table.concat(Announce.FEATURES, ' ')"), Is.EqualTo("coop2 parity1 parity2 hash_no_cues fiend_seats"));
             Assert.That(Plays(), Is.EqualTo("true true false true"), "Hunt needs visible fiends, which nobody has yet");
             lua.DoString("Proto.advertise(Announce, { parity1 = true, parity2 = true, fiend_seats = false })");
-            Assert.That((Lua(lua, "table.concat(Announce.FEATURES, ' ')"), Plays()), Is.EqualTo(("coop parity1 parity2", "true false false true")));
+            Assert.That((Lua(lua, "table.concat(Announce.FEATURES, ' ')"), Plays()), Is.EqualTo(("coop2 parity1 parity2", "true false false true")));
             // what FFXU has today: fiend seats, and no second parity rule
             lua.DoString("can = Proto.able{ supported = function() return { parity1 = true, parity2 = false, fiend_seats = true } end } Proto.advertise(Announce, can)");
             Assert.That((Lua(lua, "#Announce.FEATURES"), Plays()), Is.EqualTo(("0", "false false false true")));
         }
 
         [TestCase("nil", "Yuna does not play FFXU")]
-        [TestCase("{ features = { coop = true, parity1 = true, parity2 = true }, data_hash = '\\1\\2\\255\\0' }", "Yuna's FFXU has no fiend seats")]
-        [TestCase("{ features = { coop = true, parity1 = true, parity2 = true, fiend_seats = true }, data_hash = '\\9' }", "Yuna's game data is not the same as yours")]
-        [TestCase("{ features = { coop = true, parity1 = true, parity2 = true, fiend_seats = true }, data_hash = '\\1\\2\\255\\0' }", "")]
+        [TestCase("{ features = { coop2 = true, parity1 = true, parity2 = true }, data_hash = '\\1\\2\\255\\0' }", "Yuna's FFXU has no fiend seats")]
+        [TestCase("{ features = { coop2 = true, parity1 = true, parity2 = true, fiend_seats = true }, data_hash = '\\9' }", "Yuna's game data is not the same as yours")]
+        [TestCase("{ features = { coop2 = true, parity1 = true, parity2 = true, fiend_seats = true }, data_hash = '\\1\\2\\255\\0' }", "")]
         public void AMemberPlaysFiendMasterOnlyWithFiendSeatsAndTheSameData(string said, string why)
         {
             var lua = Libraries("Proto = require('lib.battle_proto')");
@@ -276,7 +276,7 @@ namespace FFXU.Tests
                     t.Relay(20, 0, 0xF0, Bytes(w =>
                     {
                         w.Write(new byte[] { 0x46, 0x46, 0x58, 0x55, 1, 3 });
-                        foreach (string name in new[] { "coop", "parity1", "parity2" }) FakeRelay.Str(w, name);
+                        foreach (string name in new[] { "coop2", "parity1", "parity2" }) FakeRelay.Str(w, name);
                         w.Write(new byte[] { 4, 1, 2, 255, 0 });
                     }));
             }
@@ -354,11 +354,11 @@ function game(players, host, masters, take_turns) return assert(Seats.new(Seats.
         }
 
         [Test]
-        public void AFiendsTurnIsItsMastersAndNobodyElseMayCommandIt([Values(false, true)] bool takeTurns)
+        public void AFiendsTurnIsItsMastersAndOnlyTheHostMayStandIn([Values(false, true)] bool takeTurns)
         {
             var lua = Libraries(WithSeats + $"s = game({{ 9, 7, 12 }}, 9, {{ 7 }}, {(takeTurns ? "true" : "false")}) function may(who, actor) return s:may(who, actor, 9) and 1 or 0 end");
             Assert.That(Lua(lua, "table.concat({ s:point(1, 0), s:point(2, 0x14), s:whose(0x14), s:point(3, 1), s:point(4, 0x1B), s:whose(0x1B) }, ' ')"), Is.EqualTo("9 7 7 12 7 7"));
-            Assert.That(Lua(lua, "may(9, 0x14) .. may(7, 0x14) .. may(12, 0x14) .. may(44, 0x14)"), Is.EqualTo("0100"), "not even the host");
+            Assert.That(Lua(lua, "may(9, 0x14) .. may(7, 0x14) .. may(12, 0x14) .. may(44, 0x14)"), Is.EqualTo("1100"), "the host only for a master who does not answer: nobody else ever");
             Assert.That(Lua(lua, "may(9, 0) .. may(7, 0) .. may(7, 1) .. may(7, 8)"), Is.EqualTo("1000"), "and the master no character");
             Assert.That((Lua(lua, "s:holds(7)"), Lua(lua, "s:holds(44)")), Is.EqualTo(("true", "false")));
             string Told(int me, string up = "false") => Lua(lua, $"text(s:here({me}, {up}))").Replace("local", "L").Replace("remote", "r").Replace("ai", ".").Substring(36);
@@ -366,30 +366,32 @@ function game(players, host, masters, take_turns) return assert(Seats.new(Seats.
             Assert.That(Told(9, "true"), Is.EqualTo(". . r r r r r r r r . . ."), "a round's turn is about the party");
         }
 
+        /// <summary>As the desktop mod has it: never to another master, and not to a host who is one.</summary>
         [Test]
-        public void TheFiendsOfWhoIsGoneGoToAnotherMasterOrAreTheirOwn()
+        public void TheFiendsOfWhoIsGoneAreNobodysWhoeverElsePlaysSome()
         {
-            var lua = Libraries(WithSeats + "s = game({ 9, 7, 12, 15 }, 9, { 7, 12, 15 }, true) before = s:heir(7, 9, {}) other = s:heir(7, 9, { [12] = true }) nobody = s:heir(7, 9, { [12] = true, [15] = true }) party = s:heir(9, 9, {})");
-            Assert.That(Lua(lua, "table.concat({ before, other, nobody, party }, ' ')"), Is.EqualTo("12 15 9 9"));
-            Assert.That(Lua(lua, "table.concat({ s:move(7, 12) }, ' ') .. ' | ' .. text(s.owners)"), Is.EqualTo("3 0 | " + Seated("9 9 9 9 9 9 9", 9, 9, "12 12 15 12 12 15 12 12")));
+            var lua = Libraries(WithSeats + "s = game({ 9, 7, 12, 15 }, 9, { 7, 12, 15 }, true)");
+            Assert.That(Lua(lua, "table.concat({ s:move(7, 12) }, ' ') .. ' | ' .. text(s.owners)"), Is.EqualTo("3 3 | " + Seated("9 9 9 9 9 9 9", 9, 9, "0 12 15 0 12 15 0 12")));
             Assert.That(Lua(lua, "table.concat({ s:move(7, 12) }, ' ')"), Is.EqualTo("0 0"), "said twice it moves nothing");
-            // to the host, who does not play fiends: they are nobody's, and act on their own
-            Assert.That(Lua(lua, "table.concat({ s:move(12, 9) }, ' ') .. ' | ' .. text(s.owners)"), Is.EqualTo("6 6 | " + Seated("9 9 9 9 9 9 9", 9, 9, "0 0 15 0 0 15 0 0")));
-            Assert.That(Lua(lua, "table.concat({ s:point(5, 0x14), s:heir(15, 9, {}) }, ' ')"), Is.EqualTo("0 9"));
-            // a host who is a master gets them, and who commands the party still gets the party's
-            lua.DoString("h = game({ 9, 7, 12, 15 }, 9, { 9, 7 }, false) a = h:heir(7, 9, {}) h:move(7, a) b = h:heir(12, 9, {}) h:move(12, b)");
-            Assert.That(Lua(lua, "a .. ' ' .. b .. ' | ' .. text(h.owners)"), Is.EqualTo("9 9 | " + Seated("9 15 9 15 9 15 9", 9, 15, All(9))));
+            Assert.That(Lua(lua, "table.concat({ s:move(12, 9) }, ' ') .. ' | ' .. text(s.owners)"), Is.EqualTo("3 3 | " + Seated("9 9 9 9 9 9 9", 9, 9, "0 0 15 0 0 15 0 0")));
+            Assert.That(Lua(lua, "table.concat({ s:point(5, 0x14), s:whose(0x14) }, ' ')"), Is.EqualTo("0 0"));
+            // a host who is a master gets none, and who commands the party still gets the party's
+            lua.DoString("h = game({ 9, 7, 12, 15 }, 9, { 9, 7 }, false) h:move(7, 9) h:move(12, 9)");
+            Assert.That(Lua(lua, "text(h.owners)"), Is.EqualTo(Seated("9 15 9 15 9 15 9", 9, 15, "9 0 9 0 9 0 9 0")));
         }
 
-        /// <summary>A fiend that is nobody's any more, and whose last player chose for it before they went: its turn has to come to a
-        /// menu point here too, or the choice, which other games may have played already, is not used.</summary>
+        /// <summary>A fiend somebody ever played goes on coming to its menu point in every game, or one that hears of the leave later
+        /// than the others would let it act by itself while they wait for the host's word. One nobody ever played never does.</summary>
         [Test]
-        public void AFiendWithAChoiceStillToPlayIsNotTheGamesOwnYet()
+        public void AFiendWhosePlayerIsGoneWaitsForTheHostToTheEnd()
         {
-            var lua = Libraries(WithSeats + "s = game({ 9, 7 }, 9, { 7 }, false) s:move(7, 9)");
-            string Told(string chosen) => Lua(lua, $"text(s:here(9, false, {chosen}))").Substring(18 * 6 - 6);
-            Assert.That(Lua(lua, "s:here(9, false)[0x14] .. ' ' .. s:here(9, false, { [0x15] = true })[0x14] .. ' ' .. s:here(9, false, { [0x15] = true })[0x15]"), Is.EqualTo("ai ai host"));
-            Assert.That(Told("{ [0x15] = true }"), Does.Not.Contain("remote"));
+            var lua = Libraries(WithSeats + "s = game({ 9, 7 }, 9, { 7 }, false) wild = game({ 9, 7 }, 9, {}, false) s:move(7, 9)");
+            string Seat(string of, int me) => Lua(lua, $"(function() local t = {{}} for slot = 0x14, 0x1B do t[slot - 0x13] = {of}:here({me}, false)[slot] end return table.concat(t, ' ') end)()");
+            string all = string.Join(" ", Enumerable.Repeat("host", 8));
+            Assert.That((Seat("s", 9), Seat("s", 7)), Is.EqualTo((all, all)), "in every game alike");
+            Assert.That(Seat("wild", 9), Is.EqualTo(all.Replace("host", "ai")));
+            Assert.That((Lua(lua, "s:wild(0x14)"), Lua(lua, "wild:wild(0x14)"), Lua(lua, "wild:wild(3)")), Is.EqualTo(("false", "true", "false")));
+            Assert.That((Lua(lua, "s:may(9, 0x14, 9)"), Lua(lua, "s:may(7, 0x14, 9)")), Is.EqualTo(("true", "false")), "the host's word, and nobody else's");
         }
 
         // ---- battles: the seats in every game, and what becomes of a master who goes -----------------------------------
@@ -450,14 +452,16 @@ function game(players, host, masters, take_turns) return assert(Seats.new(Seats.
             t.Until(() => left.All(name => t[name].Game.Over), "the others play on to the end", 6000);
             t.Same(left);
             var seat = t.Of(10).Single();
-            Assert.That((seat.From, seat.Target, U32(seat.Payload, 5), U32(seat.Payload, 9)), Is.EqualTo((9u, 0xFFFFFFFFu, 7u, masters == 1 ? 9u : 12u)));
-            foreach (string name in left)
-                Assert.That(t[name].Said, Does.Contain(masters == 1 ? "The fiends act on their own now." : "Wakka plays Yuna's fiends now."), name);
-            Assert.That(t.Of(4).Where(m => m.Payload[9] >= 0x14).Select(m => m.From).Distinct(), Is.EqualTo(masters == 1 ? new uint[0] : new[] { 12u }));
+            Assert.That((seat.From, seat.Target, U32(seat.Payload, 5), U32(seat.Payload, 9)), Is.EqualTo((9u, 0xFFFFFFFFu, 7u, 9u)));
+            foreach (string name in left) Assert.That(t[name].Said, Does.Contain("Yuna's fiends act on their own now."), name);
+            // turns 3 (0x14), 8 (0x15) and 12 (0x14): the host's word for each fiend that was hers, once, and Wakka's for his own
+            Assert.That(t.Of(4).Where(m => m.Payload[9] >= 0x14).Select(m => (m.From, U32(m.Payload, 5))), Is.EqualTo(new[] { (9u, 3u), (masters == 1 ? 9u : 12u, 8u), (9u, 12u) }));
+            foreach (var m in t.Of(4).Where(m => m.From == 9 && m.Payload[9] >= 0x14))
+                Assert.That((m.Target, FakeRelay.Hex(m.Payload)), Is.EqualTo((0u, FakeRelay.Hex(Cmd(First, U32(m.Payload, 5), m.Payload[9])))), "the plain command, byte for byte");
         }
 
         [Test]
-        public void WithoutAMasterTheFiendsAreTheGamesOwnInEveryGame()
+        public void WithoutAMasterTheFiendsWaitForTheHostInEveryGame()
         {
             using var t = Room(3, "{\"turn_timeout_s\":0}");
             Want(t, "Yuna");
@@ -466,12 +470,12 @@ function game(players, host, masters, take_turns) return assert(Seats.new(Seats.
             t["Yuna"].Click("Leave the room");
             t.Until(() => t.Of(10).Count == 1, "the host gives them away", 60);
             t.Frames(10);
-            foreach (string name in new[] { "Tidus", "Wakka" }) Assert.That(FiendSeats(t[name]), Is.EqualTo("ai"), name);
+            foreach (string name in new[] { "Tidus", "Wakka" }) Assert.That(FiendSeats(t[name]), Is.EqualTo("host"), name);
         }
 
         /// <summary>
         /// The master chose and went. One game has played the choice; the other is a turn behind and knows by then that the fiends
-        /// are nobody's: it has to play the same choice, and only then are they its own.
+        /// are nobody's: it has to play the same choice, and only for what comes after it the host's word.
         /// </summary>
         [Test]
         public void WhatAMasterChoseBeforeGoingIsPlayedInTheGamesBehindToo([Values(false, true)] bool takeTurns, [Values(-1, 3)] int twiceAt, [Values(false, true)] bool refused)
@@ -488,13 +492,14 @@ function game(players, host, masters, take_turns) return assert(Seats.new(Seats.
             t.ToAll(FakeRelay.MemberLeft(7, 0), 7);
             t.Frames(20);
             Assert.That(t["Tidus"].Game.Played, Does.Contain("3:20:1"));
-            Assert.That((t["Wakka"].Game.Turn, t["Wakka"].Game.Seats[0x14], t["Wakka"].Game.Seats[0x15]), Is.EqualTo((2, "host", "ai")));
+            Assert.That((t["Wakka"].Game.Turn, t["Wakka"].Game.Seats[0x14], t["Wakka"].Game.Seats[0x15]), Is.EqualTo((2, "host", "host")));
             t["Wakka"].Game.TurnFrames = 0;
-            t["Wakka"].Game.NoPlain = refused ? 1 : 0;
+            t["Tidus"].Game.NoPlain = refused ? 1 : 0; // (the host's own game does not take the plain command at once: it is asked again)
             t.Until(() => t["Tidus"].Game.Over && t["Wakka"].Game.Over, "the two play on to the end");
             t.Same("Tidus", "Wakka");
             Assert.That(t["Wakka"].Game.Played.Where(x => x.StartsWith("3:")), Is.EqualTo(twiceAt == 3 ? new[] { "3:20:1", "3:20:instinct" } : new[] { "3:20:1" }));
-            Assert.That(FiendSeats(t["Wakka"]), Is.EqualTo("ai"));
+            Assert.That(FiendSeats(t["Wakka"]), Is.EqualTo("host"));
+            Assert.That(t.Of(4).Count(m => m.From == 9 && U32(m.Payload, 5) == 3), Is.EqualTo(twiceAt == 3 ? 1 : 0), "the host speaks only where Yuna had not");
         }
 
         /// <summary>A master whose word for a fiend comes long before its turn does not close the menu that is open here.</summary>
@@ -691,19 +696,20 @@ function game(players, host, masters, take_turns) return assert(Seats.new(Seats.
             string word = turn + ":" + (aFiend ? 0x14 : 1) + ":";
             using var t = Room(3, "{\"turn_timeout_s\":10,\"take_turns\":" + (takeTurns ? "true}" : "false}"), before: p => p.Game.TwiceAt = turn);
             if (aFiend) Want(t, "Yuna");
-            var yuna = t["Yuna"];
-            yuna.Idle = true;
+            // (taking turns, a character's second menu point is the next player's)
+            Player yuna = t["Yuna"], next = takeTurns && !aFiend ? t["Wakka"] : yuna;
+            yuna.Idle = next.Idle = true;
             t.Fight();
             int Said() => t["Tidus"].Game.Played.Count(x => x.StartsWith(word));
             t.Until(() => Said() == 1, "her time runs out", 1500);
             double second = t.Now;
             t.Frames(20);
-            Assert.That(Item(yuna.Hud, "time").Value, Is.EqualTo("10 s"), "the battle's window has the second one's time");
+            Assert.That(Item(next.Hud, "time").Value, Is.EqualTo("10 s"), "the battle's window has the second one's time");
             if (aFiend) Assert.That(Item(Picker(yuna), "time").Value, Is.EqualTo("10 s"), "and so has hers");
-            if (chooses) { if (aFiend) Bite(yuna); else yuna.Game.Choose(0x3A); }
+            if (chooses) { if (aFiend) Bite(yuna); else next.Game.Choose(0x3A); }
             t.Until(() => Said() == 2, "it is answered too", 1500);
             Assert.That(t.Now - second, chooses ? Is.LessThan(1000) : Is.InRange(9500, 10500));
-            yuna.Idle = false;
+            yuna.Idle = next.Idle = false;
             t.Until(() => t.Players.All(p => p.Game.Over || !p.Game.Shared), "it ends");
             t.Same();
             Assert.That(t["Tidus"].Game.Played.Where(x => x.StartsWith(word)), Is.EqualTo(new[] { word + "instinct", word + (!chooses ? "instinct" : aFiend ? "1" : "3a") }));
@@ -944,11 +950,11 @@ function game(players, host, masters, take_turns) return assert(Seats.new(Seats.
         }
 
         /// <summary>
-        /// The master's last word and the host's Seat come in one frame. Whoever has the fiend now has not been asked yet when the
-        /// word is played, also when there is nothing to ask: else their game would go by an instinct, and all others by the word.
+        /// The master's last word and the host's Seat come in one frame. The host has not spoken for the fiend yet when the word is
+        /// played: else its game would go by an instinct, and all others by the word.
         /// </summary>
         [Test]
-        public void AWordFromBeforeTheSeatMovedComesBeforeTheNewMastersOwn([Values(false, true)] bool nothingToChoose, [Values(false, true)] bool takeTurns)
+        public void AWordFromBeforeTheSeatMovedComesBeforeTheHosts([Values(false, true)] bool takeTurns)
         {
             using var t = Room(4, "{\"turn_timeout_s\":0,\"take_turns\":" + (takeTurns ? "true}" : "false}"));
             Want(t, "Yuna", "Wakka");
@@ -956,8 +962,6 @@ function game(players, host, masters, take_turns) return assert(Seats.new(Seats.
             t["Yuna"].Frozen = true;
             string[] left = { "Tidus", "Wakka", "Lulu" };
             t.Until(() => left.All(name => t[name].Game.Waits == 0x14), "all wait for her fiend");
-            t["Wakka"].Idle = true;
-            t["Wakka"].Game.Mum = nothingToChoose;
             foreach (string name in left) t[name].Deaf = true;
             t.Relay(7, 0, 3, Cmd(First, 3, 0x14, FiendBlock(0x14, 0x4001, 2)));
             t.ToAll(FakeRelay.MemberLeft(7, 0), 7);
@@ -965,8 +969,7 @@ function game(players, host, masters, take_turns) return assert(Seats.new(Seats.
             foreach (string name in left) t[name].Deaf = false;
             t.Frames(10);
             foreach (string name in left) Assert.That(t[name].Game.Played.Where(x => x.StartsWith("3:")), Is.EqualTo(new[] { "3:20:1" }), name);
-            Assert.That(t.Of(4).Any(m => m.From == 12 && U32(m.Payload, 5) == 3), Is.False, "and Wakka says nothing for it");
-            t["Wakka"].Idle = false;
+            Assert.That(t.Of(4).Any(m => m.From != 7 && U32(m.Payload, 5) == 3), Is.False, "and nobody else says anything for it");
             t.Until(() => left.All(name => t[name].Game.Over), "the three play on to the end");
             t.Same(left);
         }
@@ -1076,7 +1079,6 @@ function game(players, host, masters, take_turns) return assert(Seats.new(Seats.
         /// <summary>Whatever a stranger, the host or the master itself sends as a fiend's command: it is dropped or refused, the mod goes
         /// on, and all games play the same.</summary>
         [TestCase("a player who has no fiends")]
-        [TestCase("the host")]
         [TestCase("one who watches")]
         [TestCase("an actor who is none")]
         [TestCase("another actor's block")]
@@ -1119,7 +1121,7 @@ function game(players, host, masters, take_turns) return assert(Seats.new(Seats.
                     "noise" => Noise(),
                     _ => Cmd(First, 3, 0x14, bite),
                 };
-                t.Relay(what == "the host" ? 9u : what == "a player who has no fiends" ? 12u : what == "one who watches" ? 30u : 7u, 0, 3, body);
+                t.Relay(what == "a player who has no fiends" ? 12u : what == "one who watches" ? 30u : 7u, 0, 3, body);
                 t.Frame();
             }
             t.Frames(20);
@@ -1198,7 +1200,7 @@ function game(players, host, masters, take_turns) return assert(Seats.new(Seats.
             var host = t["Tidus"];
             var took = Count(host, "lib.battle", "host_deadlines");
             var lua = host.Mod.Script;
-            lua.DoString("GIVEN = 0 local S = require('lib.seats') local heir = S.heir S.heir = function(...) GIVEN = GIVEN + 1 return heir(...) end");
+            lua.DoString("GIVEN = 0 local P = require('lib.battle_proto') local encode = P.encode P.encode = function(m) if m.kind == 'seat' then GIVEN = GIVEN + 1 end return encode(m) end");
             double poses = 0, most = 0, given = 0;
             int frame = 0;
             void Until(Func<bool> so, string why)
@@ -1259,7 +1261,7 @@ function game(players, host, masters, take_turns) return assert(Seats.new(Seats.
             }
             TestContext.Out.WriteLine($"the deadlines take {usual}, and {real} of {set} in the frame that replaces one");
             Assert.That(host.Log, Does.Contain("Player with a long name no 60 does not answer."));
-            Assert.That((real > 900, real <= set, usual <= 600), Is.EqualTo((true, true, true)), $"{real} of {set}, else {usual}");
+            Assert.That((real > usual, real <= set, usual <= 600), Is.EqualTo((true, true, true)), $"{real} of {set}, else {usual}");
         }
 
         /// <summary>

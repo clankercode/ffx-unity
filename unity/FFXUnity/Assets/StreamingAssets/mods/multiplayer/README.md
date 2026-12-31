@@ -136,8 +136,12 @@ shared and the room is told whose game it is.
 
 - **The host's battles are everybody's.** A battle that begins in the host's game begins in every game, on the host's
   save. A guest's own save is put away first and is back afterwards, with the gil, items and AP of a win. Each player
-  commands their own characters, or with "Take turns" all of them in turn. A turn has a time limit (the room's setting, 45 s);
-  who does not choose in time acts on instinct.
+  commands their own characters, or with "Take turns" all of them in turn: every menu that opens for the party is the next
+  player's, the second one after a Switch too. A turn has a time limit (the room's setting, 45 s); who does not choose in time
+  acts on instinct.
+- **The host may play for who does not answer.** FFXU's host takes a silent player's characters for the rest of the battle. A
+  desktop host plays single turns for them instead, and FFXU takes those commands too: the first command for a turn counts in every
+  game, and a player whose menu closes for it is told that the host played.
 - **The games are compared** at every turn. When two differ the players are told, and the host's result counts.
 - **Auto-battle mods step aside by themselves.** While battles are shared F4 is the game's own auto-battle. A mod that plays it,
   the bundled "Smarter Autobattle" too, pauses when the sharing begins and goes on when it ends: nothing has to be switched off
@@ -152,8 +156,9 @@ shared and the room is told whose game it is.
   one, its targets. While the pointer is over the window the number keys pick too, and Backspace goes back. "Act on instinct"
   leaves the choice to the fiend. So does a turn whose time is up, a fiend with nothing to choose from, and a move that the
   game does not take: a fiend never holds a battle up.
-- **When its player goes** (leaves, is removed, falls silent) the fiends go to another who plays fiends, or else act on their
-  own. What the player chose before that is still played, in every game.
+- **When its player goes** (leaves, is removed, falls silent) the fiends act on their own, whoever else plays fiends. What the
+  player chose before that is still played, in every game; from then on the host's game says for each of their turns that they
+  do, and the others wait for that word.
 - **Overdrives** (`lib/overdrive.lua`, mod API 64), where `ffxu.battle_sync` says `overdrives`: only who commands the character
   plays the mini-game, and every other game waits for that score. Nobody else's counts, the host's neither; taking turns it is
   the player whose command it was. All games in the room can do it or no battle is shared. FFXU has to hold the Overdrives before
@@ -192,7 +197,8 @@ alone, in a room of shared battles the host's is everybody's. Nobody has random 
   of shared battles.
 - FFXU's own channel is 0xF0: each FFXU member sends one sticky announce there after joining ("FFXU", u8 version, u8 n and
   n feature names, u8 length and a data hash: what this FFXU can share, and the digest of its battle data). Other clients
-  ignore it.
+  ignore it. Version 2 names shared battles "coop2": they go by the desktop mod's rules since then. An FFXU from before says
+  "coop" and played some turns otherwise, so neither shares a battle with the other, and the room says why.
 - A room of a mode this FFXU cannot play is left **at once**, before the announce: a code can lead into one, and a host may turn
   a room into one. A room of shared battles is left after 5 seconds when a member who was there has not announced FFXU
   (`lib/ffxu_announce.lua`).

@@ -28,6 +28,9 @@
 //! private stream all that is missing? Until a turn is accepted, `brnd[2]`, which their draws come from then, is what
 //! that stream was in the desktop's turn (from the trace). It is no replay, and its table says so.
 //!
+//! After its last turn the battle is played to its end, and the save it leaves is compared by the hash the desktop's End
+//! message has (`save_hash` there; lane mp-coop-rules-parity). Only where every turn was equal: that one must be too.
+//!
 //! Cheats that were on in the desktop game are in no message. `FFXU_DESKTOP_REPLAY_CHEATS` names them, with commas:
 //! `party-invincible`, `always-crit`, `damage-99999`. Each is on for the whole battle; or `name@A-B`, from the update
 //! turn A was accepted in (0: from the start) to the one turn B was (nothing after the dash: to the end). A battle that
@@ -165,6 +168,8 @@ struct Shared {
     commands: Vec<DesktopCommand>,
     /// Each sender's (turn, hash), in order.
     hashes: BTreeMap<u32, Vec<(u32, u32)>>,
+    /// The End, from whoever hosted then: the result and the save hash.
+    end: Option<(u32, u32)>,
     /// The other messages of the battle, by kind.
     others: BTreeMap<u8, usize>,
 }
@@ -301,7 +306,11 @@ impl Recording {
             }
             // Ready, Go, End, Dropped, Seat, Limit, Reel, Away, Call, After
             2 | 3 | 7 | 9..=15 => {
-                *self.battles.entry(battle).or_default().others.entry(kind).or_default() += 1;
+                let b = self.battles.entry(battle).or_default();
+                *b.others.entry(kind).or_default() += 1;
+                if kind == 7 {
+                    b.end = b.end.or(r.u32().zip(r.u32()));
+                }
             }
             _ => return None,
         }
@@ -471,6 +480,7 @@ fn frames_become_starts_commands_and_hashes() {
     assert_eq!(r.unread, BTreeMap::from([(4, 1), (6, 1)]));
     assert_eq!(r.battles.len(), 1);
     let b = &r.battles[&0x1_0002];
+    assert_eq!(b.end, Some((1, 0)));
     let s = b.start.as_ref().unwrap();
     assert_eq!((s.label, s.flags, s.rules, s.encounter), (0x0046_0005, 2, 0x83, [7, 9]));
     assert_eq!(s.rules & (RULE_PARITY_V1 | RULE_PARITY_V2), 3);
@@ -747,6 +757,7 @@ struct Event {
     c: u32,
     point: u32,
 }
+const END: u32 = 4;
 const REFUSED: u32 = 5;
 const READY: u32 = 6;
 const BEGAN: u32 = 7;
@@ -1296,6 +1307,21 @@ impl Play {
     }
 }
 
+impl Play {
+    /// Plays the battle out after its last recorded turn: its result and the hash of the save it leaves, or `None` when it
+    /// does not end.
+    fn play_out(&self, orders: &mut Orders) -> Option<(u32, u32)> {
+        for _ in 0..QUIET {
+            if self.status().running == 0 {
+                break;
+            }
+            self.give(orders);
+            self.step();
+        }
+        self.told(END).first().map(|e| (e.a, e.point))
+    }
+}
+
 /// One turn of both games.
 struct Pair<'a> {
     turn: u32,
@@ -1375,6 +1401,7 @@ fn play(id: u32, folder: &Path) {
     // each was seen to take when it was written: did the game leave it so? told after the table
     let changed: Vec<_> =
         cheats.iter().filter(|c| p.byte(c.addr) != u8::from(Cheat::is_on(&cheats, c.addr, reached))).collect();
+    let end = b.end.filter(|_| !probed).map(|e| (e, p.play_out(&mut orders)));
     let given = p.told(COMMAND_GIVEN).iter().filter(|e| e.c == 1).count();
     p.stop();
     let own = tapped(Path::new(&std::env::var_os("FFXU_BATTLE_TAP_RECORD").unwrap()));
@@ -1400,6 +1427,13 @@ fn play(id: u32, folder: &Path) {
         eprintln!("PARITYV2: the monsters' private stream is in all {n} hashes here; it moved by turns {moved:?}");
     }
     tell_verdict(id, b, &pairs, probed);
+    let all_equal = pairs.iter().all(|p| p.verdict() == Ok(None));
+    if let Some(((result, save), here)) = end {
+        let here = here.map_or("no end".to_owned(), |(r, h)| format!("result {r}, save {h:08x}"));
+        let same = here == format!("result {result}, save {save:08x}");
+        eprintln!("END {id:08x}: the desktop's: result {result}, save {save:08x}; here: {here}; every turn equal: {all_equal}");
+        assert!(same || !all_equal, "the same battle left another save here");
+    }
     // after all that was measured is told
     assert!(own.iter().all(|t| t.3.hash(rules) == Some(t.2)), "a hash here is not that of its own state");
     assert!(changed.is_empty(), "the game changed a cheat by turn {reached}: {changed:x?}");
