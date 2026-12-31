@@ -117,6 +117,44 @@ struct DuelState {
     hidden: u32,
 }
 
+/// `ffxu_overdrive_state`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Limits {
+    armed: u32,
+    running: u32,
+    battle: u32,
+    role: u32,
+    local_actors: u32,
+    timeout_ms: u32,
+    chr: i32,
+    seq: i32,
+    remote: u32,
+    open_ms: u32,
+    queued: u32,
+    events: u32,
+}
+
+/// `ffxu_overdrive_event`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+struct LimitEvent {
+    id: u64,
+    kind: u32,
+    battle: u32,
+    update: u32,
+    chr: u32,
+    seq: i32,
+    remote: u32,
+    from: u32,
+    count: i32,
+    x: f32,
+    y: f32,
+    symbols: [u8; 12],
+    brnd: [u32; 68],
+    reserved: u32,
+}
+
 /// `ffxu_buf`.
 #[repr(C)]
 struct Buf {
@@ -166,6 +204,13 @@ unsafe extern "C" {
     fn ffxu_battle_sync_drive_duel(g: *mut Game, s: *const Start, d: *const Duel, block: *const u8, len: u32, keep: u32) -> i32;
     fn ffxu_battle_sync_duel(g: *mut Game, out: *mut DuelState) -> i32;
     fn ffxu_battle_sync_duel_forfeit(g: *mut Game, who: u32) -> i32;
+    fn ffxu_battle_sync_duel_facts(g: *mut Game, save: *mut u8, save_len: u32, tables: *mut u8, tables_len: u32) -> i32;
+    fn ffxu_overdrive_sync_arm(g: *mut Game, on: i32, timeout_ms: u32) -> i32;
+    fn ffxu_overdrive_sync_heartbeat(g: *mut Game) -> i32;
+    fn ffxu_overdrive_sync_set_local_actors(g: *mut Game, mask: u32) -> i32;
+    fn ffxu_overdrive_sync_status(g: *mut Game, out: *mut Limits) -> i32;
+    fn ffxu_overdrive_sync_events(g: *mut Game, after: u64, out: *mut LimitEvent, max: u32, lost: *mut u64) -> i32;
+    fn ffxu_overdrive_sync_inject_limit(g: *mut Game, battle: u32, chr: u32, seq: i32, count: i32, x: f32, y: f32) -> i32;
     fn ffxu_request_save_borrow(g: *mut Game, block: *const u8, len: u32, keep: u32) -> i32;
     fn ffxu_save_borrow_state(g: *mut Game) -> i32;
     fn ffxu_battle_sync_seats(g: *mut Game, owners: *const u8, count: u32) -> i32;
@@ -202,6 +247,8 @@ const BLOCK: usize = 0x68c0;
 const BRND: u32 = 0x0113_5ee0;
 /// `g_BtlStatus` (u8).
 const STATUS: u32 = 0x0112_a8e0;
+/// `g_BtlExe`: the game was asked for a battle (2: by its label).
+const REQUESTED: u32 = 0x0112_a8e2;
 /// The game's auto-battle key and its flag (u32).
 const F4: i64 = 0x3e;
 const AUTO_BATTLE: u32 = 0x0133_d6e0;
@@ -1980,12 +2027,16 @@ impl Play {
 
     /// Everything a duel needs, up to its battle's start.
     fn challenge(&self, start: &Start, block: &[u8], d: &Duel, seats: [u8; 0x1c]) {
+        self.ask_for_duel(start, block, d, seats);
+        self.step_until(3000, "the duel's start", || self.status().running == 1);
+        assert_eq!(self.duel(), DuelState { stage: 1, forfeit: 3, ..DuelState::default() });
+    }
+
+    fn ask_for_duel(&self, start: &Start, block: &[u8], d: &Duel, seats: [u8; 0x1c]) {
         self.arm();
         self.seat(seats);
         assert_eq!(unsafe { ffxu_request_save_borrow(self.g, block.as_ptr(), BLOCK as u32, 0) }, 1);
         assert_eq!(unsafe { ffxu_battle_sync_drive_duel(self.g, start, d, block.as_ptr(), BLOCK as u32, 0) }, 0);
-        self.step_until(3000, "the duel's start", || self.status().running == 1);
-        assert_eq!(self.duel(), DuelState { stage: 1, forfeit: 3, ..DuelState::default() });
     }
 
     /// The six as they stand at the barrier.
@@ -2178,13 +2229,15 @@ fn check_duel_hashes(path: &Path) {
     let states: Vec<_> = lines.filter(|l| l["kind"] == "turn").map(|l| unhex(&l["state"])).collect();
     assert!(!states.is_empty() && states.len() == r.turns.len());
     for (state, turn) in states.iter().zip(&r.turns) {
-        // 0x33 bytes a live actor (its slot, then what is hashed), two and one of the battle, 8 more an actor, the forfeit
-        let n = (state.len() - 4) / (0x33 + 8);
-        assert_eq!(state.len(), n * (0x33 + 8) + 4);
+        // 0x33 bytes a live actor (its slot, then what is hashed), two and one of the battle, under ParityV2 the monsters'
+        // private word, 8 more an actor, the forfeit
+        let battle = if r.start.rules & 2 != 0 { 7 } else { 3 };
+        let n = (state.len() - battle - 1) / (0x33 + 8);
+        assert_eq!(state.len(), n * (0x33 + 8) + battle + 1);
         let (actors, rest) = state.split_at(n * 0x33);
         let h = actors.chunks(0x33).fold(0x811c_9dc5, |h, a| fnv(h, &a[1..]));
-        let h = fnv(fnv(h, &rest[..3]), &rest[3..3 + 8 * n]);
-        assert_eq!(fnv(fnv(h, &bags), &rest[3 + 8 * n..]), turn.2, "turn {}", turn.0);
+        let h = fnv(fnv(h, &rest[..battle]), &rest[battle..battle + 8 * n]);
+        assert_eq!(fnv(fnv(h, &bags), &rest[battle + 8 * n..]), turn.2, "turn {}", turn.0);
     }
 }
 
@@ -2194,6 +2247,9 @@ fn play_duel_out(folder: &Path, how: &str) {
     let (own, map) = (p.block(), p.memory(ABILITY_MAP, 7 * 0x1c));
     let mut block = p.memory(SAVE_BLOCK, BLOCK);
     let d = teams(&mut block);
+    if how == "off" {
+        return play_duel_off(p, &block, &d, &own, &map);
+    }
     p.challenge(&duel_start(), &block, &d, seated(REMOTE, 0));
     let mut want = (1, 0);
     match how {
@@ -2255,7 +2311,12 @@ fn play_duel_out(folder: &Path, how: &str) {
     assert_eq!((end.a, p.duel().result), want);
     p.step_until(3000, "the field", || p.memory(STATUS, 1) == [0]);
     p.after_the_duel(&own, &map);
-    // the player's next battle is the game's: monsters to fight, three in front, everyone's commands
+    play_the_next_battle(&p);
+    p.stop();
+}
+
+/// The player's next battle is the game's: monsters to fight, three in front, everyone's commands.
+fn play_the_next_battle(p: &Play) {
     p.close_menus();
     assert_eq!(unsafe { ffxu_request_battle(p.g, 6, 0, 0) }, 1);
     p.step_until(3000, "the next battle", || p.word(WINDOW_OPEN) != 0);
@@ -2263,6 +2324,21 @@ fn play_duel_out(folder: &Path, how: &str) {
     assert!(p.stands(HIDDEN));
     p.f4_on();
     p.to_the_battles_end();
+}
+
+/// The sharing ends when the duel is accepted and has not started: nothing starts, and the save goes back. (The game is
+/// asked for the stage and starts it within one step, so a disarm between those two is in drive.rs's own tests.)
+fn play_duel_off(p: Play, block: &[u8], d: &Duel, own: &[u8], map: &[u8]) {
+    p.ask_for_duel(&duel_start(), block, d, seated(REMOTE, 0));
+    assert_eq!(unsafe { ffxu_battle_sync_arm(p.g, 0, 0) }, 1);
+    assert_eq!(unsafe { ffxu_request_save_abort(p.g) }, 1);
+    for _ in 0..120 {
+        p.step();
+        assert_eq!((p.memory(STATUS, 1), p.duel().stage), (vec![0], 0), "the stage started");
+    }
+    assert_eq!((p.memory(REQUESTED, 1), unsafe { ffxu_save_borrow_state(p.g) }), (vec![0], 0));
+    assert!(p.block() == own && p.memory(ABILITY_MAP, 7 * 0x1c) == map, "not the player's own");
+    play_the_next_battle(&p);
     p.stop();
 }
 
@@ -2341,6 +2417,242 @@ fn a_duel_of_six_is_the_same_on_two_games() {
     [here, there].iter().for_each(|path| check_duel_hashes(path));
 }
 
+// ---- Overdrives in a duel, under both parity rules (lane mp-duel-engine)
+
+/// Who uses an Overdrive at their first menu point: the window's command, the Overdrive, whether it is for the whole other
+/// team, and whether it has a mini-game. Tidus is on team A; Auron and Kimahri are on team B. (Auron's 0x3064 would throw
+/// its target out of the battle, and who is out of it has given the duel up for their team, as on the desktop.)
+const LIMITS: [(u32, u16, u16, bool, bool); 3] =
+    [(0, 0x3119, 0x3060, false, true), (2, 0x311b, 0x3065, true, true), (3, 0x311a, 0x3068, false, false)];
+/// Both parity rules and the duel's.
+const DUEL_RULES_V2: u32 = 0x23;
+/// A character's record in the save block, and in it the HP and their most, twice (u32), the gauge and its full mark (u8).
+const PLY: usize = 0x55cc;
+const PLY_LEN: usize = 0x94;
+const PLY_HP: [usize; 2] = [0x1c, 0x24];
+const PLY_GAUGE: usize = 0x39;
+/// The state of Tidus' bar and of Auron's sequence (i16): 4 while it is played.
+const BAR: u32 = 0x0133_d734;
+const SEQUENCE: u32 = 0x0133_d6f4;
+
+/// The duelists with full gauges, and HP that outlast an Overdrive.
+fn with_full_gauges(block: &mut [u8]) {
+    for chr in 0..7 {
+        let ply = &mut block[PLY + PLY_LEN * chr..][..PLY_LEN];
+        PLY_HP.iter().for_each(|&o| ply[o..o + 4].copy_from_slice(&30_000u32.to_le_bytes()));
+        ply[PLY_GAUGE] = ply[PLY_GAUGE + 1];
+    }
+}
+
+impl Play {
+    fn limits(&self) -> Limits {
+        let mut s = Limits::default();
+        assert_eq!(unsafe { ffxu_overdrive_sync_status(self.g, &mut s) }, 1);
+        s
+    }
+
+    /// Every mini-game's result so far.
+    fn limit_results(&self) -> Vec<LimitEvent> {
+        let mut out = [unsafe { std::mem::zeroed::<LimitEvent>() }; 32];
+        let mut lost = 0;
+        let n = unsafe { ffxu_overdrive_sync_events(self.g, 0, out.as_mut_ptr(), 32, &mut lost) };
+        assert_eq!(lost, 0);
+        out[..usize::try_from(n).unwrap()].iter().filter(|e| e.kind == 2).copied().collect()
+    }
+
+    fn arm_limits(&self, local: u32) {
+        // never by the clock: a loaded machine is slow
+        assert_eq!(unsafe { ffxu_overdrive_sync_arm(self.g, 1, 600_000) }, 1);
+        assert_eq!(unsafe { ffxu_overdrive_sync_set_local_actors(self.g, local) }, 1);
+    }
+
+    /// The mini-game that is up, played as a player does, by keys alone: a press of the bar as its marker comes to the
+    /// zone (how early is learnt from the misses), or the sequence button by button.
+    fn play_limit(&self) {
+        let half = |a: u32| self.u16(a) as i16;
+        let mut leads = [2, 3, 1, 4, 5, 0].into_iter().cycle();
+        let mut lead = leads.next().unwrap();
+        for _ in 0..2000 {
+            unsafe { ffxu_overdrive_sync_heartbeat(self.g) };
+            if self.limits().chr < 0 {
+                return;
+            }
+            if half(BAR) == 4 {
+                let at = |o: u32| i32::from(half(BAR + 2 + o));
+                let next = at(0xc) + lead * at(0xe);
+                if at(0xe) > 0 && (at(6)..=at(8)).contains(&next) {
+                    self.press(CONFIRM);
+                    lead = leads.next().unwrap();
+                    continue;
+                }
+            } else if half(SEQUENCE) == 4 {
+                let done = half(0x0133_d6fc);
+                let key = match self.u16(self.word(0x0133_d704) + 2 * done as u32) {
+                    0x1000 => 0xc8,
+                    0x2000 => 0xcd,
+                    0x4000 => 0xd0,
+                    0x8000 => 0xcb,
+                    0x0004 => 0x1f,
+                    0x0008 => 0x20,
+                    0x0001 => 0xc9,
+                    0x0002 => 0xd1,
+                    0x0010 => 0x2f,
+                    0x0020 => 0x2e,
+                    0x0040 => 0x2d,
+                    0x0080 => 0x2c,
+                    button => panic!("button {button:#x}"),
+                };
+                self.press(key);
+                continue;
+            }
+            self.step();
+        }
+        panic!("the mini-game never ends: {:?}", self.limits());
+    }
+
+    /// A duel up to Go in which this game plays the mini-games of the characters in `local`.
+    fn challenge_with_limits(&self, start: &Start, block: &[u8], d: &Duel, local: u32, hold: u32) {
+        self.arm_limits(local);
+        self.challenge(start, block, d, seated(REMOTE, 0));
+        self.step_until(3000, "the barrier", || self.told(READY).is_some());
+        self.check_six(d);
+        self.through_the_barrier(hold);
+        assert_eq!((self.limits().running, self.limits().local_actors), (1, local));
+    }
+}
+
+/// The challenger's game: everyone in [`LIMITS`] uses their Overdrive, the mini-games are played here, and the rest attack.
+fn play_duel_limits(folder: &Path) {
+    let p = Play::boot(folder, 109);
+    let (own, map) = (p.block(), p.memory(ABILITY_MAP, 7 * 0x1c));
+    // what C# makes a team of is what is in memory
+    let (mut save, mut tables) = (vec![0u8; BLOCK], vec![0u8; 3272]);
+    let facts = |save: &mut [u8], tables: &mut [u8], len| unsafe {
+        ffxu_battle_sync_duel_facts(p.g, save.as_mut_ptr(), BLOCK as u32, tables.as_mut_ptr(), len)
+    };
+    assert_eq!((facts(&mut save, &mut tables, 3271), facts(&mut save, &mut tables, 3272)), (0, 1));
+    assert!(save == p.memory(SAVE_BLOCK, BLOCK), "the live save");
+    assert_eq!(tables[3268..], [3, 0, 0, 0], "both tables were read");
+    assert!(tables[3072..3268] == map[..], "the game's own sums");
+    assert!(tables[..1024].chunks(4).any(|k| k[2] != 0) && tables[1024..3072].chunks(8).any(|a| a[0] != 0));
+
+    let mut block = p.memory(SAVE_BLOCK, BLOCK);
+    with_full_gauges(&mut block);
+    let d = teams(&mut block);
+    let start = Start { rules: DUEL_RULES_V2, ..duel_start() };
+    p.challenge_with_limits(&start, &block, &d, 0x7f, 20);
+    let battle = p.status().battle;
+    let mut seen = p.told(BEGAN).unwrap().seq;
+    let mut used = Vec::new();
+    for _ in 0..30000 {
+        if p.status().running == 0 {
+            break;
+        }
+        if p.limits().chr >= 0 {
+            p.play_limit();
+        }
+        p.step();
+        unsafe { ffxu_overdrive_sync_heartbeat(p.g) };
+        let Some(at) = p.since(&mut seen).into_iter().find(|e| e.kind == POINT) else { continue };
+        let foes = p.standing(&d, at.a)[1];
+        let foe = 1 << foes.trailing_zeros();
+        let limit = LIMITS.iter().find(|l| l.0 == at.a && !used.contains(&at.a));
+        let block = limit.map_or_else(
+            || block_of(at.a, &[(0x3000, 0xff, foe)]),
+            |&(_, window, id, all, _)| block_of(at.a, &[(window, id, if all { foes } else { foe })]),
+        );
+        assert_eq!(p.offer(battle, &at, &block, 0, &mut seen), None, "{} with {limit:x?}", at.a);
+        if limit.is_some() {
+            used.push(at.a);
+        }
+    }
+    assert_eq!(used.len(), LIMITS.len(), "each of them had a turn: {used:?}");
+    let results = p.limit_results();
+    let mut played: Vec<u32> = results.iter().map(|r| r.chr).collect();
+    played.sort_unstable();
+    assert_eq!(played, LIMITS.iter().filter(|l| l.4).map(|l| l.0).collect::<Vec<_>>(), "{results:?}");
+    assert!(results.iter().all(|r| (r.remote, r.from, r.seq) == (0, 1, 1) && r.count > 0), "played here: {results:?}");
+    let told: Vec<_> = results.iter().map(|r| serde_json::json!([r.chr, r.count, r.x.to_bits(), r.y.to_bits()])).collect();
+    eprintln!("DUEL LIMITS: {used:?}, chr count x y {told:?}, {} turns", p.turns().len());
+    std::fs::write(limits_file(&PathBuf::from(std::env::var_os("FFXU_BATTLE_TAP_RECORD").unwrap())), serde_json::to_string(&told).unwrap()).unwrap();
+    p.tell_duel(&[]);
+    assert_eq!(unsafe { ffxu_overdrive_sync_arm(p.g, 0, 0) }, 1);
+    p.after_the_duel(&own, &map);
+    p.stop();
+}
+
+/// Where the results are kept, beside the recording.
+fn limits_file(recording: &Path) -> PathBuf {
+    recording.with_extension("limits")
+}
+
+/// The other duelist's game: another save, other random streams, a longer wait. It is held in both mini-games until the
+/// results of the first game come, and its duel is the same one, turn by turn.
+fn play_duel_limits_there(folder: &Path) {
+    let r = recording();
+    let kept = std::fs::read_to_string(limits_file(Path::new(&std::env::var_os(RECORDING).unwrap()))).unwrap();
+    let results: Vec<[u64; 4]> = serde_json::from_str(&kept).unwrap();
+    let p = Play::boot(folder, 7);
+    assert_eq!(unsafe { ffxu_eval_write(p.g, BRND, [0x5a; 68 * 4].as_ptr(), 68 * 4) }, 1);
+    let (own, map) = (p.block(), p.memory(ABILITY_MAP, 7 * 0x1c));
+    let d = teams(&mut r.block.clone());
+    assert_eq!(r.start.rules, DUEL_RULES_V2);
+    p.challenge_with_limits(&r.start, &r.block, &d, 0, 200);
+    let battle = p.status().battle;
+    let mut seen = p.told(BEGAN).unwrap().seq;
+    let mut held = 0;
+    p.step_until(30000, "the duel's end", || {
+        unsafe { ffxu_overdrive_sync_heartbeat(p.g) };
+        let s = p.limits();
+        if s.chr >= 0 && s.remote == 1 {
+            let turns = p.turns().len();
+            (0..90).for_each(|_| p.step());
+            assert_eq!((p.limits().chr, p.turns().len()), (s.chr, turns), "held");
+            let &[_, count, x, y] = results.iter().find(|r| r[0] == s.chr as u64).expect("its result");
+            let (x, y) = (f32::from_bits(x as u32), f32::from_bits(y as u32));
+            let taken = unsafe { ffxu_overdrive_sync_inject_limit(p.g, s.battle, s.chr as u32, s.seq, count as i32, x, y) };
+            assert_eq!(taken, 1, "{s:?} {count} {x} {y}");
+            held += 1;
+        }
+        for at in p.since(&mut seen) {
+            assert_ne!(at.kind, UNFIT, "{at:?}");
+            if at.kind == POINT {
+                let c = r.commands.iter().find(|c| is_for(c, &at)).unwrap_or_else(|| panic!("no command for {at:?}"));
+                assert_eq!(p.submit(battle, c), 0);
+            }
+        }
+        p.status().running == 0
+    });
+    assert_eq!(held, results.len(), "both mini-games were the other game's");
+    assert_eq!(p.turns(), r.turns);
+    eprintln!("DUEL LIMITS THERE: {} turns, every hash the same", r.turns.len());
+    p.tell_duel(&[]);
+    assert_eq!(unsafe { ffxu_overdrive_sync_arm(p.g, 0, 0) }, 1);
+    p.after_the_duel(&own, &map);
+    p.stop();
+}
+
+/// ParityV2 and Overdrives of both teams in one duel: the same on two games with different saves.
+#[test]
+fn a_duels_overdrives_are_the_same_on_two_games() {
+    const TEST: &str = "a_duels_overdrives_are_the_same_on_two_games";
+    match as_child() {
+        Some((k, folder)) if k == "duel-limits" => return play_duel_limits(&folder),
+        Some((k, folder)) if k == "duel-limits-there" => return play_duel_limits_there(&folder),
+        Some((k, _)) => panic!("no child {k}"),
+        None => {}
+    }
+    if !has_game(TEST) {
+        return;
+    }
+    let recordings = Recordings::new("duel-limits");
+    let (here, there) = (recordings.0.join("here.jsonl"), recordings.0.join("there.jsonl"));
+    let _ = std::fs::remove_dir_all(child_with(TEST, "duel-limits", "duel-limits", &[("FFXU_BATTLE_TAP_RECORD", &here)]));
+    let env = [(RECORDING, here.as_path()), ("FFXU_BATTLE_TAP_RECORD", &there)];
+    let _ = std::fs::remove_dir_all(child_with(TEST, "duel-limits-there", "duel-limits-there", &env));
+    [here, there].iter().for_each(|path| check_duel_hashes(path));
+}
+
 fn duel_children(test: &str, kinds: &[&str]) {
     match as_child() {
         Some((k, folder)) if k == "duel-windows" => play_duel_windows(&folder),
@@ -2362,7 +2674,7 @@ fn a_duels_windows_offer_the_other_team() {
 
 #[test]
 fn every_way_out_of_a_duel_leaves_the_players_own_game() {
-    let kinds = ["duel-early", "duel-left", "duel-escape", "duel-flee", "duel-load"];
+    let kinds = ["duel-early", "duel-left", "duel-escape", "duel-flee", "duel-load", "duel-off"];
     duel_children("every_way_out_of_a_duel_leaves_the_players_own_game", &kinds);
 }
 

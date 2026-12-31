@@ -546,6 +546,14 @@ typedef struct ffxu_battle_duel_state {
 } ffxu_battle_duel_state;
 int32_t ffxu_battle_sync_duel(ffxu_game *g, ffxu_battle_duel_state *out);
 int32_t ffxu_battle_sync_duel_forfeit(ffxu_game *g, uint32_t who);
+/* Lane mp-duel-engine: what a player's team for a duel is made of. save (FFXU_BATTLE_SYNC_BLOCK bytes) gets the live
+ * save block: a player's, never log it, and another player's while one is borrowed. tables (FFXU_DUEL_TABLES bytes,
+ * little-endian): 256 sphere grid node kinds of 4 bytes (u16 the stats, u8 how much), 256 auto-abilities of 8 (u8
+ * percent, at 2 u16 the stats, at 4 u16 flags), the game's own sums of the grid (7 * 0x1c bytes, as an ability record of
+ * ffxu_battle_duel) and a u32: bit 0 the kinds were read, bit 1 the auto-abilities. An ID a table does not have has its
+ * first record, as the game answers. 1 when written, 0 without a game, for a null pointer or another length. */
+#define FFXU_DUEL_TABLES 3272u
+int32_t ffxu_battle_sync_duel_facts(ffxu_game *g, uint8_t *save, uint32_t save_len, uint8_t *tables, uint32_t tables_len);
 
 /* The load barrier. A driven battle always waits, loaded, at the game's load status 0x16 until _go; after _hold(1)
  * the battles this game starts itself do too (from the next one on). A READY event says it waits. There is no time

@@ -168,6 +168,32 @@ pub unsafe extern "C" fn ffxu_battle_sync_duel_forfeit(g: *mut Game, who: u32) -
     unsafe { with_game(g, |_| i32::from(battle_sync::forfeit_duel(who))) }
 }
 
+/// Lane mp-duel-engine: the live save block into `save` (`FFXU_BATTLE_SYNC_BLOCK` bytes) and the tables a team is made
+/// with into `tables` (`FFXU_DUEL_TABLES` bytes). 1 when written, 0 without a game, for a null pointer or another length.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_battle_sync_duel_facts(
+    g: *mut Game,
+    save: *mut u8,
+    save_len: u32,
+    tables: *mut u8,
+    tables_len: u32,
+) -> i32 {
+    let sizes = save_len as usize == SAVE_BLOCK_LEN && tables_len as usize == battle_sync::DUEL_TABLES_LEN;
+    if save.is_null() || tables.is_null() || !sizes {
+        return 0;
+    }
+    unsafe {
+        with_game(g, |g| {
+            let Some(shared) = g.shared().filter(|_| g.running()) else { return 0 };
+            let mem = crate::battle::Overlay::new(shared.arena());
+            // SAFETY: the caller passes both blocks with the lengths looked at above.
+            battle_sync::duel_save(&mem, &mut *save.cast::<[u8; SAVE_BLOCK_LEN]>());
+            tables.cast::<[u8; battle_sync::DUEL_TABLES_LEN]>().write(battle_sync::duel_tables(&mem));
+            1
+        })
+    }
+}
+
 /// Lane B611 (mp-battle-api): begins a battle of this game's own by its label, on the player's own save, at the next frame
 /// boundary. 0 when accepted, else why not (`FFXU_BATTLE_REFUSED_*`).
 #[unsafe(no_mangle)]

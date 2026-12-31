@@ -59,9 +59,13 @@ namespace FFXU.Modding
         public byte[] Block;
         /// <summary>What the player takes home (<c>restored</c>).</summary>
         public SaveSpoils Spoils;
+        /// <summary>A duel's sides and how it ended, and whether the other game has yet to be told (<c>duel</c>); the sides of the
+        /// duel that is shared no more (<c>fault</c>).</summary>
+        public BattleDuelState Duel;
+        public bool Tell;
     }
 
-    public sealed class SharedBattle
+    public sealed partial class SharedBattle
     {
         public enum Roles { None, Host, Guest }
         /// <summary>Asked: a guest waits for its save to be borrowed and for the game to take the battle. Loaded: it waits for Go.</summary>
@@ -137,6 +141,7 @@ namespace FFXU.Modding
         {
             if (game is not { Running: true }) return NoGame;
             if (Shared) return "a shared battle runs";
+            _resume = null;
             if ((rules & ~(uint)ArmRules) != 0) return $"this game does not play by the rules 0x{rules & ~(uint)ArmRules:x2}";
             // the monsters' own stream starts from the seed that ParityV1 puts back: no Start has the one alone
             if ((rules & BattleStart.ParityV2) != 0) rules |= BattleStart.ParityV1;
@@ -182,6 +187,7 @@ namespace FFXU.Modding
         public string Seat(IBattleSyncGame game, Owner[] owners)
         {
             if (Role == Roles.None) return NotArmed;
+            if (_duel != null) return "a duel's seats stay as they are";
             if (!game.Seat(owners)) return "the game refused the seats";
             Array.Copy(owners, _seats, _seats.Length);
             _seated = true;
@@ -216,9 +222,13 @@ namespace FFXU.Modding
         }
 
         /// <summary>Why this game cannot play <paramref name="s"/>, or null.</summary>
-        public static string Unplayable(BattleStart s)
+        /// <param name="s">The start.</param>
+        /// <param name="agreed">It is the duel this player agreed to (<see cref="PlayDuel"/>). Any other duel is none to play: its
+        /// save would have a stranger's word for what is in it.</param>
+        public static string Unplayable(BattleStart s, bool agreed = false)
         {
-            if ((s.Rules & ~KnownRules) != 0) return $"this game does not play by the rules 0x{s.Rules & ~KnownRules:x2}";
+            int known = agreed ? KnownRules | BattleStart.Pvp : KnownRules;
+            if ((s.Rules & ~known) != 0) return $"this game does not play by the rules 0x{s.Rules & ~known:x2}";
             if ((s.Flags & BattleStart.AwayTakeover) != 0) return "this game does not take over for players who are away";
             return s.Late.Count > 0 ? "this game does not play battles that members join later" : null;
         }
@@ -230,7 +240,7 @@ namespace FFXU.Modding
             if (Role != Roles.Guest) return "only a guest applies a start";
             if (Shared) return "a shared battle runs";
             if (!_seated) return "say who plays whom first (set_seats)";
-            if (Unplayable(s) is { } why) return why;
+            if (Unplayable(s, ReferenceEquals(s, _duel?.Start)) is { } why) return why;
             _start = s;
             _digest = SeedDigest(s);
             _asked = _lent = _driven = _go = false;
@@ -386,6 +396,8 @@ namespace FFXU.Modding
         {
             bool shared = Shared;
             uint battle = Battle;
+            var duel = OutOfDuel(game);
+            _resume = null;
             if (game != null)
             {
                 game.Arm(false, 0);
@@ -396,16 +408,17 @@ namespace FFXU.Modding
             _seated = false;
             Array.Clear(_seats, 0, _seats.Length);
             Clear(Phases.Off);
-            if (shared) Push(new SharedBattleEvent { Kind = "fault", Battle = battle, Text = why ?? "the mod let it go" });
+            if (shared) Push(new SharedBattleEvent { Kind = "fault", Battle = battle, Text = why ?? "the mod let it go", Duel = duel });
         }
 
         private void Drop(IBattleSyncGame game, string why)
         {
             uint battle = Battle;
+            var duel = OutOfDuel(game);
             game.Arm(false, 0);
             ReturnSave(game);
             Clear(Phases.Armed);
-            Push(new SharedBattleEvent { Kind = "fault", Battle = battle, Text = why });
+            Push(new SharedBattleEvent { Kind = "fault", Battle = battle, Text = why, Duel = duel });
             // armed anew the battle that goes on is no shared one
             if (!ArmGame(game)) End(game, null);
         }
@@ -420,6 +433,7 @@ namespace FFXU.Modding
         private void Clear(Phases phase)
         {
             Phase = phase;
+            _duel = null;
             _start = null;
             _native = Battle = 0;
             _asked = _lent = _driven = _go = _begun = false;
@@ -439,6 +453,7 @@ namespace FFXU.Modding
                 return;
             }
             if (Watching) ReadBorrow(game, now);
+            WatchDuel(game);
             if (Role == Roles.None) return;
             if (Phase == Phases.Asked) Ask(game, now);
             ReadTap(game, now);
@@ -454,16 +469,17 @@ namespace FFXU.Modding
             if (!_lent)
             {
                 if (_asked) return; // the answer is on its way
-                _asked = game.Borrow(_start.Save, out string refused);
+                _asked = Lend(game, out string refused);
                 if (_asked) _borrows.Enqueue(Battle);
                 else Drop(game, refused ?? "the save could not be borrowed");
                 return;
             }
             if (!game.Borrowed) return; // it went back: the event that says why is on its way
-            game.Commanded(OwnMembers());
+            // whoever commanded somebody takes home what was won, and nothing is won in a duel
+            if (_duel == null) game.Commanded(OwnMembers());
             var s = _start;
-            var refusal = game.Drive(new FfxGame.BattleSyncStart { Scene = s.Label, FirstStrike = s.FirstStrike, EncounterA = s.A, EncounterB = s.B, Rules = s.Rules,
-                Brnd = s.Brnd, Rnd = s.Rnd, Rnd2 = s.Rnd2, RandFixed = s.RandFixed }, s.Save);
+            var refusal = Ask(game, new FfxGame.BattleSyncStart { Scene = s.Label, FirstStrike = s.FirstStrike, EncounterA = s.A, EncounterB = s.B, Rules = s.Rules,
+                Brnd = s.Brnd, Rnd = s.Rnd, Rnd2 = s.Rnd2, RandFixed = s.RandFixed });
             if (refusal != Refusal.None) { Refused(game, refusal, now); return; }
             _driven = true;
             if (_go) game.Go();
@@ -563,6 +579,7 @@ namespace FFXU.Modding
 
         private void Take(IBattleSyncGame game, in TapEvent e, double now)
         {
+            if (_duel != null) ReadDuelsEnd(game, in e);
             if (e.Kind == TapEvent.Refused)
             {
                 if (Phase == Phases.Asked && _driven) Refused(game, (Refusal)e.A, now);
@@ -594,6 +611,7 @@ namespace FFXU.Modding
                     Phase = Phases.Loaded;
                     _loadedAt = now;
                     Push(new SharedBattleEvent { Kind = "loaded", Battle = Battle });
+                    if (_duel != null) DuelLoaded(game);
                     break;
                 case TapEvent.Began:
                     Phase = Phases.Running;
@@ -664,7 +682,7 @@ namespace FFXU.Modding
         private void Push(SharedBattleEvent e)
         {
             // the player is told even when no mod is left to say it
-            if (e.Kind == "fault") Notice?.Invoke("You play this battle alone now: " + e.Text);
+            if (e.Kind == "fault") Notice?.Invoke((e.Duel != null ? "The duel is over: " : "You play this battle alone now: ") + e.Text);
             if (!_mute) _events.Enqueue(e);
         }
 

@@ -2,7 +2,7 @@
 
 Lane `mp-duel-six-actor-spike`. How the native side fights a duel: three party members against three, in the original
 battle engine. [multiplayer-duels.md](multiplayer-duels.md) has what comes before it (records, level sync, both teams
-in one save block). Nothing in C# starts one yet.
+in one save block), and how C# starts one.
 
 Code: `native/ffx-unity-core/src/battle_sync/duel.rs` and `weapon_slots.rs`. The rules are the desktop multiplayer
 mod's, which is in the public domain (CC0-1.0 OR Unlicense): both games have to decide alike. The browser client's
@@ -23,8 +23,21 @@ points, commands and events are those of any driven battle.
 A start with rule `0x20` through the ordinary call is refused (`RULES`), and so is arming the tap with it. The tap is
 armed as for any battle, and the duel is hashed under its own start's rules.
 
+What is no duel's start is refused before the game is asked: without ParityV1 `RULES`; a first strike, encounter bytes
+other than 0 or `KEEP_NAMES` `BAD_START`.
+
 `ffxu_battle_sync_duel` tells how it stands. `ffxu_battle_sync_duel_forfeit` ends it when a duelist is gone (0 or 1:
-that team has lost) or when it is called off (2).
+that team has lost) or when it is called off (2). It counts from the moment the duel is accepted, before its battle has
+started too, and the first word stays. From an accepted duel until its battle starts, `ffxu_battle_sync_duel` says
+nothing of the one before.
+
+`ffxu_battle_sync_duel_facts` reads what a player's team is made of: the live save block, and the game's tables of
+sphere grid nodes, gear abilities and grid sums.
+
+**Disarming the tap.** Before the battle starts it takes the duel back: the stage is not started either, since without
+its teams it would be a fight against the stage's monster. Once it has started, it stays a battle of six to its end.
+
+**Auto-battle** never plays in a duel: the game's own takes the other team, who are party members, for friends.
 
 ## What is different from a battle
 
@@ -48,6 +61,9 @@ The escape rule is put back once the battle is freed. All the rest is in memory 
 **Who has won**, looked at in this order: a team that left has lost; then a team with somebody fled. Flee marks all
 six as fled, so then it is the team whose turn it was. Then a team with nobody able to fight has lost; both at once is
 a draw. The first answer stays.
+
+An Overdrive that throws its target out of the battle (Auron's `0x3064` can) marks that one as fled, so it decides the
+duel at once. The desktop mod's rule is the same.
 
 ## The hash of a turn
 
@@ -78,7 +94,11 @@ The hooks need the carried patch [ffx-rust-duel-hook-routes](upstream/ffx-rust-d
     again from its recording on a game with another save, other random streams and another wait at the barrier. Every
     turn's hash is the same, and is worked out again from the recorded state.
   - `a_duels_windows_offer_the_other_team`: the game's own windows, for a member of each team.
-  - `every_way_out_of_a_duel_leaves_the_players_own_game`: called off, left, Escape, Flee, a load. The save block, the
-    ability records and the escape rule are the player's own after each, and so is the next battle.
+  - `a_duels_overdrives_are_the_same_on_two_games`: ParityV2 and Overdrives in a duel, two of them with a mini-game that
+    is played on the first game only and whose result the second takes over. Every turn's hash is the same.
+  - `every_way_out_of_a_duel_leaves_the_players_own_game`: called off, left, Escape, Flee, a load, and a disarm before
+    the start. The save block, the ability records and the escape rule are the player's own after each, and so is the
+    next battle. A disarm in the moment between the game being asked and its start is tested in `drive.rs` alone: the
+    real game does both within one step.
 
 Not tested: a duel against the desktop mod.

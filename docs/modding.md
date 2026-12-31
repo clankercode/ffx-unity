@@ -3917,7 +3917,7 @@ host.
 game, unless the mod shares it with [API 64](#api-version-64). When it does not, the hashes differ, and the mod should
 `abort`.
 
-**Not here yet:** members who join a running battle, and duels.
+**Not here yet:** members who join a running battle. Duels came with [API 71](#duels).
 
 ### Example
 
@@ -4912,6 +4912,41 @@ ffxu.on("key", function(name)
 end)
 ```
 
+### Duels
+
+Calls of [`ffxu.battle_sync`](#api-version-61) for the mod that holds the shared battle (lane mp-duel-engine). Three
+party members of one player fight three of another's. Both games play it from one Start: the challenger's makes it,
+sends it, waits for Ready and says Go, and is driven from it as the other game is. What the players agree on beforehand
+(challenge, draft, records) is the mod's. The rules are in [multiplayer-duels.md](multiplayer-duels.md).
+
+| Name | What it does |
+| --- | --- |
+| `bs.duel_supported()` | `true`, or `false, why`. Any mod may ask |
+| `bs.duel_party()` | `{ pool, front }`: `pool[character]` is true for everyone who can be picked, `front` the three in front (255: nobody) |
+| `bs.duel_extract_team(picks, bracket)` | this player's team as bytes, as a Records message carries it: stats cut to the bracket, gear, items, and the sphere grid's sums. Or `nil, why` |
+| `bs.duel_playable(team)` | whether a battle can be fought with a team's bytes: ask before showing another player's. `true`, or `false, why` |
+| `bs.duel_prepare_start{ battle =, rules =, challenger =, accepter =, block =, team_a = }` | the challenger's Start as bytes, or `nil, why`: this player is busy, or their save is not what `team_a` showed any more. Nothing starts yet |
+| `bs.start_duel(body, { challenger =, accepter =, block =, team_a = })` | plays that Start, in both games. `true`, or `false, why` when it is not the duel this player agreed to |
+| `bs.duel_dropped(from, reason)`, `bs.duel_left(player)` | a Dropped of its battle came, this game's own too; a member left the room. `true` when that ended the duel |
+| `bs.duel_forfeit()` | this player gives up: lost after Go, called off before |
+| `bs.duel_state()` | `{ id, active, team, a, b, result, winner }` of the duel, the last one's after it, or nil. `team` and `winner` are `"a"` (the challenger's) or `"b"`, `a` and `b` lists of characters |
+
+`challenger` and `accepter` are player ids, `block` the opponent block's bytes as this game made it from the draft and
+the records, `team_a` the challenger's team as its Records had it. `start_duel` holds the Start against them, so give
+what your player saw, never what came with the Start. `read_start` has the Start's own block as `opponent`. It says
+`playable = false` for a duel, since `apply_start` plays none.
+
+`start_duel` arms and seats by itself, and what was armed before is armed again afterwards. From there it is any shared
+battle, with the same events, `go`, `command` and `plain`. Call `go` when the relay brings the Go back, in the
+challenger's game too: whoever is out before it calls the duel off, whoever is out after it has lost. One more event:
+
+| `kind` | Fields | Meaning |
+| --- | --- | --- |
+| `duel` | `turn`, `result`, `winner`, `tell` | how it ended, once: `a_wins`, `b_wins`, `draw`, `a_forfeits`, `b_forfeits` or `called_off`. `tell`: the other game does not know it yet, so send a Dropped. (`ended` says `victory` to both players) |
+
+A duel costs and wins nothing: each player's own save is back as it was, whatever ended it. When the sharing ends in the
+middle of one (`abort`, a lost link, the mod stops), this player has left the duel, and nobody plays on alone.
+
 ## Live reload
 
 A file watcher notes a change to any file in a mod's folder (the player's and the bundled one); a poll of each mod folder every 2 s stands behind it,
@@ -4952,6 +4987,9 @@ end)
 
 ## Checks
 
+- EditMode `ModBattleSyncDuelTests`, `SharedBattleDuelTests`, `StartCodecDuelTests` (API 71, lane mp-duel-engine): the
+  challenger's way from its party to the verdict and the accepter's from the Start; what is refused; every way out, with the
+  player's save back byte for byte; the Start's bytes.
 - EditMode `ModdingTests` (`ModdingApi71Tests.cs`), `WalkModelTests`, `RemoteFigureTests`, `MultiplayerPresenceTests` and
   `MultiplayerModTests` (API 71, lane B618): an override keeps the choice and gives it back when it ends and however its mod
   stops; the order of several; what an older mod sees; the bundled Walking model mod under one; the story's people as members

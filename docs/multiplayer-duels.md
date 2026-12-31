@@ -1,8 +1,9 @@
 # Duels: the records, the level sync and the rules
 
-Lane `mp-duel-records`. The part of a duel that needs no running game: what travels, what a character fights with, both
-teams in one save block, and the rules both games have to agree on. Nothing calls it yet: FFXU still refuses a duel's Start
-(`StartCodec`), and `lib/duels.lua` has the way from a challenge to the Start.
+Lanes `mp-duel-records` and `mp-duel-engine`. What travels, what a character fights with, both teams in one save block, the
+rules both games have to agree on, and how the battle is started and ended. `lib/duels.lua` has the way from a challenge to
+the Start; it does not call the battle yet (`ffxu.battle_sync`, [modding.md](modding.md#duels)). The fight itself is native:
+[multiplayer-duel-engine.md](multiplayer-duel-engine.md).
 
 Code: `Assets/FFXU/Runtime/Modding/Net/Pvp*.cs`. It is ported from the desktop multiplayer mod's pure duel code, which is in
 the public domain (CC0-1.0 OR Unlicense). The browser client's code is under the AGPL: do not port from it.
@@ -16,27 +17,33 @@ the public domain (CC0-1.0 OR Unlicense). The browser client's code is under the
 | `PvpRecords.cs` | `OpponentRecord`, `OpponentTeam` (layout version 2), `PvpBag`, `OpponentBlock` |
 | `PvpWire.cs` | The messages of channel 9, the rules byte, what a duel adds to a turn's hash |
 | `PvpApply.cs` | `PvpSave.Team` (a team out of a save), `PvpApply.Field` (both teams in one block), `DuelSave` (the way back) |
-| `PvpStart.cs` | Seats, the Start's save and block, the check against what was agreed, who drops out, who may challenge |
+| `PvpStart.cs` | Seats, the challenger's Start (`Make`), the check against what was agreed, who drops out, who may challenge |
+| `PvpFacts.cs` | The player's own save and tables from the running game, and the team made of them |
+| `StartCodec.cs` | The Start on the wire: with rule `0x20` the opponent block stands before the two encounter bytes |
+| `../SharedBattle.Duel.cs` | The duel as a shared battle, in both games alike |
+| `../ModHost.Duel.cs` | The calls for a mod |
+| `Interop/BattleDuelState.cs` | The sides, for whoever draws the battle: `FfxGame.DuelState` |
 
 Everything read from another player is refused with a reason, never with an exception.
 
 ## A duel, in the order of the calls
 
 1. **May they?** `PvpGate.Check` on the challenger's side, `PvpGate.RoomAllows` on the other's.
-2. **After the draft** each game sends `PvpSave.Team(save, picks, bracket, sums, ability)` of its player's own save.
-   `sums` is `PvpSync.Sums` over the save's grid (`PvpSave.Grid`). The two tables, node kinds and a_ability, come from the
-   player's own game.
+2. **After the draft** each game sends `PvpFacts.Team(picks, bracket)` of its player's own save: `PvpSave.Team` with
+   `PvpSync.Sums` over the save's grid. The two tables, node kinds and a_ability, come from the player's own game.
 3. **The other's records arrive:** `DuelWire.Read`, then `OpponentTeam.Playable()` before anything is shown. A character without
    a weapon crashes the original's battle load. The characters have to be that player's picks, in their order.
-4. **The challenger's Start:** `PvpStart.Changed` (an item used meanwhile calls the duel off), then `Seats`, `SaveFor`, `Block`,
-   and `PvpRules.For` for the rules. No `ParityV1` in them, no duel.
-5. **The accepter** asks `PvpStart.TakesStart`, then `PvpStart.Problem`, before it takes anything from the Start.
-6. **Both games** keep the player's save (`new DuelSave(live)`), then load `PvpApply.Field(...).Save`. Its `AbilityTable` goes into
-   `g_BtlAbilityMap` (`0x01135E00`, 28 bytes a character), or a change of weapon in the battle would bring the unsynced stats back.
-7. **Every turn** `PvpHash.Extend` carries the battle's hash on.
-8. **Out of it:** `DuelDrops` gets every Dropped of the battle and every member who left, in the relay's order, the game's own too.
-9. **The end:** `DuelSave.Due` is true once, when the battle ran and its status is back at 0. `Restore` then puts the player's save
-   back byte for byte: a duel wins, spends and loses nothing.
+4. **The challenger's Start:** `PvpStart.Make` with the rules of `PvpRules.For`. An item used meanwhile calls the duel off
+   (`Changed`). No `ParityV1`, no duel.
+5. **The accepter** asks `PvpStart.TakesStart`.
+6. **Both games** call `SharedBattle.PlayDuel` with that Start and what their own player agreed to. It holds the Start against
+   that (`PvpStart.Problem`), arms and seats, borrows the player's save for `PvpApply.Field(...).Save` and drives the battle.
+   The challenger has no battle of its own to share: it is driven as the accepter's is, waits for Ready, and says Go.
+7. **Every turn** the native hash is sent as it comes.
+8. **Out of it:** `Dropped` and `Left` get every Dropped of the battle and every member who left, in the relay's order, the
+   game's own too. `Forfeit` is this player's own way out.
+9. **The end:** a `duel` event says who has won, and the player's save is back byte for byte: a duel wins, spends and loses
+   nothing.
 
 ## What is easy to get wrong
 
@@ -47,16 +54,25 @@ Everything read from another player is refused with a reason, never with an exce
 - **A character who wears none of a kind loses the first piece of that list** in the battle. The desktop mod does so, and both games
   have to agree.
 - **Sixteen pieces of a kind** are all a record carries, so team A's lists are cut to sixteen too.
-- **The save borrow does not fit a duel as it is** ([multiplayer-save-borrow.md](multiplayer-save-borrow.md)). A duel ends in both
-  games the way a won battle does, and after a win the borrow pays the spoils out: a duel has none. It also keeps the guest's own
-  names in the block, where a duel needs the ones `Field` wrote. And in a duel the challenger's save has to go back too, not only
-  a guest's. Its guard against saving meanwhile is needed all the same.
-- **Go is the line.** Before it a duel is called off, after it whoever is out has lost. A report of silence means the other one, and
-  the first one the relay ordered decides for both games.
+- **The native turn hash has the duel's part in it already** (the stats, both bags, who left). `PvpHash.Extend` is for a game that
+  hashes the battle alone, and for the published vectors: never call it on what the tap gives.
+- **The save borrow is used in its own way** ([multiplayer-save-borrow.md](multiplayer-save-borrow.md)). Both players' saves are
+  borrowed, not only a guest's. Nobody is said to command anybody (`ffxu_save_borrow_commanded`), as whoever does is paid after a
+  win, and the game's word for a duel's end is "won" in both games. Of the player's own only the settings stay in the block: the
+  names are the six duelists'.
+- **Go is the line, in the relay's order.** Before it a duel is called off, after it whoever is out has lost. So let the battle
+  go when the relay brings Go back, on the challenger's game too, not when it is sent. A report of silence means the other one,
+  and the first one the relay ordered decides for both games.
+- **An end without an answer** (a load, the title, a soft reset) is a forfeit after Go. The other game waits for this player's
+  turns, so it has to be told: the `duel` event has `tell`.
+- **`DuelSave`, `MayStart` and `StartLost`** are the desktop mod's own bookkeeping of the same things. Here the native borrow and
+  the drive's refusals do that work.
 
 ## Tests
 
-`PvpSyncTests`, `PvpRecordsTests`, `PvpApplyTests` and `PvpStartTests` need nothing. `PvpVectorsTests` checks every case of the desktop
-mod's published vectors, and skips itself without them:
+`PvpSyncTests`, `PvpRecordsTests`, `PvpApplyTests` and `PvpStartTests` need nothing, and neither do those of the battle:
+`StartCodecDuelTests`, `SharedBattleDuelTests`, `ModBattleSyncDuelTests` (the Lua calls) and `FfxGameBattleDuelStructTests`.
+`MultiplayerCrossCodecTests` sends a duel's Start to the browser client's codec and back. `PvpVectorsTests` checks every case of
+the desktop mod's published vectors, and skips itself without them:
 
     FFXU_TEST_PVP_VECTORS=<the mod>/docs/pvp-vectors.json tools/unity.sh test EditMode "Pvp"

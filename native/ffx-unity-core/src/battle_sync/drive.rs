@@ -172,11 +172,14 @@ pub(super) struct Drive {
     pub(super) gate: Gate,
     /// The forced first strike as it was before ours, until the load has read ours.
     first_strike_was: Option<i8>,
+    /// A duel the tap was disarmed under after the game had been asked for its stage: it never starts. Without its teams
+    /// that would be a fight of the borrowed save's party against the stage's monster.
+    off: Option<Formation>,
 }
 
 impl Drive {
     const IDLE: Self =
-        Self { hold: false, asked: None, queued: None, go: false, battle: None, gate: Gate::NEW, first_strike_was: None };
+        Self { hold: false, asked: None, queued: None, go: false, battle: None, gate: Gate::NEW, first_strike_was: None, off: None };
 
     fn busy(&self) -> bool {
         self.hold
@@ -184,6 +187,7 @@ impl Drive {
             || self.queued.is_some()
             || self.battle.is_some()
             || self.first_strike_was.is_some()
+            || self.off.is_some()
             || self.gate.waits_for_window()
     }
 }
@@ -263,7 +267,10 @@ pub(super) fn holds() -> bool {
 /// hold drains by itself, and a turn that waits gets the player's window.
 pub(super) fn disarmed() {
     duel::disarmed();
-    change(|d| *d = Drive { first_strike_was: d.first_strike_was, gate: d.gate.disarmed(), ..Drive::IDLE });
+    change(|d| {
+        let off = d.queued.as_ref().filter(|q| q.duel.is_some()).map(|q| q.formation).or(d.off);
+        *d = Drive { first_strike_was: d.first_strike_was, gate: d.gate.disarmed(), off, ..Drive::IDLE };
+    });
 }
 
 /// The game stopped: its memory is gone.
@@ -592,6 +599,12 @@ fn on_battle_exe(e: &mut Exec, args: &Args, next: Next) -> Ret {
     }
     #[allow(clippy::cast_possible_truncation)] // the game passes them sign-extended
     let asked = (args.arg(Conv::Cdecl, 1) as i16, args.arg(Conv::Cdecl, 2) as i8, args.arg(Conv::Cdecl, 3) as i8);
+    if change(|d| d.off.take()) == Some(asked) {
+        // as for a formation without a file: nothing starts, and the request is gone (MsBattleExe clears it, not its caller)
+        EXE.set(&mut e.mem(), 0);
+        put_first_strike_back(e);
+        return Ret::eax(0);
+    }
     // the battle that ran, if one did, is freed by this one
     drop_battle(e);
     let Some(q) = change(|d| d.queued.take()) else { return own_battle(e, args, next, false) };
@@ -829,6 +842,7 @@ fn on_animate(e: &mut Exec, args: &Args, next: Next) -> Ret {
             refused(e, Refusal::Replaced);
             change(|d| d.go = false);
         }
+        change(|d| d.off.take_if(|off| exe != 2 || *off != now));
         if gone.is_some() || status == 0 && exe == 0 {
             put_first_strike_back(e);
         }
@@ -1419,6 +1433,23 @@ pub(super) mod tests {
         let cancelled = ask_duel();
         disarm();
         assert!(!duel::forfeit(0));
+        // disarmed once the game had been asked: its stage never starts, and the next battle does
+        let (own, before) = (live(&e), lock().battles);
+        assert!(arm(0));
+        ask_duel()(&mut e).unwrap();
+        disarm();
+        assert!(ACTIVE.load(Ordering::Acquire));
+        // (not `process`, which clears the request for whoever does not)
+        let (f, g, s) = formation(&e.mem());
+        assert_eq!(e.call_cdecl(BATTLE_EXE, &[0, f as u32, g as u32, s as u32]).unwrap(), 0);
+        assert_eq!((STATUS.get(&e.mem()), EXE.get(&e.mem()), e.mem().read::<i8>(FIRST_ATTACK_SET)), (0, 0, -1));
+        assert_eq!((duel::on(), lock().battles, duel::status()), (false, before, none));
+        e.mem().write_bytes(SAVE_BLOCK, &own);
+        e.call_cdecl(crate::hidden::ANIMATE, &[]).unwrap();
+        assert!(!ACTIVE.load(Ordering::Acquire));
+        e.call_cdecl(BATTLE_EXE, &[0, 6, 0, 2]).unwrap();
+        assert_ne!(STATUS.get(&e.mem()), 0, "the player's own");
+        end_battle(&mut e);
         // and its job, late, takes nothing from the one after it
         assert!(arm(0));
         let next = ask_duel();

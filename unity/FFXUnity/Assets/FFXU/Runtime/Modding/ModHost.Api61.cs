@@ -156,6 +156,7 @@ namespace FFXU.Modding
             Call("status", 32, a => BattleStatus(m));
             Own("abort", 16, (a, game) => Answer(BattleAbort(game, Clip(a.AsType(0, "abort", DataType.String, true) is { Type: DataType.String } why ? NetLine(why.String) : "the mod ended it", 200))));
             if (m.Manifest.Api >= 64) Api64Battle(m, bs); // lane mp-overdrive: overdrive_result
+            if (m.Manifest.Api >= DuelApi) DuelBattle(m, bs); // lane mp-duel-engine
             ffxu.Set("battle_sync", ReadOnly(m, bs, "ffxu.battle_sync"));
         }
 
@@ -354,6 +355,7 @@ namespace FFXU.Modding
             var seats = new Table(m.Script);
             for (int i = 0; i < s.Seats.Length; i++) SetSlot(seats, i, s.Seats[i]);
             t.Set("seats", ReadOnly(m, seats, "battle start seats"));
+            if (m.Manifest.Api >= DuelApi) DuelStart(m, t, s); // lane mp-duel-engine
             return ReadOnly(m, t, "battle start");
         }
 
@@ -485,6 +487,11 @@ namespace FFXU.Modding
                     for (int i = 0; i < e.Spoils.Ap.Length; i++) if (e.Spoils.Ap[i] != 0) SetSlot(ap, i, e.Spoils.Ap[i]);
                     spoils.Set("ap", DynValue.NewTable(ap));
                     t.Set("spoils", DynValue.NewTable(spoils));
+                    break;
+                case "duel":
+                    Number("turn", e.Turn);
+                    DuelEnd(t, e.Duel);
+                    t.Set("tell", DynValue.NewBoolean(e.Tell));
                     break;
                 case "fault":
                 case "refused":

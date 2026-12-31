@@ -1,13 +1,16 @@
 // FFXU (lane B611, mp-battle-api): the running game behind a shared battle. Each call is one of FfxGame's.
 using System.Text;
 using FFXU.Interop;
+using FFXU.Modding.Net;
 
 namespace FFXU.Modding
 {
-    internal sealed class BattleSyncGame : IBattleSyncGame
+    internal sealed class BattleSyncGame : IBattleSyncGame, IBattleDuelGame
     {
         /// <summary>What of the player's own stays in a borrowed save.</summary>
         private const FfxGame.BattleSyncKeep Keep = FfxGame.BattleSyncKeep.Config | FfxGame.BattleSyncKeep.Names;
+        /// <summary>And in one that has both teams of a duel: the settings alone. The names in it are the six duelists'.</summary>
+        internal const SaveBorrowKeep DuelKeep = SaveBorrowKeep.Config;
 
         internal readonly FfxGame Game;
         private byte[] _text = new byte[4096];
@@ -33,6 +36,22 @@ namespace FFXU.Modding
         public void ReturnSave() => Game.RequestSaveAbort();
         public uint DataHash() => Game.BattleDataHash();
         public FfxGame.BattleFiendMove[] Fiend(int actor) => Game.ReadBattleFiend(actor);
+
+        // ---- a duel (lane mp-duel-engine)
+
+        public bool BorrowForDuel(byte[] save, out string why) => Game.RequestSaveBorrow(save, DuelKeep, out why);
+        public FfxGame.BattleSyncRefusal DriveDuel(in FfxGame.BattleSyncStart start, in FfxGame.BattleDuel duel, byte[] save) =>
+            Game.DriveDuel(in start, in duel, save, keepConfig: (DuelKeep & SaveBorrowKeep.Config) != 0);
+        public bool TryDuel(out FfxGame.BattleDuelStatus state) => Game.TryDuel(out state);
+        public bool ForfeitDuel(FfxGame.DuelLeaver who) => Game.ForfeitDuel(who);
+        public BattleDuelState DuelState { set => Game.DuelState = value; }
+
+        public PvpFacts DuelFacts()
+        {
+            var save = new byte[FfxGame.BattleSyncBlock];
+            var tables = new byte[FfxGame.DuelTablesBytes];
+            return Game.ReadDuelFacts(save, tables) ? new PvpFacts(save, tables) : null;
+        }
 
         public string BorrowEvents()
         {

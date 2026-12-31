@@ -220,6 +220,7 @@ OURS = {
             Assert.That(web["seats"].Select(v => (uint)v), Is.EqualTo(s.Seats), name + ".seats");
             Assert.That((string)web["seed"], Is.EqualTo(FakeRelay.Hex(seed.U32(s.Rnd).U32(s.Rnd2).U16(s.RandFixed).Body().Skip(1).ToArray())), name + ".seed");
             Assert.That((string)web["save"], Is.EqualTo(FakeRelay.Hex(sha.ComputeHash(s.Save))), name + ".save");
+            Assert.That((string)web["opponent"], Is.EqualTo(s.Opponent == null ? "" : FakeRelay.Hex(PvpSamples.Written(s.Opponent))), name + ".opponent");
         }
 
         // ---- there and back ------------------------------------------------------------------------------------------
@@ -233,14 +234,15 @@ OURS = {
             var ours = Lua.Globals.Get("OURS").Table.Values.Select(v => v.Table)
                 .Select(t => (Kind: t.Get(1).String, Name: t.Get(2).String, Message: t.Get(3), Other: t.Get(4).CastToString(), Instead: t.Get(5))).ToList();
             var payloads = ours.Select(o => Write(o.Kind, o.Message, o.Name)).ToList();
-            // a shared battle's Start, with every rule that FFXU's hosts set
-            var start = StartCodecTests.Sample(BattleStart.ParityV1 | BattleStart.ParityV2 | BattleStart.HashNoCues | BattleStart.NoGameOver);
-            byte[] startBody = StartCodec.Write(start, out string bad);
-            Assert.That(startBody, Is.Not.Null, bad);
+            // a shared battle's Start, with every rule that FFXU's hosts set, and a duel's
+            var starts = new[] { ("a Start", StartCodecTests.Sample(BattleStart.ParityV1 | BattleStart.ParityV2 | BattleStart.HashNoCues | BattleStart.NoGameOver)),
+                ("a duel's Start", DuelSamples.Start()) };
+            string bad = null;
+            var bodies = starts.Select(s => StartCodec.Write(s.Item2, out bad) ?? throw new InvalidOperationException(bad)).ToArray();
 
-            var cases = new JArray(ours.Select((o, i) => Case(o.Name, o.Kind, payloads[i]))) { Case("a Start", "start", startBody) };
+            var cases = new JArray(ours.Select((o, i) => Case(o.Name, o.Kind, payloads[i])).Concat(starts.Select((s, i) => Case(s.Item1, "start", bodies[i]))));
             var read = (JArray)Web(new JObject { ["cases"] = cases, ["samples"] = false })["read"];
-            Assert.That(read.Count, Is.EqualTo(ours.Count + 1));
+            Assert.That(read.Count, Is.EqualTo(ours.Count + starts.Length));
 
             int same = 0;
             var differ = new List<string>();
@@ -266,14 +268,18 @@ OURS = {
                 if (instead.Type == DataType.Table) foreach (var f in instead.Table.Pairs) wanted[f.Key.String] = (int)f.Value.Number;
                 Same(wanted, Read(kind, FakeRelay.FromHex(back), out string why), name + ", back (" + why + ")");
             }
-            var webStart = read[ours.Count]["fields"];
-            Assert.That(webStart.Type, Is.EqualTo(JTokenType.Object), "the web client drops FFXU's Start");
-            SameStart(webStart, start, "a Start");
-            var again = StartCodec.Read(FakeRelay.FromHex((string)webStart["raw"]), out bad);
-            Assert.That(again, Is.Not.Null, bad);
-            SameStart(webStart, again, "a Start, back");
-            if ((string)webStart["raw"] == FakeRelay.Hex(startBody)) same++; else differ.Add("a Start (" + Deflaters + ")");
-            TestContext.Out.WriteLine($"FFXU to web and back: {ours.Count + 1} payloads, {same} byte for byte, the others by their fields: {string.Join("; ", differ)}");
+            for (int i = 0; i < starts.Length; i++)
+            {
+                var (name, start) = starts[i];
+                var webStart = read[ours.Count + i]["fields"];
+                Assert.That(webStart.Type, Is.EqualTo(JTokenType.Object), "the web client drops FFXU's: " + name);
+                SameStart(webStart, start, name);
+                var again = StartCodec.Read(FakeRelay.FromHex((string)webStart["raw"]), out bad);
+                Assert.That(again, Is.Not.Null, bad);
+                SameStart(webStart, again, name + ", back");
+                if ((string)webStart["raw"] == FakeRelay.Hex(bodies[i])) same++; else differ.Add(name + " (" + Deflaters + ")");
+            }
+            TestContext.Out.WriteLine($"FFXU to web and back: {ours.Count + starts.Length} payloads, {same} byte for byte, the others by their fields: {string.Join("; ", differ)}");
         }
 
         [Test]
@@ -283,6 +289,7 @@ OURS = {
             var back = new JArray();
             int same = 0;
             var others = new List<string>();
+            int duels = 0;
             foreach (var w in wrote)
             {
                 string kind = (string)w["kind"], name = (string)w["name"], hex = (string)w["hex"];
@@ -291,14 +298,8 @@ OURS = {
                 if (kind == "start")
                 {
                     var start = StartCodec.Read(payload, out string bad);
-                    if (((int)w["fields"]["rules"] & BattleStart.Pvp) != 0)
-                    {
-                        // a known difference, until FFXU fights duels: then this Start has to go the way of the others
-                        Assert.That(start, Is.Null, name + ": FFXU reads a duel's Start now, so check it like the others");
-                        Assert.That(bad, Does.Contain("it is a duel, which this game does not play"), name);
-                        continue;
-                    }
                     Assert.That(start, Is.Not.Null, name + ": " + bad);
+                    if (PvpRules.IsDuel(start.Rules)) duels++;
                     SameStart(w["fields"], start, name);
                     again = StartCodec.Write(start, out bad);
                     Assert.That(again, Is.Not.Null, name + ": " + bad);
@@ -321,6 +322,7 @@ OURS = {
                 Assert.That(JToken.DeepEquals(r["fields"], fields[(string)r["name"]]), Is.True, r["name"] + ", back at the web client: " + r["fields"]);
             }
             Assert.That(read.Count, Is.GreaterThanOrEqualTo(30));
+            Assert.That(duels, Is.EqualTo(1), "a duel's Start is among them");
             // a Pose has its empty tails here, and what is deflated may come out as other bytes from another deflater
             Assert.That(others.Select(n => n.Split(' ')[0]).Distinct(), Is.SubsetOf(new[] { "pose", "duel", "start" }));
             Assert.That(others.Count, Is.LessThanOrEqualTo(4), string.Join(", ", others));

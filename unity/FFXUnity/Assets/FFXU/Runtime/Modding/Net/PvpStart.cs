@@ -56,6 +56,34 @@ namespace FFXU.Modding.Net
         };
 
         /// <summary>
+        /// The challenger's Start of the duel <paramref name="agreed"/>, or null with <paramref name="why"/>. It goes to the other game,
+        /// and this one plays from it too: neither has a battle of its own to share.
+        /// </summary>
+        /// <param name="agreed">What both agreed to.</param>
+        /// <param name="live">The challenger's own save as it is now. Not changed.</param>
+        /// <param name="battle">The battle's number among the players.</param>
+        /// <param name="rules">As <see cref="PvpRules.For"/> gives them.</param>
+        /// <param name="random">Fills bytes for the random numbers both games begin with: any will do.</param>
+        /// <param name="why">What is in the way; that the save has changed since the preview, say.</param>
+        public static BattleStart Make(DuelAgreement agreed, byte[] live, uint battle, byte rules, Action<byte[]> random, out string why)
+        {
+            why = battle == 0 ? "the battle needs a number" : agreed.RecordsA.Problem() ?? agreed.RecordsB.Problem()
+                ?? PvpTeams.Problem(agreed.PicksA, agreed.PicksB) ?? Changed(live, agreed.RecordsA);
+            if (why != null) return null;
+            var s = new BattleStart { Battle = battle, Label = StageLabel, Flags = Flags, Rules = rules, A = EncounterA, B = EncounterB,
+                Save = SaveFor(live, agreed.RecordsA), Opponent = Block(agreed) };
+            Seats(agreed.PicksA, agreed.Challenger, agreed.PicksB, agreed.Accepter).CopyTo(s.Seats, 0);
+            var seed = new byte[4 * (BattleStart.Words + 2) + 2];
+            random(seed);
+            for (int i = 0; i < s.Brnd.Length; i++) s.Brnd[i] = BitConverter.ToUInt32(seed, 4 * i);
+            s.Rnd = BitConverter.ToUInt32(seed, 4 * BattleStart.Words);
+            s.Rnd2 = BitConverter.ToUInt32(seed, 4 * BattleStart.Words + 4);
+            s.RandFixed = BitConverter.ToUInt16(seed, 4 * BattleStart.Words + 8);
+            why = Problem(s, s.Opponent, agreed);
+            return why == null ? s : null;
+        }
+
+        /// <summary>
         /// Why <paramref name="s"/> is not the duel that was agreed to, or null. The accepter's game asks before it takes anything
         /// from it: the challenger's game makes the Start from what both have seen, so an honest one always fits, and any other
         /// would put a stranger's save under the player's.
@@ -140,6 +168,27 @@ namespace FFXU.Modding.Net
                     return $"character {r.Chr} has another armour now";
             }
             return NotAsShown(live, mine);
+        }
+
+        /// <summary>Whether the challenger's game may ask for the duel's battle in this update.</summary>
+        /// <param name="due">Both said Ready and the countdown is over.</param>
+        /// <param name="noBattle">No shared battle runs or is on its way.</param>
+        /// <param name="saveFree">No duel's block is in the place of the player's save.</param>
+        /// <param name="ownSave">The live save is the player's own, not a host's.</param>
+        /// <param name="freeField">The player stands on the field, with no battle asked for.</param>
+        public static bool MayStart(bool due, bool noBattle, bool saveFree, bool ownSave, bool freeField) =>
+            due && noBattle && saveFree && ownSave && freeField;
+
+        /// <summary>Why a Start whose battle was asked for comes to nothing, or null while it still stands. Asked every update until
+        /// the battle has begun to load: till then the opponent's records are in the live save, and nothing else would put the
+        /// player's own back.</summary>
+        /// <param name="armed">The duel is still the one both said Ready to.</param>
+        /// <param name="sameRequest">The game still has this duel's request for a battle.</param>
+        /// <param name="battleStatus">The battle's status, 0 for none.</param>
+        public static string StartLost(bool armed, bool sameRequest, int battleStatus)
+        {
+            if (!armed) return "the duel was called off before its battle began";
+            return battleStatus == 0 && !sameRequest ? "the game dropped the duel's battle" : null;
         }
 
         /// <summary>Whose word counts in a battle: the room's host's, and in a duel the challenger's, host or not. Ask it each time: the
