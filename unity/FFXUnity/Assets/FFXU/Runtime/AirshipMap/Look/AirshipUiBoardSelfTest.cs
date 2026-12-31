@@ -429,6 +429,9 @@ namespace FFXU.Runtime.AirshipMapLooks
             }
             s = ours.Screen!;
             yield return Pause(0.35);
+            var orbit = new OrbitCheck();
+            yield return HoverSlows(s, take, shots, orbit);
+            if (_finished) yield break;
             s.ConfirmKey();
             yield return null;
             if (s.Cursor.Chosen < 0) { Finish(false, "confirm chose nothing before the Back check"); yield break; }
@@ -461,7 +464,89 @@ namespace FFXU.Runtime.AirshipMapLooks
             Finish(true, $"{take}: rows = the game's list ({ids.Count}); {asked} of {picks.Count} picks brought the game's own cursor "
                 + $"to their destination (each asked, each answered No; held still while driven {lockedSeen}x; pointer picks {markPicks} on map marks, "
                 + $"{listPicks} on list rows); Back un-chose, then left the list; recents {seed.Count} picked by key and pointer, "
-                + $"the airship tagged, the course shown, the look switched to {other} and back keeping row and choice; {idle}");
+                + $"the airship tagged, the course shown, the look switched to {other} and back keeping row and choice; {orbit.Said}; {idle}");
+        }
+
+        private sealed class OrbitCheck
+        {
+            internal string Said = "";
+            internal float Share, Raw, Drift;
+        }
+
+        /// <summary>
+        /// Lane B615, on the drawn globe: it turns at the idle speed until the pointer comes, slows on a place, is still
+        /// slow just before the hold is over, and is back at the idle speed after it.
+        /// </summary>
+        private IEnumerator HoverSlows(AirshipUiScreen s, string take, string? shots, OrbitCheck o)
+        {
+            if (AirshipUiCameraHop.Instance is not { } hop || !AirshipUiCameraHop.Enabled) { o.Said = "no view to slow"; yield break; }
+            // the pointer was last used on the way to a pick: let that run out
+            double idleBy = Now + AirshipOrbitPace.HoldSeconds + 8.0;
+            while (hop.OrbitScale != AirshipUiCameraHop.OrbitSpeedScale && Now < idleBy) yield return null;
+            int place = -1;
+            for (int k = 0; k < s.Places.Length && place < 0; k++)
+                if (s.MarkClear(k) && s.OverMap(s.MarkAt(k)) && s.RowAt(s.MarkAt(k)) == s.Places[k].Row) place = k;
+            if (place < 0) { Finish(false, "no place on the open map to point at"); yield break; }
+
+            const float Idle = AirshipUiCameraHop.OrbitSpeedScale, Slow = AirshipOrbitPace.Slow;
+            yield return TurnFor(s, hop, place, 1.5, false, o);
+            float idleDrift = o.Drift;
+            if (!Turns(o, Idle, "before the pointer came")) yield break;
+            for (int f = 0; f <= 30; f++)
+            {
+                float t = f / 30f;
+                s.PointerMove(Vector2.Lerp(s.MarkAt(place) + new Vector2(200f, -120f), s.MarkAt(place), t));
+                yield return null;
+            }
+            double ease = Now + 1.0;
+            while (Now < ease) { s.PointerMove(s.MarkAt(place)); yield return null; }
+            yield return TurnFor(s, hop, place, 1.5, true, o);
+            float slowDrift = o.Drift;
+            if (!Turns(o, Slow, "with the pointer on a place")) yield break;
+            yield return AirshipUiSelfTest.ShotTo(shots, $"{take}-board-slowed-{_size}.png");
+            s.PointerMove(s.MarkAt(place));
+            // the pointer goes (no more of it is reported): slow for the rest of the hold, then idle again
+            yield return Pause(AirshipOrbitPace.HoldSeconds - 2.0);
+            yield return TurnFor(s, hop, place, 1.5, false, o);
+            if (!Turns(o, Slow, "just before the hold was over")) yield break;
+            yield return Pause(6.0);
+            yield return TurnFor(s, hop, place, 1.5, false, o);
+            if (!Turns(o, Idle, "after the hold")) yield break;
+            o.Said = string.Format(CultureInfo.InvariantCulture,
+                "the globe slowed under the pointer ({0} drifts {1:F1} units/s idle, {2:F1} slowed), held {3:F0} s and came back",
+                s.Rows[s.Places[place].Row].Name, idleDrift, slowDrift, AirshipOrbitPace.HoldSeconds);
+            Say(take + ": " + o.Said);
+        }
+
+        private bool Turns(OrbitCheck o, float want, string when)
+        {
+            Say(string.Format(CultureInfo.InvariantCulture, "orbit {0}: {1:F3} of the game's {2:F2} deg/s", when, o.Share, o.Raw));
+            if (Mathf.Abs(o.Raw) > 0.2f && Mathf.Abs(o.Share - want) < 0.03f) return true;
+            Finish(false, string.Format(CultureInfo.InvariantCulture,
+                "the globe turned at {0:F3} of the game's {1:F2} deg/s {2}, not {3:F2}", o.Share, o.Raw, when, want));
+            return false;
+        }
+
+        /// <summary>The globe's drawn speed over <paramref name="seconds"/> as a share of the game's own, and how fast
+        /// the place's mark crosses the screen; the pointer stays on the mark if <paramref name="point"/>.</summary>
+        private static IEnumerator TurnFor(AirshipUiScreen s, AirshipUiCameraHop hop, int place, double seconds, bool point, OrbitCheck o)
+        {
+            float raw = 0f, drawn = 0f, rawWas = hop.OrbitRawYaw, drawnWas = hop.OrbitDrawnYaw;
+            Vector2 from = s.MarkAt(place);
+            double start = Now;
+            while (Now < start + seconds)
+            {
+                if (point) s.PointerMove(s.MarkAt(place));
+                yield return null;
+                raw += Mathf.DeltaAngle(rawWas, hop.OrbitRawYaw);
+                drawn += Mathf.DeltaAngle(drawnWas, hop.OrbitDrawnYaw);
+                rawWas = hop.OrbitRawYaw;
+                drawnWas = hop.OrbitDrawnYaw;
+            }
+            float took = (float)(Now - start);
+            o.Raw = raw / took;
+            o.Share = Mathf.Abs(raw) > 1e-3f ? drawn / raw : 0f;
+            o.Drift = (s.MarkAt(place) - from).magnitude / took;
         }
 
         /// <summary>The pointer glides from <paramref name="from"/> to <paramref name="to"/> (eased, half a second) and

@@ -90,6 +90,11 @@ screen: The game's (its own list, untouched), Glass (the default) or Minimal.
 - `AirshipUiCameraHop.cs` — the view hops and turns to the place under the cursor (critically damped
   springs on the drawn camera, off the NavMap room nothing is put on); a hover holds it still.
   `--airship-ui-camera=off` keeps the game's own view.
+  The globe turns at half the game's speed while the screen is open (`OrbitSpeedScale`, lane B586). The
+  mouse moving over the open map (not the panels) eases it to a tenth of that (`AirshipOrbitPace`, lane
+  B615). It stays slow while the pointer rests on a place and for 10 s after the last move
+  (`HoldSeconds`), then eases back over about 3 s. Once the keys or the pad move the cursor, a resting
+  pointer no longer renews the hold. Only the speed changes, never the angle, so the view cannot jump.
 - `AirshipUiPrefs.cs` — `airship-ui.json` in FFXU's data folder (beside settings.json), never in the
   game's save: `{"version":1,"recent":[dest,...]}`, newest first, at most 5. A pick becomes a flight
   only when the game asked about it (its question on screen), the list went, and the game left the
@@ -107,5 +112,6 @@ How to run (players via `tools/xleft.sh run --headless --fresh --mute --devsave=
   look instead (main work minus waits, render thread, GPU).
 - `--selftest-airship-ui-board --airship-map-board --airship-ui=<look> [--airship-ui-shots=DIR]` —
   the live board: rows = the game's list, key and pointer picks to the game's own question, Back,
-  recents, the airship, the look switch both ways, and a hidden screen that places nothing.
-- EditMode: `tools/unity.sh test EditMode 'AirshipUi|AirshipLook'`.
+  recents, the airship, the look switch both ways, the globe's speed before, under and after the
+  pointer (`orbit ...` lines), and a hidden screen that places nothing.
+- EditMode: `tools/unity.sh test EditMode 'AirshipUi|AirshipLook|AirshipGlassMouse|AirshipHoverSlow'`.

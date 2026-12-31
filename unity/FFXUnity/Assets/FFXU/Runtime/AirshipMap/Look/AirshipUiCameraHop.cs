@@ -132,6 +132,60 @@ namespace FFXU.Runtime.AirshipMapLooks
     }
 
     /// <summary>
+    /// Lane B615 (the owner: "it's hard to select a location with the mouse when the map is spinning"): how fast the
+    /// globe turns, as a share of the game's own orbit. The mouse moving over the map eases it from the idle speed
+    /// (<see cref="AirshipUiCameraHop.OrbitSpeedScale"/>) nearly to a stop. It stays there while the pointer rests on a
+    /// place, and for <see cref="HoldSeconds"/> after the last move, then eases back. Only the speed changes, never the
+    /// angle, so no change of speed can jump the view.
+    /// </summary>
+    internal struct AirshipOrbitPace
+    {
+        /// <summary>The slowed speed: a tenth of the idle one. The globe still creeps, so it never looks frozen.</summary>
+        internal const float Slow = 0.05f;
+        /// <summary>How long the slow speed lasts after the pointer's last move over the map, or on a place.</summary>
+        internal const float HoldSeconds = 10f;
+        // rad/s of a critically damped spring: slowed in well under a second, back to idle over about three
+        private const float SlowOmega = 7f, ResumeOmega = 2f;
+
+        // 0 the idle speed, 1 the slowed one
+        private float _slowed, _velocity;
+        private float _hold;
+        // the hold came from the mouse and no key has moved the cursor since: resting on a place renews it
+        private bool _pointing;
+
+        internal readonly float Scale =>
+            AirshipUiCameraHop.OrbitSpeedScale + (Slow - AirshipUiCameraHop.OrbitSpeedScale) * _slowed;
+
+        /// <summary>The pointer is over the map this frame. A move starts the hold; resting <paramref name="onPlace"/>
+        /// only keeps one going, so a place drifting under a mouse nobody touches does not slow the globe.</summary>
+        internal void Point(bool moved, bool onPlace)
+        {
+            if (moved) _pointing = true;
+            else if (!onPlace || !_pointing) return;
+            _hold = HoldSeconds;
+        }
+
+        /// <summary>The keys or the pad moved the cursor: a hold runs out from here, wherever the pointer was left.</summary>
+        internal void KeysMove() => _pointing = false;
+
+        /// <summary>At once to the idle speed (the screen shut).</summary>
+        internal void Rest() => this = default;
+
+        internal void Step(float dt)
+        {
+            if (_hold > 0f) _hold -= dt;
+            bool slow = _hold > 0f;
+            if (!slow)
+            {
+                _pointing = false;
+                if (_slowed == 0f) return;
+            }
+            AirshipHopMath.Spring(ref _slowed, ref _velocity, slow ? 1f : 0f, slow ? SlowOmega : ResumeOmega, dt);
+            if (!slow && Mathf.Abs(_slowed) < 1e-3f && Mathf.Abs(_velocity) < 1e-2f) _slowed = _velocity = 0f;
+        }
+    }
+
+    /// <summary>
     /// The hop on the drawn camera. The screen aims it (<see cref="Aim"/>, <see cref="Release"/>); each frame it keeps the
     /// game's pose (<see cref="RawPos"/>, <see cref="RawRot"/>), steps its springs on the screen's clock and puts the
     /// offset on. While the game's camera is not drawn (a close-up, an own camera mode), off the NavMap room, or at rest,
@@ -182,6 +236,23 @@ namespace FFXU.Runtime.AirshipMapLooks
         private bool _orbitSlowActive, _hasLastOrbitYaw;
         private float _lastOrbitYaw, _orbitCounterYaw, _orbitCounterVel;
         private float _lastNow = float.NaN;
+
+        private AirshipOrbitPace _pace;
+
+        /// <summary>The globe's speed now, as a share of the game's own orbit.</summary>
+        internal float OrbitScale => _pace.Scale;
+
+        /// <summary>The angle the globe is drawn at (degrees): the game's orbit and the counter-rotation on it.</summary>
+        internal float OrbitDrawnYaw => _lastOrbitYaw + _orbitCounterYaw;
+
+        /// <summary>The game's own angle for it (degrees).</summary>
+        internal float OrbitRawYaw => _lastOrbitYaw;
+
+        /// <inheritdoc cref="AirshipOrbitPace.Point"/>
+        internal void PointOverMap(bool moved, bool onPlace) => _pace.Point(moved, onPlace);
+
+        /// <inheritdoc cref="AirshipOrbitPace.KeysMove"/>
+        internal void KeysMove() => _pace.KeysMove();
 
         /// <summary>Current counter-rotation applied to slow the idle globe orbit (degrees; 0 when at rest).</summary>
         internal float OrbitCounterYaw => _orbitCounterYaw;
@@ -250,20 +321,26 @@ namespace FFXU.Runtime.AirshipMapLooks
             _held = true;
         }
 
-        /// <summary>Enables or pauses the 50% idle globe orbit slowdown while our Glass/Minimal screen is shown.</summary>
+        /// <summary>Turns the slowed globe orbit (<see cref="AirshipOrbitPace"/>) on or off with our Glass/Minimal screen.</summary>
         internal void SetOrbitSlow(bool active)
         {
             _orbitSlowActive = active;
             if (active) _orbitCounterVel = 0f;
         }
 
-        /// <summary>Back to the game's own view, eased (the screen closed).</summary>
-        internal void Release()
+        /// <summary>The hop eases off (a choice was let go); the globe keeps the angle and the speed it has.</summary>
+        internal void LetGo()
         {
             _pull.Target = 0f;
             _zoom.Target = 0f;
             _spin.Target = 0f;
             _held = false;
+        }
+
+        /// <summary>Back to the game's own view, eased (the screen closed).</summary>
+        internal void Release()
+        {
+            LetGo();
             _orbitSlowActive = false;
         }
 
@@ -280,6 +357,7 @@ namespace FFXU.Runtime.AirshipMapLooks
             _hasLastOrbitYaw = false;
             _orbitCounterYaw = 0f;
             _orbitCounterVel = 0f;
+            _pace.Rest();
         }
 
         /// <summary>Every part at its target (the view holds still over the game's camera).</summary>
@@ -313,6 +391,9 @@ namespace FFXU.Runtime.AirshipMapLooks
             _zoom.Step(CloseOmega, dt);
             _spin.Step(SpinOmega, dt);
             _lift.Step(LiftOmega, dt);
+            // here, not in Release: a look switch releases and takes the view again within a frame, at the same speed
+            if (_orbitSlowActive) _pace.Step(dt);
+            else _pace.Rest();
             // When our screen closes (Release), ease the orbit counter-rotation back to 0 so the game's own look and
             // its 2D map overlay arrows line up with the 3D globe again instead of keeping a permanent yaw offset.
             if (!_orbitSlowActive && (Mathf.Abs(_orbitCounterYaw) > 0f || Mathf.Abs(_orbitCounterVel) > 0f))
@@ -330,7 +411,7 @@ namespace FFXU.Runtime.AirshipMapLooks
         /// <paramref name="pivot"/>. Returns false when no counter-rotation is applied (game camera untouched).</summary>
         internal bool ApplySlowOrbit(Vector3 rawPos, Quaternion rawRot, Vector3 pivot, out Vector3 pos, out Quaternion rot)
         {
-            AirshipHopMath.StepSlowOrbit(rawPos, rawRot, pivot, OrbitSpeedScale, _orbitSlowActive,
+            AirshipHopMath.StepSlowOrbit(rawPos, rawRot, pivot, _pace.Scale, _orbitSlowActive,
                 ref _hasLastOrbitYaw, ref _lastOrbitYaw, ref _orbitCounterYaw, out pos, out rot);
             return Mathf.Abs(_orbitCounterYaw) >= 1e-4f;
         }

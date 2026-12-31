@@ -205,6 +205,10 @@ namespace FFXU.Runtime.AirshipMapLooks
         // ---- input ----
         private AirshipUiRepeat _repeat;
         private Vector2? _lastPointer;
+        // where the mouse was when it last counted as moved (panel units): it moves the globe's pace once it is
+        // AimTravel from there, so a slow aim counts at any frame rate and a trembling desk does not
+        private Vector2? _aimFrom;
+        private const float AimTravel = 2f;
         private Vector2 _pointer = new Vector2(-100f, -100f);
         private AudioSource? _sfxSource;
         private AirshipUiCursorSoundGate _soundGate;
@@ -335,6 +339,7 @@ namespace FFXU.Runtime.AirshipMapLooks
         {
             _byPointer = false;
             _pickAnchored = false;
+            if (_hop != null) _hop.KeysMove();
         }
 
         /// <summary>The mouse wheel (notches &gt; 0 down): scrolls the list view (<see cref="AirshipUiCursor.Top"/>).
@@ -385,6 +390,7 @@ namespace FFXU.Runtime.AirshipMapLooks
             {
                 _putAway = false;
                 _hoveredMark = -1;
+                _aimFrom = null;
                 _lastLabelEpoch = int.MinValue;
                 _labelPlanner.Reset();
                 _root.style.display = DisplayStyle.Flex;
@@ -443,6 +449,9 @@ namespace FFXU.Runtime.AirshipMapLooks
             }
             int under = RowAt(p);
             int next = AirshipMapMath.PointerHover(p, _lastPointer, -1, under);
+            bool aimed = _aimFrom is { } from && (p - from).sqrMagnitude > AimTravel * AimTravel;
+            if (aimed || _aimFrom == null) _aimFrom = p;
+            if (_hop != null && OverMap(p)) _hop.PointOverMap(aimed, hoverMark >= 0);
             _lastPointer = p;
             if (next >= 0 && Cursor.Hover(next)) _byPointer = true;
             if (ShowPointer && _pointerMark != null)
@@ -457,6 +466,7 @@ namespace FFXU.Runtime.AirshipMapLooks
         {
             if (Locked) return;
             if (OverChip(p)) { SwitchKey(); return; }
+            if (_hop != null && OverMap(p)) _hop.PointOverMap(true, false);
             int row = RowAt(p);
             if (row >= 0 && row != Cursor.Chosen)
             {
@@ -546,6 +556,7 @@ namespace FFXU.Runtime.AirshipMapLooks
             if (PointerOverHigherPanel(screenPos))
             {
                 _lastPointer = null;
+                _aimFrom = null;
                 if (_hoveredMark >= 0) { _hoveredMark = -1; _labelsPending = true; _dirty = true; }
                 ChipHover(new Vector2(-1000f, -1000f));
                 return false;
@@ -589,6 +600,10 @@ namespace FFXU.Runtime.AirshipMapLooks
             }
             return -1;
         }
+
+        /// <summary><paramref name="p"/> is on the open map: on the screen and on none of the take's panels, nor under
+        /// another window.</summary>
+        internal bool OverMap(Vector2 p) => OnScreen(p, PanelSize, 0f) && !_listRect.Contains(p) && !UnderCover(p, 0f);
 
         /// <summary>The row under <paramref name="p"/> (panel units): a list row, a recent row, or any destination's
         /// mark (its ring/diamond or visible name plate) on the map; -1 for none.</summary>
@@ -635,6 +650,8 @@ namespace FFXU.Runtime.AirshipMapLooks
         internal void ApplyLabelPlanForTest(int markIndex, bool wantShown, int wantPose, int priority, bool hoverActive, float now) =>
             ApplyMarkLabelPlan(_marks[markIndex], new LabelPlanOut { WantShown = wantShown, WantPose = wantPose }, priority, hoverActive, now);
         internal void PoseForTest(float now) => Pose(now);
+        /// <summary>EditMode tests: the view this screen moves (a player makes its own, <see cref="AirshipUiCameraHop.Ensure"/>).</summary>
+        internal void UseHopForTest(AirshipUiCameraHop hop) => _hop = hop;
         internal int VisibleLabelCount
         {
             get
@@ -774,7 +791,7 @@ namespace FFXU.Runtime.AirshipMapLooks
                     hop.Aim(Rows[chosen].Uv, _pickAnchored ? _pickAnchor : focus, PickPull, PickZoom, PickSpin);
                 return;
             }
-            if (choiceChanged && _byPointer) { hop.Release(); return; }
+            if (choiceChanged && _byPointer) { hop.LetGo(); return; }
             if (rowMoved && _byPointer) { hop.Hold(); return; }
             if ((rowMoved || choiceChanged) && !_byPointer && (uint)row < (uint)Rows.Length && Rows[row].HasUv)
                 hop.Aim(Rows[row].Uv, focus, StepPull, StepZoom, 0f);
