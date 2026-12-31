@@ -161,8 +161,8 @@ pub unsafe extern "C" fn ffxu_battle_sync_duel(g: *mut Game, out: *mut DuelStatu
     }
 }
 
-/// Lane mp-duel-six-actor-spike: ends the running duel: `who` 0 or 1 is the team that left it, 2 calls it off. 1 when
-/// taken, 0 without a duel, for another number or once it is decided.
+/// Lane mp-duel-six-actor-spike: ends the running duel, or the one that was accepted and has not started: `who` 0 or 1 is
+/// the team that left it, 2 calls it off. 1 when taken, 0 without a duel, for another number or once it is decided.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ffxu_battle_sync_duel_forfeit(g: *mut Game, who: u32) -> i32 {
     unsafe { with_game(g, |_| i32::from(battle_sync::forfeit_duel(who))) }

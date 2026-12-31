@@ -49,7 +49,7 @@ use commands::EVENT_COMMAND;
 pub use commands::{BLOCK as COMMAND_BLOCK, Command, Reject, command, submit};
 use drive::{EVENT_ABANDONED, EVENT_BEGAN, EVENT_READY, EVENT_REFUSED};
 pub use drive::{Refusal, begin_own, check as check_drive, check_duel, go, hold, request as request_drive};
-pub use duel::{Setup as Duel, Status as DuelStatus, forfeit as forfeit_duel, status as duel_status};
+pub use duel::{Setup as Duel, Status as DuelStatus, forfeit as forfeit_duel, on as duel_runs, status as duel_status};
 pub use fiend::{Move as FiendMove, moves as fiend_moves};
 use gate::{EVENT_POINT, EVENT_UNFIT};
 pub use gate::{SEATS, seats};

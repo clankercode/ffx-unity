@@ -2090,9 +2090,16 @@ fn play_duel(folder: &Path) {
     let d = teams(&mut block);
     let start = duel_start();
     // an ordinary start never is one, and a duel needs the rule, the stage and its teams in the block
-    let ask = |s: &Start, d: &Duel| unsafe { ffxu_battle_sync_drive_duel(p.g, s, d, block.as_ptr(), BLOCK as u32, 0) };
+    let keeping = |s: &Start, d: &Duel, keep| unsafe { ffxu_battle_sync_drive_duel(p.g, s, d, block.as_ptr(), BLOCK as u32, keep) };
+    let ask = |s: &Start, d: &Duel| keeping(s, d, 0);
     assert_eq!(unsafe { ffxu_battle_sync_drive_start(p.g, &start, block.as_ptr(), BLOCK as u32, 0) }, 4);
     assert_eq!(ask(&Start { rules: 1, ..start.clone() }, &d), 4);
+    assert_eq!(ask(&Start { rules: 0x20, ..start.clone() }, &d), 4, "no ParityV1");
+    assert_eq!(ask(&Start { first_strike: 1, ..start.clone() }, &d), 3);
+    assert_eq!(ask(&Start { encounter_a: 1, ..start.clone() }, &d), 3);
+    assert_eq!(ask(&Start { encounter_b: 1, ..start.clone() }, &d), 3);
+    assert_eq!(keeping(&start, &d, 2), 3, "the player's own names");
+    assert_eq!(unsafe { ffxu_battle_sync_duel_forfeit(p.g, 0) }, 0, "nothing was accepted");
     assert_eq!(ask(&Start { scene: STAGE + 1, ..start.clone() }, &d), 3);
     assert_eq!(ask(&start, &Duel { team_a: d.team_b, team_b: d.team_a, ..d.clone() }), 3);
     p.challenge(&start, &block, &d, seated(REMOTE, 0));

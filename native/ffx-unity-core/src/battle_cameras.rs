@@ -426,12 +426,15 @@ fn asked() -> Option<usize> {
 }
 
 /// The lowest present battle actor's id (`Battle_FirstSelectedActor(-5)`'s actor `+0xe`), -1 for none.
+///
+/// It asks `MsGetChrBit` itself, under any hooks: [`observe`] holds the game's executor, and the hooked function would
+/// enter it a second time. No hook changes what this selector answers.
 fn first_present_id(mem: &impl Mem) -> i16 {
-    let i = ffx_battle::body::bridge::battle_first_selected_actor(mem, 0, 0xffff_fffb, 0, 1);
-    if i < 0 {
+    let present = ffx_battle::actor::bridge::ms_get_chr_bit_unhooked(mem, 0, 0xffff_fffb, 0, 1) & 0x7fff_ffff;
+    if present == 0 {
         return -1;
     }
-    let a = ffx_battle::actor::bridge::ms_get_chr(mem, i.cast_unsigned());
+    let a = ffx_battle::actor::bridge::ms_get_chr(mem, present.trailing_zeros());
     if a == 0 {
         return -1;
     }

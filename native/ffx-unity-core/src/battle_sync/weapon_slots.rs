@@ -118,28 +118,29 @@ fn by_number(mem: &impl Mem, no: u32) -> Option<usize> {
 
 fn on_init(e: &mut Exec, args: &Args, next: Next) -> Ret {
     let (oef2, no) = (args.arg(Conv::Cdecl, 0), args.arg(Conv::Cdecl, 1));
-    if oef2 == 0 || !super::duel::on() || (0..OWN).any(|k| [0, oef2].contains(&own(&e.mem(), k))) {
+    if oef2 == 0 || !super::duel::on() {
+        return next.call(e, args);
+    }
+    // those here first, as the desktop mod looks: one of the game's four may be free again, and would be a second slot
+    if TAKEN.load(Ordering::Acquire) && slots().iter().any(|s| s.oef2 == oef2) {
+        return Ret::eax(oef2);
+    }
+    if (0..OWN).any(|k| [0, oef2].contains(&own(&e.mem(), k))) {
         return next.call(e, args);
     }
     let taken = change(|s| {
-        if s.iter().any(|s| s.oef2 == oef2) {
-            return Some(false);
-        }
         let free = s.iter_mut().find(|s| s.oef2 == 0)?;
         *free = Slot { oef2, no: no.to_le_bytes()[0], ..FREE_SLOT };
-        Some(true)
+        Some(())
     });
-    match taken {
-        // it starts as one of the game's own does
-        Some(true) => {
-            ffx_host::log::note(&format!("ffx duel: weapon {no} has an effect beyond the game's four"));
-            let _ = e.call_cdecl(SET_OEF2, &[oef2]);
-            Ret::eax(e.call_cdecl(ET_UNIT, &[oef2, 0, 0, u32::MAX]).unwrap_or(0))
-        }
-        Some(false) => Ret::eax(oef2),
+    if taken.is_none() {
         // the game's own answer for one too many
-        None => next.call(e, args),
+        return next.call(e, args);
     }
+    // it starts as one of the game's own does
+    ffx_host::log::note(&format!("ffx duel: weapon {no} has an effect beyond the game's four"));
+    let _ = e.call_cdecl(SET_OEF2, &[oef2]);
+    Ret::eax(e.call_cdecl(ET_UNIT, &[oef2, 0, 0, u32::MAX]).unwrap_or(0))
 }
 
 fn free(e: &mut Exec, oef2: u32) {
@@ -333,6 +334,14 @@ mod tests {
             let units = [id, id + 0x100].map(|id| (ET_UNIT, vec![WEAPON + no, 0, 9, id]));
             assert_eq!(calls(), units, "owner {no}");
         }
+        // one of the game's four is free again: a weapon that has a slot here keeps to that one
+        call(&mut e, FREE, &[WEAPON]);
+        calls();
+        call(&mut e, INIT, &[WEAPON + 4, 4]);
+        assert_eq!((calls(), own(&e.mem(), 0)), (vec![], 0), "owner 4 has one slot");
+        assert_eq!(call(&mut e, INDEX, &[WEAPON + 4]), 4);
+        call(&mut e, INIT, &[WEAPON, 0]);
+        assert_eq!((calls().len(), own(&e.mem(), 0)), (2, WEAPON), "the free one is the next new one's");
         // one leaves, and its slot is the next one's
         call(&mut e, FREE, &[WEAPON + 4]);
         assert_eq!(calls(), [(UNIT_FREE, vec![BATTLE, WEAPON + 4])]);

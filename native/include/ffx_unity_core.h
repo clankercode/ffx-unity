@@ -506,12 +506,20 @@ int32_t ffxu_battle_sync_drive_start(ffxu_game *g, const ffxu_battle_start *star
 
 /* Lane mp-duel-six-actor-spike: a duel, three of the party against three, as the desktop multiplayer mod plays it
  * (docs/multiplayer-duel-engine.md). ffxu_battle_sync_drive_duel is _drive_start for one, on both duelists' games: the
- * barrier, seats, commands and events are a driven battle's. The START needs rule 0x20 and the label FFXU_DUEL_STAGE;
- * the block, which must be given, team A's three in front (0xff past them) and team B's first in the reserve, team B's
- * records and gear merged in already. The hash of its turns goes on from the battle's as the protocol says; the tap
- * is armed under ordinary rules, never under 0x20.
- * _duel tells how it stands, also after its END (which is a VICTORY for everyone: the game's own word for it).
- * _duel_forfeit ends it at the game's next look: who 0 or 1 is the team that left (the other wins), 2 calls it off.
+ * barrier, seats, commands and events are a driven battle's. The START needs the rules 0x20 and ParityV1 0x01 (else
+ * REFUSED_RULES: without the seed put back at the barrier the two games part at the first turn), the label
+ * FFXU_DUEL_STAGE, first_strike -1 and both encounter bytes 0; it may have ParityV2 0x02, NoGameOver 0x40 and
+ * HashNoCues 0x80. The block, which must be given, has team A's three in front (0xff past them) and team B's first in
+ * the reserve, team B's records and gear merged in already. keep is 0 or FFXU_BATTLE_KEEP_CONFIG; _KEEP_NAMES is a
+ * REFUSED_BAD_START, for the block has the names of both teams. A TURN event's hash has the duel's part in it already
+ * (the live actors' eight values, both bags, the side that left): add nothing to it. The tap is armed under ordinary
+ * rules, never under 0x20.
+ * _duel tells how it stands, also after its END (which is a VICTORY for everyone: the game's own word for it). From an
+ * accepted _drive_duel on it says stage 0 until that duel's battle starts, never the last duel's result.
+ * _duel_forfeit ends it at the game's next look: who 0 or 1 is the team that left (the other wins), 2 calls it off. It
+ * may come from the accepted _drive_duel on: the duel then ends as soon as its battle begins. 1 when taken; 0 without a
+ * duel, for another number, or when it is given up or decided already.
+ * While a duel's battle runs a mod's auto-battle (ffxu_autobattle_*) has no takeover.
  * The duel stays a battle of six when the sharing ends before it does. */
 #define FFXU_DUEL_STAGE 0x01A90005u
 typedef struct ffxu_battle_duel {  /* 572 bytes */
@@ -531,7 +539,7 @@ int32_t ffxu_battle_sync_drive_duel(ffxu_game *g, const ffxu_battle_start *start
 #define FFXU_DUEL_A_FORFEITS 4u
 #define FFXU_DUEL_B_FORFEITS 5u
 typedef struct ffxu_battle_duel_state {
-    uint32_t stage;   /* 0 none yet, 1 its battle loads, 2 its six are in place, 3 over */
+    uint32_t stage;   /* 0 none yet or asked for, 1 its battle loads, 2 its six are in place, 3 over */
     uint32_t result;  /* FFXU_DUEL_* */
     uint32_t forfeit; /* the team that left: 0 A, 1 B, 3 none */
     uint32_t hidden;  /* the stage's monsters, a bit for each slot: never shown, never in the battle */
