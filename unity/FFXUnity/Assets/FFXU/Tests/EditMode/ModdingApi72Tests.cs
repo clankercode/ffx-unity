@@ -96,6 +96,7 @@ namespace FFXU.Tests
             Assert.That(mod.Running, Is.True, mod.Error);
             Assert.That(mod.Manifest.Api, Is.EqualTo(72));
             var row = mod.DeclaredSettings.Single();
+            Assert.That(row.ChoiceLabels, Is.EqualTo(SettingsChoiceGroupsTests.WalkingModelLabels), "the layout test's row is this one");
             var seen = new System.Collections.Generic.List<string>();
             for (int i = 0; i < row.Choices.Count; i++)
             {
