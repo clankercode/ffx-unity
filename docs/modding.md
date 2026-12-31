@@ -39,7 +39,7 @@ tables, multi-line strings or `[[arrays of tables]]`.
 id = "hello-ffxu"        # required: lowercase letters, digits, - and _ (64 at most), and the folder's name
 name = "Hello FFXU"      # required: shown on the Mods page
 version = "1.0.0"        # required: any text
-api = 1                  # required: the mod API it needs (this FFXU runs 68; a higher number is refused)
+api = 1                  # required: the mod API it needs (this FFXU runs 71; a higher number is refused)
 author = "FFXU"          # optional (API 40): who made it, shown as "by FFXU" on the mod's card
 authors = ["A", "B"]     # optional: several names (a list, as in ffx-rust's mod.toml; a plain string is refused)
 description = "..."      # optional: one-line description shown on the mod's card in Settings › Mods
@@ -134,7 +134,7 @@ Everything is in the global table `ffxu`, which is read-only, as are its tables.
 
 | Name | Since | What it does |
 | --- | --- | --- |
-| `ffxu.api` | 1 | the API version this FFXU runs (70) |
+| `ffxu.api` | 1 | the API version this FFXU runs (71) |
 | `ffxu.id`, `ffxu.name`, `ffxu.version` | 1 | the mod's own, from `mod.toml` |
 | `ffxu.authors` | 40 | read-only array of the mod's author names, from `author` / `authors` in `mod.toml` (empty when none) |
 | `ffxu.log(...)` | 1 | a line in the player log, `[mod <id>] text` (arguments joined by tabs) |
@@ -2217,6 +2217,9 @@ The rules:
 - **Posed from the leader.** The chosen model is posed from the game's Tidus through the canonical rig (as costume
   swaps are), so it walks, runs and turns with the leader's motions, and its feet stand where Tidus's would.
 - **One choice.** The last mod to call `set_leader_model` holds it; a stopped mod's choice goes with it.
+- **Another mod may draw over it.** While one overrides the leader's model ([API 71](#api-version-71)), as the bundled
+  Multiplayer mod does in a room, the choice is kept and not drawn. `set_leader_model` still answers `true` and changes what
+  comes back afterwards, so do nothing about it. `leader_model().override` says who draws what instead.
 
 Why not the game's own leader switch: each room's event script makes its leader in worker 0's first entry
 (`SetModel`, `SetPartyIndex`, `SetPlayer`) and then asks for that character's own motion ids, its cutscenes animate it
@@ -2229,7 +2232,8 @@ it lacks and could reach the save, so FFXU leaves it alone and changes only what
 Walking model › Walk as* chooses: *Story (Tidus)*, Yuna, her wedding dress or FFX-2 Gunner, Auron, Wakka, Lulu,
 Kimahri, Rikku or her FFX-2 Thief (default Yuna). An Esc › Mods line `Walking as: Yuna` says who, and why not when the
 story's leader is drawn for now (`(battle shows the game's own party)`, `(loading)`, ...). Turning the mod off puts
-Tidus back. It runs only on a setting's change and on `leader_changed`: nothing each update.
+Tidus back. While another mod draws the leader the line says so: `Walking as: Yuna (Multiplayer chooses for now)`. It runs
+only on a setting's change and on `leader_changed`: nothing each update.
 
 ## API version 39
 
@@ -3718,7 +3722,7 @@ drawing only: no actor of the game, no collision, nothing the game's scripts can
 
 | Name | What it does |
 | --- | --- |
-| `ffxu.field.figure{ model, name, color, visible }` | Makes a figure and returns its handle, or `nil, why`. `model` is needed: 1 Tidus, 2 Yuna, 3 Auron, 4 Kimahri, 5 Wakka, 6 Lulu, 7 Rikku. `name` is the tag over the head (one line, cut to 24 letters, none when empty), `color` the tag's, `0xRRGGBBAA` (white), `visible` true unless given. |
+| `ffxu.field.figure{ model, name, color, visible }` | Makes a figure and returns its handle, or `nil, why`. `model` is needed: 1 Tidus, 2 Yuna, 3 Auron, 4 Kimahri, 5 Wakka, 6 Lulu, 7 Rikku, and from [API 71](#api-version-71) on 8 Seymour, 0x20EE Jecht, 0x20FA Braska. `name` is the tag over the head (one line, cut to 24 letters, none when empty), `color` the tag's, `0xRRGGBBAA` (white), `visible` true unless given. |
 | `f:pose{ t, room, x, y, z, facing, speed, gait }` | Passes on one received pose: `true`, or `false, why`. |
 | `f:set{ name, color, model, visible }` | Changes what is given: `true`, or `false, why` and nothing is changed. A new model is swapped in when it is loaded. |
 | `f:remove()` | Takes the figure out for good: `true`. Every later call on it answers `false, "removed"`. |
@@ -4840,6 +4844,74 @@ ffxu.on("autobattle_turn", function(turn_seq)
 end)
 ```
 
+## API version 71
+
+`api = 71` in `mod.toml` (lane B618, mp-avatars-and-model-override). Everything before stays; a mod at `api = 70` or lower sees
+none of it but the new fields of `leader_model()`.
+
+### Drawing the leader over another mod's choice
+
+A mod that must decide for a while how the player's character looks, as a multiplayer room does, **overrides** the walking
+model. What a walking-model mod chose with `set_leader_model` ([API 38](#api-version-38)) is kept, not replaced, and comes
+back by itself.
+
+| Name | What it does |
+| --- | --- |
+| `ffxu.field.override_leader_model(id[, outfit])` | Draws the leader as the member `id`, in one of their outfits or their own clothes, over any choice of `set_leader_model`. `"tidus"` is the story's own leader, whoever was chosen. `nil` ends this mod's override. `true`, or `false, why` for an unknown member or outfit, and nothing changes. An argument that is neither a string nor `nil` throws. Costs 4. |
+
+- **It ends** with `nil`, and with the mod: stopped, switched off, reloaded or failed. Then the choice under it is drawn
+  again, as it is by then: the walking-model mod may have changed it meanwhile.
+- **Several mods.** Each has one override. The one that began last is drawn; when it ends, the one before it is. Another
+  `id` for an override that is under another one does not lift it.
+- **The same rules** as for a choice say when it is drawn: only on a leader the game draws as Tidus, never in a battle or
+  a story scene. It is drawing only, and nothing of it is saved.
+- **Costumes.** An override is the member in their own clothes unless it names an outfit, whatever *Settings › Graphics ›
+  Character models* says. Those costumes go on being drawn on the game's own Yuna and Rikku; figures
+  ([API 60](#api-version-60)) never wear them.
+
+`leader_model()` has three more fields, for **every mod at `api = 38` or higher**, since FFXU may now draw something else than
+any of them chose. `id` and `outfit` stay the choice, also while it is overridden.
+
+| Field | What it is |
+| --- | --- |
+| `owner` | The id of the mod whose choice `id` is; `nil` without a choice. |
+| `override` | `{ id, outfit, owner, owner_name }`: what is drawn over the choice and the mod that wants it, by id and by name; `nil` while nothing is. |
+| `costumes` | `{ yuna, rikku }`: the outfits chosen in *Settings › Graphics › Character models* (`"wedding"`, `"x2-gunner"`, `"x2-thief"`), `""` for their FFX clothes. |
+
+`leader_changed` also comes when an override begins, changes or ends.
+
+So an alternate model is in use when `id ~= "tidus"` or `outfit ~= ""`, and a costume when one of `costumes` is not `""`.
+
+### People of the story
+
+`set_leader_model`, `override_leader_model` and `ffxu.field.figure` also take three people who are not in the party, and
+`ffxu.field.members()` lists them after the party. Each row there has a `model_id` too: the number for `figure{ model = }`, which
+is `ffxu.state.leader.model_id` and what the multiplayer mods send.
+
+| `id` | `model_id` | |
+| --- | --- | --- |
+| `"seymour"` | 8 | with a high-detail model, as the party |
+| `"jecht"` | 0x20EE | the game has one model of him; both looks draw it |
+| `"braska"` | 0x20FA | the same |
+
+They stand, walk and run with their own motions. For a mod at `api = 70` or lower they do not exist: `set_leader_model` answers
+`false, why`, `figure` `nil, "model not supported yet"`. Not among them are Yunalesca, who has no run, and Cid, Kinoc and
+Botta, whose shared motions do not fit the bones of their models as FFXU reads them.
+
+```lua
+-- mod.toml: api = 71. While its key is on, everybody is Jecht, whatever another mod chose.
+local on = false
+ffxu.keys.bind("jecht", "K", "Walk as Jecht")
+ffxu.on("key", function(name)
+  if name ~= "jecht" then return end
+  on = not on
+  local before = ffxu.field.leader_model()
+  local ok, why = ffxu.field.override_leader_model(on and "jecht" or nil)
+  if not ok then return ffxu.log(why) end
+  ffxu.log(on and "Jecht instead of " .. before.id or "back to " .. before.id)
+end)
+```
+
 ## Live reload
 
 A file watcher notes a change to any file in a mod's folder (the player's and the bundled one); a poll of each mod folder every 2 s stands behind it,
@@ -4880,6 +4952,11 @@ end)
 
 ## Checks
 
+- EditMode `ModdingTests` (`ModdingApi71Tests.cs`), `WalkModelTests`, `RemoteFigureTests`, `MultiplayerPresenceTests` and
+  `MultiplayerModTests` (API 71, lane B618): an override keeps the choice and gives it back when it ends and however its mod
+  stops; the order of several; what an older mod sees; the bundled Walking model mod under one; the story's people as members
+  and figures, their motions read from their skeleton's group; the Multiplayer mod's override through every way out of a room;
+  its avatars on two lines; the example above run as written.
 - EditMode `AutoBattleStepAsideTests` (API 70, lane mp-autobattle-step-aside): the takeover gone at `arm` and back after every
   way the sharing ends; what still refuses `arm`, with the takeover untouched; who does not get it back; the event once a change,
   with nothing allocated while nothing changes; Smarter Autobattle's windows, held turn and field run; it and the bundled

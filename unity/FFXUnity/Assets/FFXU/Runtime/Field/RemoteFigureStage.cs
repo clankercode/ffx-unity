@@ -36,6 +36,8 @@ namespace FFXU.Runtime.Field
         {
             public readonly int Member;
             public readonly string Model, Clips;
+            /// <summary>The model whose groups the clips are read from (<see cref="WalkModel.MotionsOf"/>).</summary>
+            public readonly string Motions;
             public Task<ClassicLibrary.Asset?>? Load, ClipLoad;
             public Task<ClassicLibrary.Instance?>? Make;
             public ClassicLibrary.Instance? Instance;
@@ -55,8 +57,9 @@ namespace FFXU.Runtime.Field
             /// <summary>How far the fiend is raised to stand on the ground.</summary>
             public float Raised;
             public Task<ushort[]>? Bases;
-            public Body(int member, string model) { Member = member; Model = model; Clips = RemoteFigures.StandardModel(member); }
-            public Body(string fiend) { Model = Clips = fiend; }
+            public Body(int member, string model)
+            { Member = member; Model = model; Clips = RemoteFigures.StandardModel(member); Motions = WalkModel.MotionsOf(Clips); }
+            public Body(string fiend) { Model = Clips = Motions = fiend; }
         }
 
         private sealed class View
@@ -282,9 +285,9 @@ namespace FFXU.Runtime.Field
             // the clips are the standard model's: its skeleton is read from its imported file
             if (b.Clips != b.Model) b.ClipLoad ??= library.Load("chr", b.Clips, quiet: true);
             // its three clips too, so neither the first frame nor the first step waits for one
-            bool clips = ReserveIdle.TryClip(b.Clips, Motion(member, WalkModel.Move.Stand), out _)
-                & ReserveIdle.TryClip(b.Clips, Motion(member, WalkModel.Move.Walk), out _)
-                & ReserveIdle.TryClip(b.Clips, Motion(member, WalkModel.Move.Run), out _);
+            bool clips = ReserveIdle.TryClip(b.Motions, Motion(member, WalkModel.Move.Stand), out _)
+                & ReserveIdle.TryClip(b.Motions, Motion(member, WalkModel.Move.Walk), out _)
+                & ReserveIdle.TryClip(b.Motions, Motion(member, WalkModel.Move.Run), out _);
             if (!clips || b.Load is not { IsCompleted: true } || (b.Clips != b.Model && b.ClipLoad is not { IsCompleted: true })) return;
             if (b.Load.IsCompletedSuccessfully && b.Load.Result is { } asset)
                 b.Make = asset.Instantiate(v.Root.transform, _quit.Token, drapeCloth: true, waitHair: false);
@@ -476,7 +479,7 @@ namespace FFXU.Runtime.Field
             bool cut = s.Snapped || !v.WasShown;
             if (v.ClipModel != body.Clips) v.Clip = null;
             if ((move != v.Move || v.Clip == null)
-                && ReserveIdle.TryClip(body.Clips, Motion(body.Member, move), out var clip) && clip != null)
+                && ReserveIdle.TryClip(body.Motions, Motion(body.Member, move), out var clip) && clip != null)
             {
                 bool steps = v.Clip != null && v.Move != WalkModel.Move.Stand && move != WalkModel.Move.Stand;
                 // walk to run keeps the foot that is forward: the same share of the loop

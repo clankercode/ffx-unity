@@ -132,6 +132,9 @@ namespace FFXU.Runtime.Animation
         private float3[]? _ownLocalPos;
         private quaternion[]? _ownLocalRot;
         private bool[]? _ownPosed;
+        // Lane B618: bones the placed body hangs under (the model's root): another motion put the body where it is against
+        // their rest, so that motion's own-bone pass leaves them alone (Jecht's own clips lift his root 11 units).
+        private bool[]? _carriesBody;
 
         public RetargetClipPose(RetargetRig rig, GameSkeletonTopology topology)
         {
@@ -213,6 +216,13 @@ namespace FFXU.Runtime.Animation
             _ownLocalPos ??= new float3[n];
             _ownLocalRot ??= new quaternion[n];
             _ownPosed ??= new bool[n];
+            if (_carriesBody != null) return;
+            _carriesBody = new bool[n];
+            for (int i = 0; i < n; i++)
+            {
+                if (Rig.Bones[i].PositionFromGame == 0) continue;
+                for (int p = Rig.Bones[i].Parent; p >= 0 && !_carriesBody[p]; p = Rig.Bones[p].Parent) _carriesBody[p] = true;
+            }
         }
 
         /// <summary>Lane B568: shown bones posed from the clip's own tracks (0 without <see cref="SetOwnTracks"/>).</summary>
@@ -247,7 +257,8 @@ namespace FFXU.Runtime.Animation
         /// <summary>
         /// Lane B568: poses only the own-track bones (<see cref="SetOwnTracks"/>) from <paramref name="clip"/> at
         /// <paramref name="seconds"/> over the driver's current pose (their parents already posed, by the leader's
-        /// retargeted motion), local transform writes only. Returns the bones written. Zero heap allocations.
+        /// retargeted motion), local transform writes only. The bones the body hangs under stay as that motion left them
+        /// (lane B618). Returns the bones written. Zero heap allocations.
         /// </summary>
         public int PoseOwnBones(ReserveIdle.Clip clip, float seconds, StateView3D.BoneDriver driver)
         {
@@ -257,7 +268,8 @@ namespace FFXU.Runtime.Animation
             int posed = 0;
             for (int i = 0; i < bCount; i++)
             {
-                if (_ownTrack[i] < 0 || !OwnLocal(clip, seconds, i, in bones[i], out var lp, out var lr)) continue;
+                if (_ownTrack[i] < 0 || _carriesBody![i]) continue;
+                if (!OwnLocal(clip, seconds, i, in bones[i], out var lp, out var lr)) continue;
                 var target = driver.BoneTransform(i);
                 if (target == null) continue;
                 target.SetLocalPositionAndRotation(lp, lr);

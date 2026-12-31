@@ -2571,7 +2571,8 @@ Lane B568 (walk-model-auron) made the walker's parts and own bones follow the cl
   actually posed (review: while the own clip is still loading, the leader's motion shows with the free arm).
 - **Own bones under the leader's motion.** The canonical rig maps about 33 bones; the rest a member shows (fingers,
   Auron's tucked arm, Kimahri's tail) used to sit at bind rest. They now take the member's battle idle
-  (`WalkModel.TryOwnRest`, `RetargetClipPose.PoseOwnBones`), through the HD model's rest offsets for `c10N`.
+  (`WalkModel.TryOwnRest`, `RetargetClipPose.PoseOwnBones`), through the HD model's rest offsets for `c10N`. The bones
+  above the hips are left out: the leader's motion has already placed the body (lane B618).
 - **Tails rest on their pose.** A tail chain (`ClothChainSpec.RestFromPose`) springs toward the pose its clip gives it
   each tick, not toward the straight bind.
 - **Self-check line.** `--selftest-walk-model=hair` logs `hair CHOICE xN own: tracks T own-bone frames B own-move
@@ -3416,7 +3417,10 @@ and poses the shown bones parents first. A cut (`GameStateView.Cut`, battle tran
 element, or an unblended motion/clip-span change (`MotionHokan <= 1`) snaps, while a blended motion change
 (`MotionHokan > 1`) blends smoothly at every speed. A mapped bone turns as the game's element turns, swung so its mapped
 child points where the game has that child; the Hips stand on the game's joint scaled by the legs; an unmapped bone
-keeps its rest under its parent. Held props on a retargeted character read the shown bone directly from the Burst job
+keeps its rest under its parent. The party stands on its model root; most story people (Jecht, Braska) hang from it at
+the hips, and only their own clips lift it. Shown on a leader who stands on his root, such a model's soles go to the
+root (`RetargetRig.Build`, lane B618).
+Held props on a retargeted character read the shown bone directly from the Burst job
 output and cache unmapped attach-point relations per update, locked to the retarget's own blend state. It writes the
 same buffer `ApplyBonesJob` writes, so the change-only transform writes are shared. Classic builds and allocates nothing
 for it.

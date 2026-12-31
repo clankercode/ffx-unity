@@ -38,7 +38,9 @@ local function status()
   local m = ffxu.field.leader_model()
   local pick = find(ffxu.settings.walker)
   local text = "Walking as: " .. pick[2]
-  if m.status ~= "off" and m.status ~= "shown" then text = text .. " (" .. (WHY[m.status] or m.status) .. ")" end
+  -- another mod draws the leader for now (API 71): our choice is kept, and comes back by itself
+  if m.override then text = text .. " (" .. m.override.owner_name .. " chooses for now)"
+  elseif m.status ~= "off" and m.status ~= "shown" then text = text .. " (" .. (WHY[m.status] or m.status) .. ")" end
   if text ~= line then
     local label = pick[2]
     -- the toast says only who; the line itself keeps the reason (a toast row is short)

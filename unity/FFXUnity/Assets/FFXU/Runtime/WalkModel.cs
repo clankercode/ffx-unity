@@ -18,12 +18,18 @@ namespace FFXU.Runtime
         /// <summary>The member id that means "the story's own leader" (no swap).</summary>
         public const string Story = "tidus";
 
-        /// <summary>A party member the leader can be drawn as: its standard field model and its HD (c10x) one.</summary>
+        /// <summary>
+        /// A character the leader can be drawn as: its standard field model and its HD (c10x) one, the same one where the
+        /// game has no other. <see cref="Key"/> (lane B618) is the number the multiplayer mods know it by: 1 to 8 for the
+        /// party's, else the game's own model id. <see cref="Motions"/> is where its field moves are: its own resident
+        /// groups, or the shared skeleton's (<c>k505</c>) the game keeps a story character's in.
+        /// </summary>
         public readonly struct Member
         {
-            public readonly string Id, Label, Standard, HighDetail;
-            public Member(string id, string label, string standard, string highDetail)
-            { Id = id; Label = label; Standard = standard; HighDetail = highDetail; }
+            public readonly int Key;
+            public readonly string Id, Label, Standard, HighDetail, Motions;
+            public Member(int key, string id, string label, string standard, string highDetail, string? motions = null)
+            { Key = key; Id = id; Label = label; Standard = standard; HighDetail = highDetail; Motions = motions ?? standard; }
         }
 
         /// <summary>An outfit of a member: its models, whether it needs <c>FFX2_Data.vbf</c>, and whether Remastered shows HD.</summary>
@@ -38,17 +44,44 @@ namespace FFXU.Runtime
             }
         }
 
-        /// <summary>The members in the order the owner listed them (Tidus first: the story's own leader).</summary>
+        /// <summary>
+        /// The members in the order the owner listed them (Tidus first: the story's own leader), then (lane B618) people of
+        /// the story. Those are the ones whose stand, walk and run have a track for every bone of their model. Not here:
+        /// Yunalesca (no run), Cid, Kinoc and Botta (their shared clips number the bones otherwise than their models).
+        /// </summary>
         public static readonly Member[] Members =
         {
-            new Member("tidus", "Tidus", "c001", "c101"),
-            new Member("yuna", "Yuna", "c002", "c102"),
-            new Member("auron", "Auron", "c003", "c103"),
-            new Member("wakka", "Wakka", "c005", "c105"),
-            new Member("lulu", "Lulu", "c006", "c106"),
-            new Member("kimahri", "Kimahri", "c004", "c104"),
-            new Member("rikku", "Rikku", "c007", "c107"),
+            new Member(1, "tidus", "Tidus", "c001", "c101"),
+            new Member(2, "yuna", "Yuna", "c002", "c102"),
+            new Member(3, "auron", "Auron", "c003", "c103"),
+            new Member(5, "wakka", "Wakka", "c005", "c105"),
+            new Member(6, "lulu", "Lulu", "c006", "c106"),
+            new Member(4, "kimahri", "Kimahri", "c004", "c104"),
+            new Member(7, "rikku", "Rikku", "c007", "c107"),
+            new Member(8, "seymour", "Seymour", "c008", "c108"),
+            new Member(0x20EE, "jecht", "Jecht", "n238", "n238", "k505"),
+            new Member(0x20FA, "braska", "Braska", "n250", "n250", "k503"),
         };
+
+        /// <summary>How many of <see cref="Members"/> are the party's; a mod below API 71 knows only these.</summary>
+        public const int PartyMembers = 7;
+
+        /// <summary>Lane B618: the member the multiplayer mods know by <paramref name="key"/> (<see cref="Member.Key"/>).</summary>
+        public static bool TryByKey(int key, out Member member)
+        {
+            for (int i = 0; i < Members.Length; i++)
+                if (Members[i].Key == key) { member = Members[i]; return true; }
+            member = default;
+            return false;
+        }
+
+        /// <summary>Lane B618: the model whose groups hold the field moves of standard model <paramref name="model"/>.</summary>
+        public static string MotionsOf(string model)
+        {
+            for (int i = 0; i < Members.Length; i++)
+                if (string.Equals(Members[i].Standard, model, StringComparison.OrdinalIgnoreCase)) return Members[i].Motions;
+            return model;
+        }
 
         /// <summary>
         /// The FFXU outfits a member can walk in: the same models and rules as Settings › Graphics › Character models
@@ -65,14 +98,31 @@ namespace FFXU.Runtime
         private static string _outfit = "";
         private static int _revision;
 
-        /// <summary>The chosen member's id (<see cref="Story"/> when none is chosen).</summary>
+        /// <summary>Lane B618: one mod's override of the choice, for as long as it wants it.</summary>
+        public readonly struct Override
+        {
+            public readonly string Owner, OwnerName, Member, Outfit;
+            public Override(string owner, string ownerName, string member, string outfit)
+            { Owner = owner; OwnerName = ownerName; Member = member; Outfit = outfit; }
+        }
+
+        /// <summary>The overrides, one a mod, in the order they began: the last one is drawn.</summary>
+        private static readonly List<Override> Overrides = new List<Override>();
+
+        /// <summary>The chosen member's id (<see cref="Story"/> when none is chosen), also while it is overridden.</summary>
         public static string ChosenMember => _member;
-        /// <summary>The chosen outfit's id ("" for the member's own FFX clothes).</summary>
+        /// <summary>The chosen outfit's id ("" for the member's own FFX clothes), also while it is overridden.</summary>
         public static string ChosenOutfit => _outfit;
-        /// <summary>Bumped on every change of the choice.</summary>
+        /// <summary>Whether a mod overrides the choice now, and with what.</summary>
+        public static bool Overridden => Overrides.Count > 0;
+        public static Override TopOverride => Overrides.Count > 0 ? Overrides[Overrides.Count - 1] : default;
+        /// <summary>Who the leader is to be drawn as: the override's member and outfit, else the choice's.</summary>
+        public static string ActiveMember => Overrides.Count > 0 ? Overrides[Overrides.Count - 1].Member : _member;
+        public static string ActiveOutfit => Overrides.Count > 0 ? Overrides[Overrides.Count - 1].Outfit : _outfit;
+        /// <summary>Bumped on every change of the choice and of the overrides.</summary>
         public static int Revision => _revision;
         /// <summary>True when the leader is to be drawn as someone or something other than the story's own Tidus.</summary>
-        public static bool Chosen => _member != Story || _outfit.Length != 0;
+        public static bool Chosen => ActiveMember != Story || ActiveOutfit.Length != 0;
         /// <summary>The mod that made the choice (its stop puts the story's leader back), or null.</summary>
         public static string? Owner { get; private set; }
 
@@ -83,7 +133,7 @@ namespace FFXU.Runtime
         public static string ShownModel { get; private set; } = "";
         /// <summary>Why the choice is or is not drawn: off, shown, loading, story (a story leader or a cutscene), battle, minigame, no-rig.</summary>
         public static string Status { get; private set; } = StatusOff;
-        /// <summary>Bumped whenever <see cref="StoryModel"/>, <see cref="ShownModel"/> or <see cref="Status"/> change.</summary>
+        /// <summary>Bumped whenever <see cref="StoryModel"/>, <see cref="ShownModel"/>, <see cref="Status"/> or the overrides change.</summary>
         public static int ShownRevision { get; private set; }
 
         public const string StatusOff = "off", StatusShown = "shown", StatusLoading = "loading", StatusStory = "story",
@@ -111,24 +161,73 @@ namespace FFXU.Runtime
         /// <summary>
         /// Chooses <paramref name="member"/> (null, "" or <see cref="Story"/>: the story's own leader) in
         /// <paramref name="outfit"/> (null, "" or "ffx": the member's FFX clothes). False with <paramref name="error"/> for
-        /// an unknown member or outfit. The choice is drawing only; nothing of it is saved by the game.
+        /// an unknown member or outfit. The choice is drawing only; nothing of it is saved by the game. While a mod
+        /// overrides it (<see cref="TryOverride"/>) it is kept and not drawn. <paramref name="partyOnly"/>: the party's
+        /// members alone are known.
         /// </summary>
-        public static bool TrySet(string? member, string? outfit, string? owner, out string error)
+        public static bool TrySet(string? member, string? outfit, string? owner, out string error, bool partyOnly = false)
         {
-            string m = string.IsNullOrEmpty(member) ? Story : member!.Trim().ToLowerInvariant();
-            string o = string.IsNullOrEmpty(outfit) || string.Equals(outfit, "ffx", StringComparison.OrdinalIgnoreCase)
-                ? "" : outfit!.Trim().ToLowerInvariant();
-            int mi = MemberIndex(m);
-            if (mi < 0) { error = $"no member '{m}' (tidus, yuna, auron, wakka, lulu, kimahri, rikku)"; return false; }
-            if (o.Length != 0 && OutfitIndex(m, o) < 0) { error = $"{m} has no outfit '{o}'{OutfitList(m)}"; return false; }
-            error = "";
-            m = Members[mi].Id;
+            if (!TryRead(member, outfit, partyOnly, out string m, out string o, out error)) return false;
             Owner = m == Story && o.Length == 0 ? null : owner;
             if (m == _member && o == _outfit) return true;
             _member = m;
             _outfit = o;
             _revision++;
             return true;
+        }
+
+        /// <summary>A member and an outfit as they are kept, or false with why there are no such.</summary>
+        private static bool TryRead(string? member, string? outfit, bool partyOnly, out string m, out string o, out string error)
+        {
+            m = string.IsNullOrEmpty(member) ? Story : member!.Trim().ToLowerInvariant();
+            o = string.IsNullOrEmpty(outfit) || string.Equals(outfit, "ffx", StringComparison.OrdinalIgnoreCase)
+                ? "" : outfit!.Trim().ToLowerInvariant();
+            int known = partyOnly ? PartyMembers : Members.Length, mi = MemberIndex(m);
+            if (mi < 0 || mi >= known) { error = $"no member '{m}' ({MemberList(known)})"; return false; }
+            if (o.Length != 0 && OutfitIndex(m, o) < 0) { error = $"{m} has no outfit '{o}'{OutfitList(m)}"; return false; }
+            error = "";
+            m = Members[mi].Id;
+            return true;
+        }
+
+        private static string MemberList(int known)
+        {
+            string list = "";
+            for (int i = 0; i < known; i++) list += (i == 0 ? "" : ", ") + Members[i].Id;
+            return list;
+        }
+
+        /// <summary>
+        /// Lane B618: draws the leader as <paramref name="member"/> (<see cref="Story"/>: as the game does) for mod
+        /// <paramref name="owner"/>, over the choice of <see cref="TrySet"/>, which is kept and drawn again when the last
+        /// override ends (<see cref="ClearOverride"/>). A mod has one: another takes its place where it is in the order.
+        /// </summary>
+        public static bool TryOverride(string member, string? outfit, string owner, string ownerName, out string error)
+        {
+            if (!TryRead(member, outfit, false, out string m, out string o, out error)) return false;
+            int at = OverrideOf(owner);
+            if (at >= 0 && Overrides[at].Member == m && Overrides[at].Outfit == o) return true;
+            var made = new Override(owner, ownerName, m, o);
+            if (at >= 0) Overrides[at] = made; else Overrides.Add(made);
+            _revision++;
+            ShownRevision++;
+            return true;
+        }
+
+        /// <summary>Lane B618: ends <paramref name="owner"/>'s override, if it has one: what is under it is drawn again.</summary>
+        public static void ClearOverride(string owner)
+        {
+            int at = OverrideOf(owner);
+            if (at < 0) return;
+            Overrides.RemoveAt(at);
+            _revision++;
+            ShownRevision++;
+        }
+
+        private static int OverrideOf(string owner)
+        {
+            for (int i = 0; i < Overrides.Count; i++) if (Overrides[i].Owner == owner) return i;
+            return -1;
         }
 
         private static string OutfitList(string member)
@@ -138,11 +237,11 @@ namespace FFXU.Runtime
             return list.Length == 0 ? " (it has none)" : list + ")";
         }
 
-        /// <summary>Puts the story's leader back (a mod that made the choice stopped).</summary>
+        /// <summary>Ends the choice (the mod that made it stopped): the story's leader is back. Overrides stay.</summary>
         public static void Reset()
         {
             Owner = null;
-            if (!Chosen) return;
+            if (_member == Story && _outfit.Length == 0) return;
             _member = Story;
             _outfit = "";
             _revision++;
@@ -166,7 +265,7 @@ namespace FFXU.Runtime
             int mi = MemberIndex(member);
             if (mi < 0) return null;
             // the leader's own character (Tidus on Tidus): its HD field model is the high-detail setting's business
-            if (PartyCharacter(Members[mi].Standard) == PartyCharacter(gameModel)) return null;
+            if (Members[mi].Key == PartyCharacter(gameModel)) return null;
             bool cutsceneModel = string.Equals(gameModel, "c101", StringComparison.OrdinalIgnoreCase);
             bool wantHd = highDetailField && !classic;
             int oi = outfit.Length == 0 || outfitFailed ? -1 : OutfitIndex(Members[mi].Id, outfit);
@@ -184,14 +283,14 @@ namespace FFXU.Runtime
             return string.Equals(pick, gameModel, StringComparison.OrdinalIgnoreCase) ? null : pick;
         }
 
-        /// <summary>The model the current choice shows for <paramref name="gameModel"/> (see <see cref="VisualFor"/>).</summary>
+        /// <summary>The model the current choice, or the override over it, shows for <paramref name="gameModel"/> (see <see cref="VisualFor"/>).</summary>
         public static string? Visual(string gameModel, bool highDetailField, bool classic, bool x2Available, bool outfitFailed = false) =>
-            Chosen ? VisualFor(gameModel, _member, _outfit, highDetailField, classic, x2Available, outfitFailed) : null;
+            Chosen ? VisualFor(gameModel, ActiveMember, ActiveOutfit, highDetailField, classic, x2Available, outfitFailed) : null;
 
-        /// <summary>True when the current choice is an outfit that needs <c>FFX2_Data.vbf</c>.</summary>
+        /// <summary>True when what is to be drawn is an outfit that needs <c>FFX2_Data.vbf</c>.</summary>
         public static bool ChoiceNeedsX2
         {
-            get { int oi = _outfit.Length == 0 ? -1 : OutfitIndex(_member, _outfit); return oi >= 0 && Outfits[oi].NeedsX2; }
+            get { int oi = ActiveOutfit.Length == 0 ? -1 : OutfitIndex(ActiveMember, ActiveOutfit); return oi >= 0 && Outfits[oi].NeedsX2; }
         }
 
         /// <summary>A party model's character (1 Tidus ... 8): <c>c00N</c> or its HD <c>c10N</c>; 0 for any other model.</summary>
@@ -215,14 +314,17 @@ namespace FFXU.Runtime
         }
 
         /// <summary>
-        /// Review (B483): the party character a model draws: <see cref="PartyCharacter"/> for <c>c00N</c>/<c>c10N</c>,
-        /// and the member's for an FFXU outfit (the wedding dress and FFX-2 Gunner are Yuna's, the FFX-2 Thief Rikku's),
-        /// so an outfit walked on Tidus is another character as the member's own clothes are; 0 for any other model.
+        /// Review (B483): the character a model draws: <see cref="PartyCharacter"/> for <c>c00N</c>/<c>c10N</c>, the
+        /// member's for an FFXU outfit (the wedding dress and FFX-2 Gunner are Yuna's, the FFX-2 Thief Rikku's),
+        /// so an outfit walked on Tidus is another character as the member's own clothes are, and (lane B618) the
+        /// <see cref="Member.Key"/> of a story character of <see cref="Members"/>; 0 for any other model.
         /// </summary>
         public static int CharacterOf(string? model)
         {
             int n = PartyCharacter(model);
             if (n != 0 || string.IsNullOrEmpty(model)) return n;
+            for (int i = PartyMembers; i < Members.Length; i++)
+                if (string.Equals(model, Members[i].Standard, StringComparison.OrdinalIgnoreCase)) return Members[i].Key;
             foreach (var o in Outfits)
             {
                 if (!string.Equals(model, o.Standard, StringComparison.OrdinalIgnoreCase)
@@ -244,7 +346,7 @@ namespace FFXU.Runtime
         public readonly struct MoveSet
         {
             public readonly int Character;
-            /// <summary>The model whose resident groups hold the moves (its standard field model).</summary>
+            /// <summary>The standard field model, on whose skeleton the moves are (in the groups of <see cref="MotionsOf"/>).</summary>
             public readonly string Model;
             public readonly int Stand, Walk, Run, Turn0, Turn1, Turn2, Turn3;
             public MoveSet(int character, string model, int stand, int walk, int run, int t0, int t1, int t2, int t3)
@@ -276,7 +378,8 @@ namespace FFXU.Runtime
 
         /// <summary>
         /// Lane B514: the field move sets, keyed by the motion id's character half (<c>c001</c> is 1, the HD <c>c101</c>
-        /// 0x65). Read from each model's <c>.chr</c> move table (research: .scratch of lane B514, numbers only).
+        /// 0x65). Read from each model's <c>.chr</c> move table (research: .scratch of lane B514, numbers only). Lane B618:
+        /// a story character's by its <see cref="Member.Key"/>; its motions carry its shared skeleton's id instead.
         /// </summary>
         public static readonly MoveSet[] MoveSets =
         {
@@ -288,6 +391,9 @@ namespace FFXU.Runtime
             new MoveSet(0x05, "c005", 0x102e, 0x1033, 0x1035, 0x1030, 0x102f, 0x1032, 0x1031), // Wakka
             new MoveSet(0x06, "c006", 0x1029, 0x1022, 0x1023, 0x102b, 0x102a, 0x102d, 0x102c), // Lulu
             new MoveSet(0x07, "c007", 0x1047, 0x1044, 0x1045, 0, 0, 0, 0),                     // Rikku
+            new MoveSet(0x08, "c008", 0x103e, 0x1050, 0x103f, 0, 0, 0, 0),                     // Seymour
+            new MoveSet(0x20EE, "n238", 0x1004, 0x1005, 0x1006, 0, 0, 0, 0),                   // Jecht (k505)
+            new MoveSet(0x20FA, "n250", 0x1002, 0x1003, 0x1004, 0, 0, 0, 0),                   // Braska (k503)
         };
 
         private static int SetIndex(int character)
@@ -376,7 +482,8 @@ namespace FFXU.Runtime
         /// Lane B568: the shown character's own model (its standard field model, where its motions are) and the motion its
         /// bones the leader's retargeted motion cannot reach (a tail, an arm, fingers) take while that motion plays: its
         /// battle idle, of the same pose set as the parts it shows then (<see cref="WalkerHiddenParts"/>: Auron's free arm
-        /// with its battle hand). False for a model that is not a party member with a move set.
+        /// with its battle hand). One without a battle idle (lane B618: Jecht, Braska) rests in its field stand. False for a
+        /// model that is not a member with a move set.
         /// </summary>
         public static bool TryOwnRest(string? visual, out string model, out int motion) =>
             TryOwnRest(visual, PoseSet.Battle, out model, out motion);
@@ -400,7 +507,8 @@ namespace FFXU.Runtime
             int si = SetIndex(CharacterOf(visual));
             if (si < 0) return false;
             model = MoveSets[si].Model;
-            motion = set == PoseSet.Field ? MoveSets[si].Stand : ReserveIdle.BattleIdle(model);
+            motion = set == PoseSet.Field ? 0 : ReserveIdle.BattleIdle(model);
+            if (motion <= 0) motion = MoveSets[si].Stand;
             return motion > 0;
         }
 
@@ -425,12 +533,12 @@ namespace FFXU.Runtime
             rest = null;
             restMotion = 0;
             if (ownMoves && TryOwnMotion(visual, leaderMotion, out clipModel, out int motion)
-                && ReserveIdle.TryClip(clipModel, motion, out clip) && clip != null)
+                && ReserveIdle.TryClip(MotionsOf(clipModel), motion, out clip) && clip != null)
                 return motion;
             clipModel = "";
             clip = null;
             if (TryOwnRest(visual, WalkerPoseSet(false, fixedSet), out string restModel, out restMotion)
-                && ReserveIdle.TryClip(restModel, restMotion, out var r))
+                && ReserveIdle.TryClip(MotionsOf(restModel), restMotion, out var r))
                 rest = r;
             return 0;
         }
@@ -678,9 +786,10 @@ namespace FFXU.Runtime
         /// </summary>
         internal static int HangWindow(string phase, float gameSeconds) => phase == "stand" ? 2 : gameSeconds < 0.5f ? 0 : 1;
 
-        /// <summary>For the tests: no choice and nothing reported.</summary>
+        /// <summary>For the tests: no choice, no override and nothing reported.</summary>
         internal static void ResetForTest()
         {
+            Overrides.Clear();
             _member = Story;
             _outfit = "";
             Owner = null;

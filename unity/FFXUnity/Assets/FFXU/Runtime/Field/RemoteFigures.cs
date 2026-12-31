@@ -14,7 +14,7 @@ namespace FFXU.Runtime.Field
     {
         public readonly string Owner;
         public readonly RemoteFigurePlayout Playout = new RemoteFigurePlayout();
-        /// <summary>The party member, 1 Tidus ... 7 Rikku (<see cref="RemoteFigures.Supported"/>); 0 for a fiend.</summary>
+        /// <summary>Who it is, by <see cref="WalkModel.Member.Key"/> (<see cref="RemoteFigures.Supported"/>); 0 for a fiend.</summary>
         public int Model;
         /// <summary>Lane mp-fiends-host: the monster it is, 1 to <see cref="RemoteFigures.MaxFiend"/>; 0 for a party member. A
         /// figure stays what it was made as.</summary>
@@ -50,13 +50,12 @@ namespace FFXU.Runtime.Field
         public static double NowMs => ClockForTest?.Invoke() ?? Time.realtimeSinceStartupAsDouble * 1000.0;
         internal static Func<double>? ClockForTest;
 
-        public static bool Supported(int model) => model >= 1 && model <= 7;
+        /// <summary>Whether there is a figure of <paramref name="model"/>: the party's 1 to 7, and (lane B618) the people of the
+        /// story in <see cref="WalkModel.Members"/>, by the numbers the desktop multiplayer mod has for them.</summary>
+        public static bool Supported(int model) => WalkModel.TryByKey(model, out _);
 
-        /// <summary>The member's standard field model, where its own clips are.</summary>
-        public static string StandardModel(int model) => model switch
-        {
-            1 => "c001", 2 => "c002", 3 => "c003", 4 => "c004", 5 => "c005", 6 => "c006", 7 => "c007", _ => "",
-        };
+        /// <summary>The member's standard field model, on whose skeleton its own clips are.</summary>
+        public static string StandardModel(int model) => WalkModel.TryByKey(model, out var m) ? m.Standard : "";
 
         private static readonly string?[] FiendModels = new string?[MaxFiend + 1];
 
@@ -68,10 +67,8 @@ namespace FFXU.Runtime.Field
             : FiendModels[fiend] ??= "m" + fiend.ToString("000", System.Globalization.CultureInfo.InvariantCulture);
 
         /// <summary>The model drawn: the HD one while the high-detail field models are on (never in Classic).</summary>
-        public static string DrawnModel(int model, bool highDetail) => !highDetail ? StandardModel(model) : model switch
-        {
-            1 => "c101", 2 => "c102", 3 => "c103", 4 => "c104", 5 => "c105", 6 => "c106", 7 => "c107", _ => "",
-        };
+        public static string DrawnModel(int model, bool highDetail) =>
+            WalkModel.TryByKey(model, out var m) ? highDetail ? m.HighDetail : m.Standard : "";
 
         /// <summary>
         /// The model to load: <see cref="DrawnModel"/>, or the standard one when the HD one could not be read

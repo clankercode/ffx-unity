@@ -1,7 +1,7 @@
 -- The multiplayer window: the link, the player's name and colour, the room list, create and join, and the room's members.
 -- It draws what main.lua's `app` holds and calls app's functions; it knows nothing of messages.
 local Room = require("lib.room")
-local MODELS = require("lib.avatars").MODELS
+local Avatars = require("lib.avatars")
 local WANTS = require("lib.fiend_master").WANTS
 local lobby = {}
 lobby.__index = lobby
@@ -16,6 +16,8 @@ lobby.TAG = " [FFXU]"
 -- fit whole, with a notice and all. Under Co-op a line of text and the row of the turns take 54, under Fiend Master, whose text
 -- has two lines, 72.
 local LIST_HIGH = { [Room.WANDER] = 156, [Room.COOP] = 102, [Room.FIENDS] = 84 }
+-- How many avatars the first of their two rows has: all eleven names stay on two lines, whichever is picked and bold.
+local AVATARS_A_ROW = 6
 -- The relay's limit for a room's name.
 local NAME_MOST = 32
 -- The relay's palette (its document, 7.4), RRGGBBAA, with a name for the button, and a lighter shade for the name where the
@@ -61,7 +63,7 @@ function lobby.new(app)
     form = { name = type(store.name) == "string" and store.name or "Player",
       code = "", password = "", room_name = "", room_password = "", max = 8, mode = Room.WANDER, take_turns = false },
     color = lobby.PALETTE[store.color] and store.color or 1,
-    avatar = MODELS[store.avatar] and store.avatar or 0, -- 0: Auto
+    avatar = Avatars.NAMES[store.avatar] and store.avatar or 0, -- 0: Auto
   }, lobby)
   self:menu()
   return self
@@ -155,7 +157,7 @@ function lobby:typing(now) return self.typed_ms ~= nil and now - self.typed_ms <
 -- Text the mod puts into a field itself: the window's own `value` would leave the player's typing alone.
 function lobby:put(id, key, text) self.form[key], self.set[id] = text, text end
 
--- Whom the others see us as: two rows of four, Auto first.
+-- Whom the others see us as, and we ourselves while in a room: two rows, Auto first.
 function lobby:avatar_items(items)
   local function pick(id)
     self.avatar = tonumber(id)
@@ -165,9 +167,9 @@ function lobby:avatar_items(items)
   local rows = self.avatars
   if not rows or rows.of ~= self.avatar then -- (made once for each pick, not with each drawing)
     rows = { {}, {}, of = self.avatar }
-    for i = 0, #MODELS do
-      local row = rows[i < 4 and 1 or 2]
-      row[#row + 1] = { id = tostring(i), label = MODELS[i] or "Auto", active = i == self.avatar }
+    for i = 0, #Avatars.KEYS do
+      local row, key = rows[i < AVATARS_A_ROW and 1 or 2], Avatars.KEYS[i] or 0
+      row[#row + 1] = { id = tostring(key), label = Avatars.NAMES[key] or "Auto", active = key == self.avatar }
     end
     self.avatars = rows
   end

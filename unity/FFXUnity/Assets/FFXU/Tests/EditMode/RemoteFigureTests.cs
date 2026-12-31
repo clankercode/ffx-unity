@@ -43,12 +43,21 @@ public sealed class RemoteFigureTests
     }
 
     [Test]
-    public void OnlyTheSevenMembersHaveAModel()
+    public void ThePartyAndSomeOfTheStorysPeopleHaveAModel()
     {
-        foreach (int bad in new[] { 0, -1, 8, 100, int.MaxValue })
+        foreach (int bad in new[] { 0, -1, 9, 100, 0x20F8, 0x2101, 0x120EE, int.MaxValue })
         {
             Assert.That(RemoteFigures.Add("a", bad, out string why), Is.Null, bad.ToString());
             Assert.That(why, Is.EqualTo("model not supported yet"));
+        }
+        // lane B618: the numbers the desktop multiplayer mod knows them by
+        foreach (var (key, model, detailed) in new[] { (8, "c008", "c108"), (0x20EE, "n238", "n238"), (0x20FA, "n250", "n250") })
+        {
+            Assert.That(RemoteFigures.Add("people", key, out string why), Is.Not.Null, why);
+            Assert.That((RemoteFigures.StandardModel(key), RemoteFigures.DrawnModel(key, true)), Is.EqualTo((model, detailed)));
+            Assert.That(FFXU.Modding.ModLeader.AvatarKey(model, key), Is.EqualTo(key), "as ffxu.state.leader.model_id has it");
+            foreach (var move in new[] { WalkModel.Move.Stand, WalkModel.Move.Walk, WalkModel.Move.Run })
+                Assert.That(RemoteFigureStage.Motion(key, move), Is.GreaterThan(0), model + " " + move);
         }
         for (int m = 1; m <= 7; m++)
         {

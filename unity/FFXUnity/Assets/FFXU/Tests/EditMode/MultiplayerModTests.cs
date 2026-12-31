@@ -1058,6 +1058,62 @@ function hear(id, payload) return announce:heard(room.members[id], payload) end
             Assert.That(Places(), Is.EqualTo(before), "a Co-op room's code");
         }
 
+        /// <summary>Lane B618: the avatars are two lines of buttons, whichever is picked, not connected and in a room; and with a
+        /// full room of each kind the window is no higher than it was with the seven (review sizes: 1600 by 900 at 1280x720).</summary>
+        [Test]
+        public void TheAvatarsStayOnTheirTwoLines([Values("off", "wander", "coop", "fiends")] string where)
+        {
+            using var l = new Lobby(_dir);
+            using var panel = new BattleMenuListFitTests.LayoutHost();
+            var layer = new VisualElement();
+            layer.style.width = 1600; layer.style.height = 900;
+            panel.Root.Add(layer);
+            var views = new ModWindows(l.Host);
+            using var end = new Ending(views.Dispose);
+            views.AttachForTest(layer);
+            void Draw()
+            {
+                for (int i = 0; i < 4; i++)
+                {
+                    l.Frame();
+                    views.TickAnchored(new FFXU.Api.Snapshot(), hidden: false, battle: false, gameMenu: false, now: l.Now / 1000, paused: false);
+                    panel.LayoutAt(1600, 900, 1f);
+                }
+            }
+            l.Open();
+            if (where != "off")
+            {
+                l.Connect();
+                byte mode = (byte)(where == "wander" ? 4 : where == "coop" ? 1 : 2);
+                var all = Enumerable.Range(20, 6).Select(i => new FakeRelay.Member((uint)i, "Player " + i))
+                    .Concat(new[] { new FakeRelay.Member(7, "Yuna", 0xBA68C8FF), new FakeRelay.Member(9, "Tidus") }).ToArray();
+                l.Relay(FakeRelay.RoomJoined("BCDF", "Besaid", mode, 8, 7, 9, "{}", all), FakeRelay.ReplayDone(0));
+            }
+            Draw();
+            Assert.That(l.Item("avatar").Tabs.Count + l.Item("avatar_2").Tabs.Count, Is.EqualTo(11), "Auto, the seven, and three of the story's people");
+            foreach (string row in new[] { "avatar", "avatar_2" })
+            {
+                foreach (string id in l.Item(row).Tabs.Select(t => t.Id).ToArray())
+                {
+                    l.Pick(row, id);
+                    Draw();
+                    var root = views.RootOfForTest(l.Window);
+                    foreach (string line in new[] { "avatar", "avatar_2" })
+                    {
+                        var labels = l.Item(line).Tabs.Select(t => t.Label).ToList();
+                        var shown = root.Query<Button>().Where(b => labels.Contains(b.text)).ToList();
+                        Assert.That(shown.Count, Is.EqualTo(labels.Count), line);
+                        Assert.That(shown.Select(b => Mathf.Round(b.worldBound.yMin)).Distinct().Count(), Is.EqualTo(1), line + " wraps with " + id);
+                        Assert.That(shown.Max(b => b.worldBound.xMax), Is.LessThanOrEqualTo(shown[0].parent.worldBound.xMax + 0.5f), line);
+                    }
+                    Assert.That(root.worldBound.yMax, Is.LessThanOrEqualTo(900f));
+                }
+            }
+            var body = views.RootOfForTest(l.Window).Q<ScrollView>("mod-body-scroll");
+            TestContext.Out.WriteLine($"{where}: {body.contentContainer.layout.height:F0} of {body.contentViewport.layout.height:F0}");
+            Assert.That(body.contentContainer.layout.height, Is.LessThanOrEqualTo(body.contentViewport.layout.height + 0.5f), "nothing to scroll");
+        }
+
         /// <summary>Every heading stands off what is above it, in all of the window's states (visual review 4).</summary>
         [Test]
         public void EveryHeadingHasTheSameSpaceAboveIt()

@@ -75,6 +75,25 @@ namespace FFXU.Tests
                 + " | false:color must be 0xRRGGBBAA | false:room out of range | true:nil | false:removed | false:removed | false:removed"));
         }
 
+        /// <summary>Lane B618: the story's people are API 71's; a mod below it goes on to be told that there is no such model.</summary>
+        [Test]
+        public void Api71FiguresOfTheStorysPeople()
+        {
+            const string lua = @"
+                local out = {}
+                for _, n in ipairs{ 7, 8, 0x20EE, 0x20FA, 0x20F8, 0x2101, 0x120EE } do
+                    local f, why = ffxu.field.figure{ model = n }
+                    out[#out + 1] = f and 'yes' or why
+                    if f then f:remove() end
+                end
+                local f = ffxu.field.figure{ model = 1 }
+                out[#out + 1] = tostring(f:set{ model = 0x20EE })
+                ffxu.log(table.concat(out, ', '))";
+            const string no = "model not supported yet";
+            Assert.That(RunFigureMod("new", lua, 71), Is.EqualTo($"yes, yes, yes, yes, {no}, {no}, {no}, true"));
+            Assert.That(RunFigureMod("old", lua, 70), Is.EqualTo($"yes, {no}, {no}, {no}, {no}, {no}, {no}, false"));
+        }
+
         [Test]
         public void Api60InvalidPosesAreRefusedWithAReason()
         {
