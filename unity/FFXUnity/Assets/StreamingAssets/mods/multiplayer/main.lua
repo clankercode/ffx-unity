@@ -1,4 +1,4 @@
--- FFXU's own Lua mod (API 72): multiplayer over an ffx-multiplayer relay: the lobby, presence, pings and waypoints, and chat.
+-- FFXU's own Lua mod (API 73): multiplayer over an ffx-multiplayer relay: the lobby, presence, pings and waypoints, and chat.
 -- This file joins the parts: the link (ffxu.net), the messages (lib/proto), the room (lib/room, lib/handover,
 -- lib/ffxu_announce), where the players are (lib/pose), their figures (lib/avatars), the names of their places (lib/place),
 -- the marks on the map (lib/marks), the shared battles (lib/battle and what it asks for) and the window (lib/lobby). Nothing connects before the player presses Connect.

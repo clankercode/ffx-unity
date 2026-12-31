@@ -36,7 +36,8 @@ end
 
 -- The seats of a battle that starts, or nil and why this version cannot play them. owners: [0 to 30], as a Start has them.
 -- take_turns: the party's turns go round the players, whoever's character is up. fiends: players may command monsters.
-function seats.new(owners, take_turns, fiends)
+-- duel: who was not picked has no seat (0), as in the desktop mod's duels. In any other battle somebody has to play everyone.
+function seats.new(owners, take_turns, fiends, duel)
   if type(owners) ~= "table" then return nil, "no seats" end
   local self = setmetatable({ owners = {}, moved = {}, seated = {}, rotation = {}, take_turns = take_turns == true, count = 0 }, seats)
   local own, seen, good = self.owners, {}, false -- (good: the last id that was found to be one)
@@ -47,14 +48,14 @@ function seats.new(owners, take_turns, fiends)
       good = id
     end
     if slot <= PARTY_LAST then
-      if id == 0 then return nil, "seat " .. slot .. " is empty" end
+      if id == 0 and not duel then return nil, "seat " .. slot .. " is empty" end
     elseif id ~= 0 then
       if slot < MONSTER_FIRST or slot > MONSTER_LAST then return nil, "seat " .. slot .. " is nobody's" end
       if not fiends then return nil, "a player commands monsters" end
       self.commanded, self.seated[slot] = true, true -- (some player has fiends, or had them: this one)
     end
     own[slot] = id
-    if slot <= CHARACTERS_LAST and not seen[id] then
+    if slot <= CHARACTERS_LAST and id ~= 0 and not seen[id] then
       seen[id] = true
       self.rotation[#self.rotation + 1] = id
     end
