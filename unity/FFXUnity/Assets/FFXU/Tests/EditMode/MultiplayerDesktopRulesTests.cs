@@ -409,6 +409,31 @@ namespace FFXU.Tests
             foreach (var m in words) Assert.That(FakeRelay.Hex(m.Payload), Is.EqualTo(FakeRelay.Hex(Cmd(First, U32(m.Payload, 5), m.Payload[9]))), "the plain command");
         }
 
+        /// <summary>
+        /// Where only the host's word counts, the battle's window names the host for as long as it does not come, to everybody else:
+        /// for a freed fiend, and with a desktop game for a second menu point too. With the word that is over.
+        /// </summary>
+        [Test]
+        public void TheWindowNamesTheHostWhileItsWordIsWaitedFor([Values(false, true)] bool fiend)
+        {
+            using var t = fiend ? Fiends(3, "Yuna") : new Table_(_dir, 3, Rules(false), before: p => p.Game.TwiceAt = 2);
+            foreach (var p in t.Players) p.Game.TurnFrames = 60; // (the window is drawn five times a second at most)
+            if (!fiend) WithADesktopGame(t);
+            t.Fight();
+            var (host, wakka) = (t["Tidus"], t["Wakka"]);
+            if (fiend) t["Yuna"].Click("Leave the room");
+            var guests = fiend ? new[] { wakka } : new[] { t["Yuna"], wakka };
+            int turn = fiend ? 3 : 2, before = fiend ? 0 : 1, actor = fiend ? 0x14 : 1;
+            host.Game.NoPlain = 8; // (two seconds)
+            t.Until(() => t.Players.Where(p => p == host || guests.Contains(p)).All(p => p.Game.Turn == turn && p.Game.Waits == actor && In(p, turn).Length == before), "the host's to answer");
+            t.Frames(40);
+            foreach (var p in guests) Assert.That(Shown(p.Hud), Does.StartWith("Waiting for Tidus...\nTime | -\n"), p.Name);
+            Assert.That(Shown(host.Hud), Does.StartWith("The battle goes on\n"), "it waits for nobody");
+            t.Until(() => guests.All(p => In(p, turn).Length == before + 1), "its word", 200);
+            t.Frames(20);
+            foreach (var p in guests) Assert.That((p.Game.Turn, Shown(p.Hud).Split('\n')[0]), Is.EqualTo((turn, "The battle goes on")), p.Name);
+        }
+
         /// <summary>The host's word for a fiend comes before this game has heard that its player went, or been at that turn.</summary>
         [Test]
         public void TheHostsWordForAFreedFiendMayComeEarly()

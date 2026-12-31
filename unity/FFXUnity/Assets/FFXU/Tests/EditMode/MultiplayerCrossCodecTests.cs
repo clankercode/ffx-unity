@@ -346,15 +346,13 @@ OURS = {
         // ---- the rules that differ -----------------------------------------------------------------------------------
 
         /// <summary>
-        /// Where the two clients are known to decide differently (.scratch: the interoperability report's R1, R2, R7 and P4).
-        /// Each would split or stall a battle they share, so FFXU keeps to itself there (lib/battle_proto.lua, proto.bars). A
-        /// lane that makes one the same takes it out of this list; one that is not in it has to be the same.
+        /// Where the two clients are known to decide differently (.scratch: the interoperability report's P4): FFXU refuses a
+        /// Start with an empty party seat, and the web client takes it. FFXU shares no battle with it yet (lib/battle_proto.lua,
+        /// proto.bars). A lane that makes it the same takes it out of this list; a rule that is not in it has to be the same, as
+        /// R1, R2 and R7 are since lane mp-coop-rules-parity.
         /// </summary>
         private static readonly HashSet<string> Known = new HashSet<string>
         {
-            "R1 the host commands for a silent player",
-            "R2 a second menu point in one turn, taking turns",
-            "R7 reels whose first spin did not run",
             "P4 a party seat that is nobody's",
         };
 

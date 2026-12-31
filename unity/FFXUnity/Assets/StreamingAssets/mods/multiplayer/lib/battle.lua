@@ -915,7 +915,9 @@ function battle:play(b, m, own)
     b.timer:stop()
     self:decided(b, m.turn, m.actor)
     self.changed()
-  elseif stands_at(b.free, m) then b.free = nil
+  elseif stands_at(b.free, m) then
+    b.free = nil
+    self.changed()
   else
     local k = key(m.turn, m.actor)
     b.given[k] = (b.given[k] or 0) + 1
@@ -1018,6 +1020,7 @@ end
 -- or one where only its word counts (b.stood).
 function battle:free_at(b, at)
   b.free = { turn = at.turn, actor = at.actor, point = at.point, who = b.host, since = self.ms }
+  self.changed()
 end
 
 -- It is answered with the instinct, and that is the host's word to give, once for all games. The others wait for it as for any
@@ -1507,6 +1510,7 @@ function battle:view()
     if wait.actor > Proto.PARTY_LAST and not wait.name then wait.name = self.names()[wait.actor] or "a fiend" end
     v.mine = wait.who == me
     v.text = (v.mine and "Your turn: " or b.names[wait.who] .. "'s turn: ") .. (NAMES[wait.actor] or wait.name)
+  elseif b.free and b.host ~= me then v.text = "Waiting for " .. b.names[b.host] .. "..."
   else v.text = "The battle goes on" end
   for _, p in ipairs(v.players) do p.up = wait ~= nil and wait.who == p.id end
   if split then v.step, v.split = "out of step since turn " .. split.turn, true

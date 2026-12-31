@@ -525,7 +525,7 @@ namespace FFXU.Tests
         [Test]
         public void ABattleNobodyLetsBeginIsPlayedAlone([Values(false, true)] bool host)
         {
-            Assert.That(SharedBattle.BarrierSeconds, Is.EqualTo(180), "well behind the mod's own 120 s, whose clock leaves pauses out");
+            Assert.That(SharedBattle.BarrierSeconds, Is.EqualTo(300), "well behind the mod's own 120 s, whose clock leaves out up to 60 s for each quiet player");
             double start = _now;
             if (host)
             {
@@ -538,7 +538,7 @@ namespace FFXU.Tests
             else GuestTo(SharedBattle.Phases.Loading);
             Tick(25); // (a slow load)
             _game.Loaded();
-            Tick(179 - (_now - start));
+            Tick(299 - (_now - start));
             Assert.That(_battle.Phase, Is.EqualTo(SharedBattle.Phases.Loaded));
             Tick(2);
             Assert.That(Taken().Last().Text, Is.EqualTo("nobody let the battle begin"));

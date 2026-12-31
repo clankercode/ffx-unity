@@ -3859,6 +3859,9 @@ Every event has `kind` and `battle` (0 while a host has not numbered it).
 | `fault` | `why` | the battle is shared no more. The player was told |
 | `refused` | `why` | the battle `begin` had answered `true` for did not begin after all |
 
+`save_hash` came during [API 72](#api-version-72), after progress build 303, and mods of every version get it. An older
+FFXU leaves it out (nil), API 72 or not: take `e.save_hash or 0`.
+
 A `local` seat for a monster gives a `menu` event and no window, as the game has none for monsters: draw one from
 `bs.fiend`, then give the block to `bs.command` with `{ own = true }` and send it.
 
@@ -3891,7 +3894,8 @@ and puts it back whole after the battle, with the gil, the items and the AP of a
 - **The sharing ends**, every seat is the game's again and the player plays the battle on alone, when the mod stops, fails
   or is reloaded; when its link closes or comes back as another session (a connection that resumes ends nothing); when
   **Allow network mods** is turned off; when the player picks Esc › Quit… › **Leave the shared battle**; when the mod has
-  not said `go` 120 s after the start (`apply_start`, a host's `starting`); when it leaves 1,024 events unread.
+  not said `go` 300 s after the start (`apply_start`, a host's `starting`; a mod gives up itself, at the protocol's 120 s);
+  when it leaves 1,024 events unread.
 - **A win stays won.** When the sharing ends after the battle, with its results still open, or the host's next Start comes
   then, the player's own save is back once they are closed, with what the battle brought. That Start is tried for 12 s, like
   any other.
