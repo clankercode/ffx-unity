@@ -38,7 +38,7 @@ namespace FFXU.Runtime.UI.Battle
         private readonly Action<int, bool> _pick;
         private readonly Action<int>? _hover;
         private int _hoveredActor = -1;
-        private int _portraitsVersion = -1, _namesVersion = -1, _animating;
+        private int _portraitsVersion = -1, _namesVersion = -1, _sidesVersion = -1, _animating;
         private float _height = -1;
         private bool _shown;
 
@@ -97,8 +97,8 @@ namespace FFXU.Runtime.UI.Battle
                 // an avatar is drawn at the size it has on screen
                 float pixels = _root.panel is { } panel && panel.visualTree.layout.width > 0 ? Screen.width / panel.visualTree.layout.width : 1;
                 _portraits.Pass(focus, focusTarget, Mathf.CeilToInt(Picture * pixels), Mathf.CeilToInt(Picture * SmallScale * pixels));
-                bool names = _namesVersion != data.NamesVersion;
-                _namesVersion = data.NamesVersion;
+                bool names = _namesVersion != data.NamesVersion || _sidesVersion != BattleSides.Version;
+                _namesVersion = data.NamesVersion; _sidesVersion = BattleSides.Version;
                 float y = 0;
                 bool focusDone = false, targetDone = false;
                 for (int k = 0; k < _model.Count; k++)
@@ -118,7 +118,7 @@ namespace FFXU.Runtime.UI.Battle
                         Ui.Text(e.Letter, letter);
                         Ui.Show(e.Letter, letter.Length > 0);
                         Ui.Text(e.Initial, name.Length > 0 ? Initial(name) : "");
-                        e.Root.EnableInClassList("ctb-foe", b.Monster);
+                        e.Root.EnableInClassList("ctb-foe", b.IsFoe);
                     }
                     e.Cell = _portraits.Assign(row.Actor);
                     e.Portrait.Show(e.Cell);

@@ -34,6 +34,18 @@ namespace FFXU.Runtime.UI
         private readonly List<EnemyGauge> _enemyGauges = new();
         private readonly List<int> _enemyGaugeActors = new();
         private int _enemyOdLookRevision = -1;
+        // ---- lane mp-duel-battle-ui: a duel's two teams. None of it exists before the first duel ------------------------
+        /// <summary>The opponents' panel, at the top left: the corner across from the player's own.</summary>
+        private VisualElement _rivals;
+        private Label _rivalsTitle, _partyTitle;
+        private readonly List<Gauge> _rivalGauges = new();
+        private readonly List<int> _rivalActors = new();
+        /// <summary>The command window and the help box over it, whichever is higher: the opponents' panel ends above them.</summary>
+        private VisualElement _command, _help;
+        private bool _duel;
+        private int _sidesVersion = -1;
+        private const float RivalsTop = 44f, RivalsGap = 8f, RivalsLeast = 0.75f, UnderStatusLine = 80f;
+        internal const string DuelClass = "battle-duel", RivalsClass = "battle-rivals";
         /// <summary>
         /// Lane B272: set by <c>FFXU.Modding.ModRuntime</c>; returns true when the bundled <c>encounters</c> mod is
         /// already drawing a floating window (including Overdrive bar) for monster <c>actorIndex</c>, so
@@ -58,6 +70,11 @@ namespace FFXU.Runtime.UI
                 yield return (_enemyGaugeActors[i], _enemyGauges[i].LimitShown, _enemyGauges[i].LimitGlows);
         }
         internal int EnemyOverdriveCount => _enemyGaugeActors.Count;
+        /// <summary>For the checks: the battlers in the player's own panel and, in a duel, in the opponents'.</summary>
+        internal IReadOnlyList<int> PartyActors => _gaugeActors;
+        internal IReadOnlyList<int> RivalActors => _rivalActors;
+        internal VisualElement PartyPanel => _party;
+        internal VisualElement RivalsPanel => _rivals;
         private readonly List<Pop> _pops = new(64);
         private readonly List<Renderer> _popRenderers = new();
         private int _popCount;
@@ -126,6 +143,7 @@ namespace FFXU.Runtime.UI
                 AddElement(layer, hud._bar?.RootElement, into);
                 AddElement(layer, hud._party, into);
                 AddElement(layer, hud._enemyOd, into);
+                if (hud._duel) AddElement(layer, hud._rivals, into);
             }
             var camBound = BattleCameraBar.DrawnBound;
             if (camBound.width > 0f && camBound.height > 0f) into.Add(layer.WorldToLocal(camBound));
@@ -152,6 +170,7 @@ namespace FFXU.Runtime.UI
                 AddKeepOut(layer, hud._bar?.RootElement, HudAvoidDir.Left, into);
                 AddKeepOut(layer, hud._party, HudAvoidDir.Up, into);
                 AddKeepOut(layer, hud._enemyOd, HudAvoidDir.Down, into);
+                if (hud._duel) AddKeepOut(layer, hud._rivals, HudAvoidDir.Down, into);
             }
             var camBound = BattleCameraBar.DrawnBound;
             if (camBound.width > 1f && camBound.height > 1f)
@@ -212,15 +231,30 @@ namespace FFXU.Runtime.UI
             var data = BattleData.Shared;
             data.Refresh(text.Game, s, text);
             bool battle = s.World.Battle && !s.Menus.BattleEnd.Open && !s.Menus.EscMenu;
-            int count = 0;
+            int count = 0, rivals = 0;
             _gaugeActors.Clear();
+            _rivalActors.Clear();
+            bool duel = battle && BattleSides.IsDuel;
+            if (duel != _duel || duel && _sidesVersion != BattleSides.Version) SplitTeams(duel);
             if (battle)
             {
                 int acting = data.View.ActingActor != BattleView.NoActor ? data.View.ActingActor
                     : s.Menus.BattleWindow != 0 ? s.Menus.BattleCharacter : -1;
                 foreach (var b in s.Battlers)
                 {
-                    if (!b.Exists || b.Index >= FirstMonster) continue;
+                    if (duel)
+                    {
+                        // everybody who fights is in the duel until its end; nobody else is on the screen
+                        if (BattleSides.TeamOf(b.Index) == BattleSides.NoTeam) continue;
+                        if (BattleSides.IsFoeOfViewer(b.Index))
+                        {
+                            if (rivals == _rivalGauges.Count) _rivalGauges.Add(new Gauge(_rivals));
+                            _rivalActors.Add(b.Index);
+                            _rivalGauges[rivals++].Show(data.Name(s, text, b.Index), b, b.Index == acting, data.View.Find(b.Index));
+                            continue;
+                        }
+                    }
+                    else if (!b.Exists || b.Index >= FirstMonster) continue;
                     if (count == _gauges.Count) _gauges.Add(new Gauge(_party));
                     _gaugeActors.Add(b.Index);
                     _gauges[count++].Show(data.Name(s, text, b.Index), b, b.Index == acting, data.View.Find(b.Index));
@@ -228,11 +262,16 @@ namespace FFXU.Runtime.UI
             }
             for (int i = count; i < _gauges.Count; i++) Ui.Show(_gauges[i].Root, false);
             Ui.Show(_party, count > 0);
+            if (duel)
+            {
+                for (int i = rivals; i < _rivalGauges.Count; i++) Ui.Show(_rivalGauges[i].Root, false);
+                Ui.Show(_rivals, rivals > 0);
+                PlaceRivals();
+            }
             RenderEnemyOverdrives(s, text, data, battle);
 
             // the bar takes the edge above the gauges
-            float top = BattleLayout.Margin, room = _safe.layout.height - top - BattleLayout.Margin - 12
-                - (count > 0 ? float.IsNaN(_party.layout.height) ? 150 : _party.layout.height : 0);
+            float top = BattleLayout.Margin, room = BarRoom(count > 0);
             long ticks = 0, bytes = 0;
             if (Measure) { ticks = System.Diagnostics.Stopwatch.GetTimestamp(); bytes = AllocCounter.TotalBytes(); }
             _bar.Place(top, BattleLayout.Margin);
@@ -264,6 +303,73 @@ namespace FFXU.Runtime.UI
             for (int i = 0; i < _pops.Count; i++) if (!any || !_pops[i].Drawn) HidePop(_pops[i]);
             NumbersAfter();
         }
+
+        /// <summary>The height the turn order bar has over the party's gauges.</summary>
+        internal float BarRoom(bool party) => _safe.layout.height - BattleLayout.Margin - BattleLayout.Margin - 12
+            - (party ? float.IsNaN(_party.layout.height) ? 150 : _party.layout.height : 0);
+
+        /// <summary>
+        /// Lane mp-duel-battle-ui: the gauges for two teams, or for the one party again. The player's own team stays where
+        /// the party is, under a title; the opponents get a panel of their own. After a duel the party's panel holds
+        /// exactly what it did before it.
+        /// </summary>
+        private void SplitTeams(bool duel)
+        {
+            _duel = duel;
+            _sidesVersion = BattleSides.Version;
+            _party.EnableInClassList(DuelClass, duel);
+            if (!duel)
+            {
+                _partyTitle?.RemoveFromHierarchy();
+                if (_rivals != null) Ui.Show(_rivals, false);
+                return;
+            }
+            if (_rivals == null)
+            {
+                _rivals = Ui.Panel(_safe, "battle-rivals");
+                _rivals.AddToClassList(RivalsClass);
+                _rivals.style.left = BattleLayout.Margin;
+                _rivals.style.transformOrigin = new TransformOrigin(0, 0);
+                _rivalsTitle = Ui.Label(_rivals, "duel-title");
+                _partyTitle = Ui.Label(_party, "duel-title");
+            }
+            _party.Insert(0, _partyTitle);
+            int own = BattleSides.ViewerTeam;
+            Ui.Text(_partyTitle, BattleSides.TitleOf(own));
+            Ui.Text(_rivalsTitle, BattleSides.TitleOf(1 - own));
+        }
+
+        /// <summary>
+        /// The opponents' panel under the booster badges and above the command window: at 16:9 the longest command list
+        /// leaves it its room. Where there is less (a large Interface scale) it gets a little smaller, and where that is not
+        /// enough it stands beside the window while that is open, under the status line.
+        /// </summary>
+        private void PlaceRivals()
+        {
+            float left = BattleLayout.Margin, top = RivalsTop, scale = 1f;
+            if (Ui.Instance?.Boosters?.BadgeElement is { } badge && badge.style.display.value != DisplayStyle.None && badge.layout.height > 0)
+                top = Mathf.Max(top, badge.layout.yMax + RivalsGap);
+            _command ??= _safe.Q("battle-command");
+            _help ??= _safe.Q("battle-help-box");
+            float height = _rivals.layout.height, room = Mathf.Min(TopOf(_command), TopOf(_help)) - RivalsGap - top;
+            if (height > 0 && height > room)
+            {
+                scale = room / height;
+                if (scale < RivalsLeast)
+                {
+                    left = Mathf.Max(RightOf(_command), RightOf(_help)) + RivalsGap;
+                    top = Mathf.Max(top, UnderStatusLine);
+                    scale = 1f;
+                }
+            }
+            if (_rivals.style.left.value.value != left) _rivals.style.left = left;
+            if (_rivals.style.top.value.value != top) _rivals.style.top = top;
+            if (_rivals.style.scale.value.value.x != scale) _rivals.style.scale = new Scale(new Vector3(scale, scale, 1));
+        }
+
+        private static bool Stands(VisualElement e) => e != null && e.style.display.value != DisplayStyle.None && e.layout.height > 0;
+        private static float TopOf(VisualElement e) => Stands(e) ? e.layout.yMin : float.MaxValue;
+        private static float RightOf(VisualElement e) => Stands(e) ? e.layout.xMax : 0;
 
         /// <summary>Lane B330: FFXU's copies of dropped numbers at most this many; over it, the oldest go first.</summary>
         internal const int MaxLingering = 32;
@@ -895,6 +1001,7 @@ namespace FFXU.Runtime.UI
             _bar.Tick(Time.unscaledDeltaTime);
             // a full Overdrive gauge breathes (the class swaps twice a second; USS transitions do the fade)
             PulseGauges((int)(Time.realtimeSinceStartup * 2) % 2 == 0);
+            if (_duel) PlaceRivals();
             if ((_bar.Rows > 0 || BattleData.Shared.View.List.Window == BattleMenuView.ChangeWindow)
                 && GameHost.Instance?.View.Current is { } s)
                 _portraits.Request(s, BattleData.Shared.View, Time.realtimeSinceStartupAsDouble);
@@ -973,6 +1080,7 @@ namespace FFXU.Runtime.UI
             if (!Shown) return;
             for (int i = 0; i < _gaugeActors.Count && i < _gauges.Count; i++) _gauges[i].Pulse(bright);
             for (int i = 0; i < _enemyGaugeActors.Count && i < _enemyGauges.Count; i++) _enemyGauges[i].Pulse(bright);
+            for (int i = 0; i < _rivalActors.Count && i < _rivalGauges.Count; i++) _rivalGauges[i].Pulse(bright);
         }
 
         private void RenderEnemyOverdrives(Snapshot s, UiText text, BattleData data, bool battle)

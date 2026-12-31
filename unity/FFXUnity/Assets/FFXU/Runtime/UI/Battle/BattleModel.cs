@@ -97,7 +97,12 @@ namespace FFXU.Runtime.UI.Battle
         public ulong StatusMask;
         /// <summary>Lane B272: true when this record came from a native view carrying <see cref="StatusMask"/> (<c>size >= 80</c>).</summary>
         public bool HasStatusMask;
+        /// <summary>A real monster (slot 20 and up), never a duelist: what has Sensor data, a fiend's gauge and its picture.</summary>
         public bool Monster => Index >= FirstMonster;
+        /// <summary>Its team in a duel: 0 A, 1 B; -1 for neither and in any other battle (<see cref="BattleSides.TeamOf"/>).</summary>
+        public int Team => BattleSides.TeamOf(Index);
+        /// <summary>It fights against the player at this screen: a monster, or in a duel one of the other team.</summary>
+        public bool IsFoe => BattleSides.IsFoeOfViewer(Index);
     }
 
     public struct TurnInfo
