@@ -2,6 +2,7 @@
 using System.Text;
 using FFXU.Interop;
 using FFXU.Modding.Net;
+using FFXU.Runtime.UI.Battle;
 
 namespace FFXU.Modding
 {
@@ -44,7 +45,17 @@ namespace FFXU.Modding
             Game.DriveDuel(in start, in duel, save, keepConfig: (DuelKeep & SaveBorrowKeep.Config) != 0);
         public bool TryDuel(out FfxGame.BattleDuelStatus state) => Game.TryDuel(out state);
         public bool ForfeitDuel(FfxGame.DuelLeaver who) => Game.ForfeitDuel(who);
-        public BattleDuelState DuelState { set => Game.DuelState = value; }
+
+        /// <summary>Also tells the battle's screens (lane mp-duel-battle-ui), who cannot ask the native side for the teams: untold they
+        /// show it to both players from team A's side.</summary>
+        public BattleDuelState DuelState
+        {
+            set
+            {
+                Game.DuelState = value;
+                BattleSides.Announce(new DuelSideSnapshot(value.TeamA_Mask, value.TeamB_Mask, value.LocalTeam));
+            }
+        }
 
         public PvpFacts DuelFacts()
         {

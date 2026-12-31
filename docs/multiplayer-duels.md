@@ -22,7 +22,7 @@ the public domain (CC0-1.0 OR Unlicense). The browser client's code is under the
 | `StartCodec.cs` | The Start on the wire: with rule `0x20` the opponent block stands before the two encounter bytes |
 | `../SharedBattle.Duel.cs` | The duel as a shared battle, in both games alike |
 | `../ModHost.Duel.cs` | The calls for a mod |
-| `Interop/BattleDuelState.cs` | The sides, for whoever draws the battle: `FfxGame.DuelState` |
+| `Interop/BattleDuelState.cs` | The sides, for whoever draws the battle: `FfxGame.DuelState`. The start of a duel tells them to `BattleSides` too ([multiplayer-duel-ui.md](multiplayer-duel-ui.md)) |
 
 Everything read from another player is refused with a reason, never with an exception.
 

@@ -5,9 +5,11 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using FFXU.Api;
 using FFXU.Interop;
 using FFXU.Modding;
 using FFXU.Modding.Net;
+using FFXU.Runtime.UI.Battle;
 using NUnit.Framework;
 using Owner = FFXU.Interop.FfxGame.BattleSyncOwner;
 using Refusal = FFXU.Interop.FfxGame.BattleSyncRefusal;
@@ -367,6 +369,27 @@ namespace FFXU.Tests
             Assert.That((s.IsFoeOfViewer(0), s.IsFoeOfViewer(1), s.IsFoeOfViewer(0x14)), Is.EqualTo((true, false, false)));
             var watcher = new BattleDuelState(1, 0x15, 0x2A, BattleDuelState.NoTeam) { Active = true };
             Assert.That((watcher.IsFoeOfViewer(0), watcher.IsFoeOfViewer(1)), Is.EqualTo((false, true)));
+        }
+
+        /// <summary>The running game's side of it tells the battle's screens too: the native state has no teams in it.</summary>
+        [TestCase(BattleDuelState.TeamA, true)]
+        [TestCase(BattleDuelState.TeamB, false)]
+        public void TheBattlesScreensAreToldTheSides(int local, bool foe)
+        {
+            BattleSides.ResetForTest();
+            try
+            {
+                using var game = new FfxGame(false);
+                var sides = new BattleDuelState(1, 0x15, 0x2A, local);
+                new BattleSyncGame(game).DuelState = sides;
+                Assert.That(game.DuelState, Is.SameAs(sides));
+                var s = new Snapshot { Update = 1 };
+                s.World.Battle = true;
+                BattleSides.Step(new FfxGame.DuelStanding { Stage = FfxGame.DuelStanding.Fought, Forfeit = 3 }, s);
+                Assert.That((BattleSides.IsDuel, BattleSides.LocalTeam, BattleSides.TeamOf(4), BattleSides.TeamOf(5)), Is.EqualTo((true, local, 0, 1)));
+                Assert.That((BattleSides.IsFoeOfViewer(5), BattleSides.IsFoeOfViewer(4)), Is.EqualTo((foe, !foe)));
+            }
+            finally { BattleSides.ResetForTest(); }
         }
 
         // ---- a team out of the game's own tables ------------------------------------------------------------------------
