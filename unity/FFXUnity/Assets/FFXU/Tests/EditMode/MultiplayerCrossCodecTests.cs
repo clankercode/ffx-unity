@@ -347,8 +347,7 @@ OURS = {
 
         /// <summary>
         /// Where the two clients are known to decide differently (.scratch: the interoperability report's P4): FFXU refuses a
-        /// Start with an empty party seat, and the web client takes it. FFXU shares no battle with it yet (lib/battle_proto.lua,
-        /// proto.bars). A lane that makes it the same takes it out of this list; a rule that is not in it has to be the same, as
+        /// Start with an empty party seat, and the web client takes it. No host makes one, but for a duel. A lane that makes it the same takes it out of this list; a rule that is not in it has to be the same, as
         /// R1, R2 and R7 are since lane mp-coop-rules-parity.
         /// </summary>
         private static readonly HashSet<string> Known = new HashSet<string>
@@ -377,6 +376,8 @@ OURS = {
             var asks = new (int Actor, uint From)[] { (0, 7), (1, 9), (1, 11), (0, 9), (0x14, 7), (0x14, 9), (1, 7) };
             var plain = new[] { (1, 0), (2, 1), (3, 2), (4, 0) };
             var second = new[] { (1, 0), (2, 1), (2, 1), (3, 2), (4, 0) };
+            // the capability bytes of the others in a room whose host knows both parity rules (lane mp-crossimpl-coop-open)
+            var rooms = Enumerable.Range(0, 256).Select(caps => new[] { caps }).Concat(new[] { new int[0], new[] { 6, 6 }, new[] { 6, 2 }, new[] { 2, 6, 0 }, new[] { 6, 4 } }).ToArray();
             JObject Rules(uint[] seats, bool turns, (int, int)[] points) => new JObject
             {
                 ["seats"] = new JArray(seats), ["host"] = 7, ["me"] = 7, ["take_turns"] = turns,
@@ -389,6 +390,7 @@ OURS = {
                 ["samples"] = false,
                 ["cases"] = new JArray(Case("spun", "reel", spun), Case("unspun", "reel", unspun)),
                 ["rules"] = new JArray(Rules(dealt, false, plain), Rules(dealt, true, plain), Rules(dealt, true, second), Rules(duel, false, plain)),
+                ["rooms"] = new JArray(rooms.Select(others => new JArray(others.Cast<object>().ToArray()))),
             });
 
             string Lua1(string code) => Lua.DoString(code).CastToString();
@@ -401,6 +403,8 @@ OURS = {
             string WebMay(int rules, int ask) => (bool)answer["rules"][rules]["may"][ask] ? "true" : "false";
             string Takes(byte[] payload) => Read("reel", payload, out _).IsNil() ? "dropped" : "read";
             string WebTakes(int at) => answer["read"][at]["fields"].Type == JTokenType.Object ? "read" : "dropped";
+            string Common(int[] others) => Lua1("local P, all = require('lib.battle_proto'), 3 " +
+                string.Concat(others.Select(caps => $"all = bit32.band(all, P.rules_of({caps})) ")) + "return tostring(all)");
             string WebPoints(int rules) => string.Join(" ", answer["rules"][rules]["whose"].Select(v => (string)v));
 
             var asked = new List<(string Name, string Ours, string Web)>
@@ -420,6 +424,7 @@ OURS = {
                 ("reels whose last spin did not run", Takes(spun), WebTakes(0)),
                 ("R7 reels whose first spin did not run", Takes(unspun), WebTakes(1)),
                 // (their turns are the owners' of the four seats that are asked for)
+                ("the parity rules of a room, by what the others know", string.Join(" ", rooms.Select(Common)), string.Join(" ", answer["rooms"].Select(v => (string)v))),
                 ("P4 a party seat that is nobody's", Lua1(Seats(duel, false) + "return s and 'taken' or why"), WebPoints(3) == "9 7 7 9" ? "taken" : WebPoints(3)),
             };
             foreach (var (name, ours, web) in asked) TestContext.Out.WriteLine($"{(ours == web ? "same" : "DIFFERENT")}: {name}: FFXU {ours}, web {web}");

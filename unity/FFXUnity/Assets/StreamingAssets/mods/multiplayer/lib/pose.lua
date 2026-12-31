@@ -13,9 +13,6 @@ pose.BATTLE, pose.MENU, pose.CUTSCENE, pose.DIALOG, pose.LOADING, pose.NO_PLAYER
 -- The longest relay on the channel that is read, its 27 bytes of header and tails of later versions included.
 pose.MOST = 256
 pose.NOBODY = 0xFF -- the possess slot of a player who walks as themselves
--- What the last byte of our own poses (caps2) claims: nothing, or this game's fiend seats, as main.lua says for the room we
--- are in now.
-pose.FIEND_MASTER = 0x10
 
 local PLACE_MOST, FACING_MOST, SPEED_MOST, GAIT_MOST = 100000, 4 * math.pi, 2000, 200
 local abs = math.abs

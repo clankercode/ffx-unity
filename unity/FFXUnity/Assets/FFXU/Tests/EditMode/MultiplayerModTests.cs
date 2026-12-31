@@ -539,16 +539,13 @@ takers = { handover, room }
             Assert.That(Answer(lua), Is.Empty);
         }
 
-        // ---- lib/ffxu_announce.lua: channel 0xF0, and the wait for it, with the test's own clock ------------------------
+        // ---- lib/ffxu_announce.lua: channel 0xF0, with the test's own clock ---------------------------------------------
 
         private const string WithAnnounce = FakeLink + @"
 Announce = require('lib.ffxu_announce')
-left = {}
-announce = Announce.new(room, send, function() return now end, function(why) left[#left + 1] = why end)
+announce = Announce.new(room, send, function() return now end)
 function hear(id, payload) return announce:heard(room.members[id], payload) end
 ";
-        private static string[] Left(Script lua) =>
-            lua.DoString("return take(left)").String.Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries);
 
         private static void Tick(Script lua, long now) => lua.DoString("now = " + now + " announce:tick()");
 
@@ -578,49 +575,18 @@ function hear(id, payload) return announce:heard(room.members[id], payload) end
             Assert.That(Lua(lua, "room.members[7].ffxu ~= nil"), Is.EqualTo("true"), "an update keeps the mark");
         }
 
+        /// <summary>Who sends none plays another game, and that is all it means: nobody is waited for and no room is left, whatever its
+        /// mode. The announce itself goes out from the frame when the link refused it before.</summary>
         [Test]
-        public void ABattleRoomIsLeftAfterFiveSecondsWithoutAnAnnounce()
+        public void WithoutAnAnnounceOfOthersNothingIsSentButOurOwn([Values(1, 2, 4)] int mode)
         {
             var lua = Libraries(WithAnnounce);
-            Feed(lua, FakeRelay.RoomJoined("BCDF", "", 1, 4, 7, 9, "", new FakeRelay.Member(7, "Yuna"), new FakeRelay.Member(8, "Rikku"), new FakeRelay.Member(9, "Tidus")));
-            lua.DoString("now = 1000 announce:expect() hear(7, Announce.encode({}, ''))");
-            // who joins later does not hold up this wait: the host's client judges them
-            Feed(lua, FakeRelay.MemberJoined(new FakeRelay.Member(12, "Lulu")));
-            Tick(lua, 5999);
-            Assert.That(Left(lua), Is.Empty);
-            Tick(lua, 6000);
-            Assert.That(Left(lua), Is.EqualTo(new[] { "Rikku does not play FFXU: shared battles need FFXU on every side for now." }));
-            Tick(lua, 60000);
-            Assert.That(Left(lua), Is.Empty, "once");
-        }
-
-        [Test]
-        public void TheWaitEndsWhenAllHaveAnnouncedOrGone()
-        {
-            var lua = Libraries(WithAnnounce);
-            Feed(lua, Joined(mode: 2));
-            lua.DoString("announce:expect() hear(7, Announce.encode({}, ''))");
-            Tick(lua, 9000);
-            Assert.That(Left(lua), Is.Empty);
-            Feed(lua, Joined(mode: 3));
-            lua.DoString("announce:expect()");
-            Feed(lua, FakeRelay.MemberLeft(7, 0));
-            Tick(lua, 99000);
-            Assert.That(Left(lua), Is.Empty, "who left keeps nobody waiting");
-            Feed(lua, Joined(mode: 1));
-            lua.DoString("announce:expect() announce:reset()");
-            Tick(lua, 200000);
-            Assert.That(Left(lua), Is.Empty);
-        }
-
-        [Test]
-        public void AWanderRoomIsAnyonesAndNobodyIsWaitedFor()
-        {
-            var lua = Libraries(WithAnnounce);
-            Feed(lua, Joined(mode: 4));
-            lua.DoString("announce:expect()");
-            Tick(lua, 1000000);
-            Assert.That(Left(lua), Is.Empty);
+            Feed(lua, FakeRelay.RoomJoined("BCDF", "", (byte)mode, 4, 7, 9, "", new FakeRelay.Member(7, "Yuna"), new FakeRelay.Member(9, "Tidus")));
+            lua.DoString("now = 1000 announce:say()");
+            Assert.That(Sent(lua).Length, Is.EqualTo(1));
+            foreach (long at in new[] { 5999, 6000, 60000, 1000000 }) Tick(lua, at);
+            Assert.That(Sent(lua), Is.Empty);
+            Assert.That(Lua(lua, "room.members[7].ffxu == nil and room:joined()"), Is.EqualTo("true"));
         }
 
         // ---- main.lua and lib/lobby.lua: the bundled mod itself, its window clicked and a scripted relay behind it ------
@@ -819,15 +785,15 @@ function hear(id, payload) return announce:heard(room.members[id], payload) end
             Assert.That(l.Item("rooms").Cards.Select(Lobby.Show), Is.EqualTo(new[]
             {
                 "LMNP|(no name)|Wander||1/2,password|", "BCDF|Besaid|Wander||2/8|",
-                "GHJK|Kilika|Co-op||1/4|muted", "QRST|Luca|Hunt||1/8|muted",
+                "GHJK|Kilika|Co-op||1/4|", "QRST|Luca|Hunt||1/8|muted",
             }));
-            Assert.That(l.Has("Grey rooms are for other games, or need a later version of this mod."), l.Text);
+            Assert.That(l.Has("Grey rooms need a later version of this mod."), l.Text);
             l.Sent();
-            l.Card("rooms", 3);
+            l.Card("rooms", 4);
             l.Frame();
             Assert.That(l.Field("code"), Is.Empty);
             Assert.That(l.Item("rooms").Selected, Is.Zero, "a grey card cannot be picked: the line under the list says why");
-            l.Type("code", "ghjk");
+            l.Type("code", "qrst");
             l.Click("Join");
             l.Frame();
             Assert.That(l.Sent(), Is.Empty, "nor by its code");
@@ -965,8 +931,8 @@ function hear(id, payload) return announce:heard(room.members[id], payload) end
             l.Open();
             l.Connect();
             var rooms = SomeRooms.Concat(Enumerable.Range(0, 20).Select(i =>
-                ("Z" + (char)('B' + i) + "BB", i % 3 == 0 ? "Besaid" : "Room " + (char)('a' + i), (byte)(i % 2 == 0 ? 4 : 1), (byte)1, (byte)4, false))).ToArray();
-            var expected = rooms.OrderBy(r => r.Item3 == 4 ? 0 : 1).ThenBy(r => r.Item2, StringComparer.Ordinal)
+                ("Z" + (char)('B' + i) + "BB", i % 3 == 0 ? "Besaid" : "Room " + (char)('a' + i), (byte)(i % 4 == 0 ? 1 : i % 2 == 0 ? 4 : 3), (byte)1, (byte)4, false))).ToArray();
+            var expected = rooms.OrderBy(r => r.Item3 == 3 ? 1 : 0).ThenBy(r => r.Item2, StringComparer.Ordinal)
                 .ThenBy(r => r.Item1, StringComparer.Ordinal).Select(r => r.Item1).ToArray();
             var random = new System.Random(5);
             for (int round = 0; round < 6; round++)
@@ -975,7 +941,7 @@ function hear(id, payload) return announce:heard(room.members[id], payload) end
                 l.Frame(4);
                 Assert.That(l.Item("rooms").Cards.Select(c => c.Badge), Is.EqualTo(expected), "round " + round);
             }
-            int last = expected.ToList().FindLastIndex(code => rooms.Single(r => r.Item1 == code).Item3 == 4);
+            int last = expected.ToList().FindLastIndex(code => rooms.Single(r => r.Item1 == code).Item3 != 3);
             l.Card("rooms", last + 1);
             l.Frame();
             Assert.That(l.Field("code"), Is.EqualTo(expected[last]), "a card picks its own room");
@@ -1022,7 +988,7 @@ function hear(id, payload) return announce:heard(room.members[id], payload) end
             l.Open();
             l.Connect();
             l.Relay(FakeRelay.RoomList(Enumerable.Range(0, rooms).Select(i =>
-                ("B" + (char)('B' + i / 20) + (char)('B' + i % 20) + "B", "Room " + i, (byte)(i % 2 == 0 ? 4 : 1), (byte)1, (byte)4, i == 0)).ToArray()));
+                ("B" + (char)('B' + i / 20) + (char)('B' + i % 20) + "B", "Room " + i, (byte)(i % 2 == 0 ? 4 : 3), (byte)1, (byte)4, i == 0)).ToArray()));
             Draw();
             Draw(); // the long list is read over several frames
             if (rooms > 0) Assert.That(l.Item("rooms").Cards.Count, Is.EqualTo(rooms));
@@ -1322,7 +1288,7 @@ function hear(id, payload) return announce:heard(room.members[id], payload) end
             l.Connect();
             l.Relay(Joined(), FakeRelay.ReplayDone(0));
             SpendTheRate(l);
-            if (pressed) { l.Click("Leave the room"); l.Click("Leave the room"); } else l.Relay(FakeRelay.RoomUpdated(1, "{}"));
+            if (pressed) { l.Click("Leave the room"); l.Click("Leave the room"); } else l.Relay(FakeRelay.RoomUpdated(3, "{}"));
             l.Frame(3);
             Assert.That(l.Sent(), Is.Empty);
             l.LinkMs += 1000;

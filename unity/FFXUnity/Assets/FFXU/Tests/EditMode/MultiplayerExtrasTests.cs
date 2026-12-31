@@ -132,7 +132,7 @@ function TEAM(chars)
   return { records = records, shared = noise(32, 1), bag_ids = noise(224, 2), bag_counts = noise(112, 3) }
 end
 ";
-        private const string Deps = "duels = DUELS, blitz = BLITZ, ", OwnClaims = "claims = function() return 0, claims end,";
+        private const string Deps = "duels = DUELS, blitz = BLITZ, ", OwnClaims = "claims = function() return battle:claims() end,";
 
         // ---- the mod, switched on --------------------------------------------------------------------------------------------
 
@@ -574,8 +574,8 @@ end
         {
             foreach (var (what, before, claim) in new (string, Action<Game>, int)[]
                      {
-                         ("all is there", g => { }, 0x20), ("no game runs", g => g.Valid = false, 0),
-                         ("something changes battles", g => g.Changer = "Supercharge is on", 0),
+                         ("all is there", g => { }, 0x60), ("no game runs", g => g.Valid = false, 0x40),
+                         ("something changes battles", g => g.Changer = "Supercharge is on", 0x40),
                      })
             {
                 using var p = new Player(_dir, before: before);
@@ -584,8 +584,9 @@ end
                 p.Frames(5);
                 p.Stand(9);
                 p.Frames(5);
-                Assert.That(Claims(p.SentOn(1).Last()), Is.EqualTo((0, 0xFF, 0, claim)), what);
-                Assert.That(p.Lua("X:fiends_able()"), Is.EqualTo(claim != 0 ? "true" : "false"), what + ": may we host such a room?");
+                // (beside the rules of shared battles, which this FFXU knows whatever its game does now)
+                Assert.That(Claims(p.SentOn(1).Last()), Is.EqualTo((6, 0xFF, 0, claim)), what);
+                Assert.That(p.Lua("X:fiends_able()"), Is.EqualTo((claim & 0x20) != 0 ? "true" : "false"), what + ": may we host such a room?");
             }
         }
 
@@ -599,7 +600,7 @@ end
             p.Game.Changer = "Supercharge is on";
             p.Frames(75);
             var said = p.SentOn(1).Select(h => Claims(h).Caps2).ToList();
-            Assert.That(said, Does.Contain(0), "we stand still, and nobody waits for the next second's Pose");
+            Assert.That(said, Does.Contain(0x40), "we stand still, and nobody waits for the next second's Pose");
         }
 
         /// <summary>FFXU can neither fight a duel nor hold the script machine: nothing is claimed, read, sent or answered.</summary>
@@ -836,7 +837,7 @@ end
             Assert.That((p.Game.Lent.Keys.Single(), p.Game.Hidden), Is.EqualTo((3, true)));
             p.Frames(5);
             Assert.That(p.Game.Poses.Last().X, Is.EqualTo(12f), "they stand where we do");
-            Assert.That(Claims(p.SentOn(1).First()), Is.EqualTo((0, 3, 0x2017, 0x20)), "and the others hear it at once");
+            Assert.That(Claims(p.SentOn(1).First()), Is.EqualTo((6, 3, 0x2017, 0x60)), "and the others hear it at once");
             p.Host.Fire(ModEvent.Key, "walk_as");
             p.Frames(5);
             Assert.That((p.Game.Lent.Count, p.Game.Hidden, Claims(p.SentOn(1).Last()).Slot), Is.EqualTo((0, false, 0xFF)));
