@@ -215,7 +215,8 @@ fn menu_choice(mem: &mut impl Mem, actor: u32, first: &Entry, rest: &[Entry]) ->
             let second = rest.first().map_or(NONE, |e| e.ids[0]);
             held(mem, picked, if picked == second { 2 } else { 1 })?;
             held(mem, second, 1)?;
-            let there = pickable(mem, false, 0, 0xffff) | pickable(mem, true, 0, 0xffff);
+            let [own, other] = sides(actor);
+            let there = pickable(mem, own | other, 0, 0xffff);
             let within = first.targets & !there == 0 && rest.iter().all(|e| e.targets & !there == 0);
             return if within { Ok(0) } else { Err(Unfit::Target) };
         }
@@ -306,14 +307,16 @@ fn aim(mem: &impl Mem, actor: u32, id: u16, record: u32, targets: u32) -> Result
         targets == 1 << actor
     } else {
         // bit 1: the other side; bit 5: the cursor may change sides
-        let theirs = (flags & 2 != 0) != (ms_get_ram_chr_monster(actor) != 0);
-        [false, true].into_iter().any(|monsters| {
-            if targets == 0 || (monsters != theirs && flags & 0x20 == 0) {
+        let theirs = flags & 2 != 0;
+        [false, true].into_iter().zip(sides(actor)).any(|(other, slots)| {
+            if targets == 0 || (other != theirs && flags & 0x20 == 0) {
                 return false;
             }
-            let set = pickable(mem, monsters, id, flags);
+            let set = pickable(mem, slots, id, flags);
             match spread {
                 0 => targets.is_power_of_two() && targets & set != 0,
+                // a duel's team is one group (`super::duel`)
+                1 if super::duel::sides(actor).is_some() => targets == set,
                 1 => {
                     let group = ms_get_chr_group(mem, targets.trailing_zeros());
                     let of_group = |i: &u32| set >> i & 1 != 0 && ms_get_chr_group(mem, *i) == group;
@@ -326,11 +329,25 @@ fn aim(mem: &impl Mem, actor: u32, id: u16, record: u32, targets: u32) -> Result
     if fits { Ok(()) } else { Err(Unfit::Target) }
 }
 
-/// The slots of a side the cursor can stand on for a command with these target flags.
-fn pickable(mem: &impl Mem, monsters: bool, id: u16, flags: u16) -> u32 {
-    let slots = if monsters { 0x14..0x1c } else { 0..0x12 };
-    slots
+/// The slots of the actor's own side and of the other: the party's (with its aeons) and the monsters', or in a duel the
+/// two teams'.
+fn sides(actor: u32) -> [u32; 2] {
+    const PARTY: u32 = 0x3_ffff;
+    const MONSTERS: u32 = 0xff0_0000;
+    super::duel::sides(actor).unwrap_or(if ms_get_ram_chr_monster(actor) != 0 {
+        [MONSTERS, PARTY]
+    } else {
+        [PARTY, MONSTERS]
+    })
+}
+
+/// Those of these slots the cursor can stand on for a command with these target flags.
+fn pickable(mem: &impl Mem, slots: u32, id: u16, flags: u16) -> u32 {
+    (0..0x1c)
         .filter(|&i| {
+            if slots >> i & 1 == 0 {
+                return false;
+            }
             let a = ms_get_chr(mem, i);
             let on = |o: u32| byte(mem, a, o) != 0;
             let within = on(0x10) && !on(0xdcd) && (on(0xdc8) || on(0xdca));
@@ -626,6 +643,34 @@ pub(super) mod tests {
         put(&e, 0x14, 0xdde, 0x3101u16);
         assert_eq!(asked(&e, 3, &talk, 0), Ok(()));
         assert_eq!(asked(&e, 4, &talk, 0), Err(Unfit::Command), "another actor");
+    }
+
+    /// In a duel the sides are the teams (lane mp-duel-six-actor-spike): 3 and 4 against 5 and 6 here.
+    #[test]
+    fn a_duels_commands_are_for_a_team() {
+        let _one = fresh();
+        let e = game();
+        stage(&e);
+        super::super::duel::tests::fight(&e, &[3, 4], &[5, 6]);
+        give(&e, 5, 0x3052);
+        list(&e, 5, &[0x3052]);
+        let (own, other) = (0x18, 0x60);
+        let all = |targets| asked(&e, 3, &[(0x3115, 0x3052, targets)], 0);
+        assert_eq!(all(other), Ok(()), "the whole other team");
+        assert_eq!(all(own), Ok(()), "a command that may change sides");
+        for wrong in [PARTY, PARTY | FOES, FOES, 1 << 5, other | 1 << 3] {
+            assert_eq!(all(wrong), Err(Unfit::Target), "{wrong:#x}");
+        }
+        assert_eq!(asked(&e, 5, &[(0x3052, NONE, own)], 0), Ok(()), "and from the other side");
+        // a group is a team too, whatever group the game has for each
+        put(&e, 6, 0x504, 1u8);
+        let group = |targets| asked(&e, 3, &[(0x3114, 0x301f, targets)], 0);
+        assert_eq!((group(other), group(1 << 5), group(own)), (Ok(()), Err(Unfit::Target), Err(Unfit::Target)));
+        // one target: anybody of the six, and never the hidden monster
+        let one = |targets| asked(&e, 3, &[(0x3000, NONE, targets)], 0);
+        assert_eq!([1 << 4, 1 << 5, FOE].map(one), [Ok(()), Ok(()), Err(Unfit::Target)]);
+        super::super::duel::reset();
+        assert_eq!((all(FOES), all(other)), (Ok(()), Err(Unfit::Target)), "the game's own sides again");
     }
 
     /// The sisters learn nothing: a script writes their first list before each of their turns, and that is their menu.

@@ -33,10 +33,11 @@ use ffx_host::table::{Args, Conv, Link, Ret, Table};
 
 use super::ai_stream::{self, AiStream}; // lane B612
 use super::commands;
+use super::duel; // lane mp-duel-six-actor-spike
 use super::gate::{self, Gate};
 use super::{
     ARMED, BATTLE_END_CALLBACK, BATTLE_EXE, BRND, FIRST_ATTACK_SET, FNV_OFFSET, RAND_FIXED, RND, RND2,
-    RULE_HASH_NO_CUES, RULE_PARITY_V1, RULE_PARITY_V2, SAVE_BLOCK, SAVE_BLOCK_LEN, Start, fnv1a, lock, tell,
+    RULE_HASH_NO_CUES, RULE_PARITY_V1, RULE_PARITY_V2, RULE_PVP, SAVE_BLOCK, SAVE_BLOCK_LEN, Start, fnv1a, lock, tell,
 };
 use crate::devboot::EI_ABM_PARA_GET;
 
@@ -70,7 +71,7 @@ pub const KEEP_NAMES: u32 = 2;
 /// The rule that a lost battle is no game over.
 pub const RULE_NO_GAME_OVER: u8 = 0x40;
 /// The rules this module can play by. The others change the battle itself (late members, pursuers, a full
-/// party, a duel).
+/// party); [`RULE_PVP`] comes with a duel only ([`check_duel`]).
 const RULES: u8 = RULE_PARITY_V1 | RULE_PARITY_V2 | RULE_NO_GAME_OVER | RULE_HASH_NO_CUES;
 
 /// An event: a driven start that did not become a battle; `a` says why ([`Refusal`]).
@@ -119,6 +120,8 @@ struct Queued {
     /// A driven one's start; `None` for one of this game's own ([`begin_own`]).
     start: Option<Start>,
     formation: Formation,
+    /// It is this duel.
+    duel: Option<Box<duel::Run>>,
 }
 
 /// A battle that was accepted and whose boundary job has not run yet: its number, and whether it is driven.
@@ -271,10 +274,28 @@ pub struct Request {
     start: Start,
     block: Option<Box<[u8]>>,
     keep: u32,
+    duel: Option<Box<duel::Setup>>,
 }
 
 /// Checks what can be checked without the game.
 pub fn check(start: &Start, block: Option<&[u8]>, keep: u32) -> Result<Request, Refusal> {
+    check_under(start, block, keep, RULES)
+}
+
+/// The same for a duel: its Start has the rule for one and is for the duels' stage, and its save block, which it always
+/// has, is one its teams can load from.
+pub fn check_duel(start: &Start, block: &[u8], keep: u32, duel: &duel::Setup) -> Result<Request, Refusal> {
+    let r = check_under(start, Some(block), keep, RULES | RULE_PVP)?;
+    if start.rules & u32::from(RULE_PVP) == 0 {
+        return Err(Refusal::Rules);
+    }
+    if start.scene != duel::STAGE || !duel.fits(block) {
+        return Err(Refusal::BadStart);
+    }
+    Ok(Request { duel: Some(Box::new(*duel)), ..r })
+}
+
+fn check_under(start: &Start, block: Option<&[u8]>, keep: u32, known: u8) -> Result<Request, Refusal> {
     let byte = |v: u32| v <= 0xff;
     if start.scene == 0
         || !(-1..=2).contains(&start.first_strike)
@@ -286,10 +307,10 @@ pub fn check(start: &Start, block: Option<&[u8]>, keep: u32) -> Result<Request, 
     {
         return Err(Refusal::BadStart);
     }
-    if start.rules & !u32::from(RULES) != 0 || ai_stream::lacks_v1(start.rules) {
+    if start.rules & !u32::from(known) != 0 || ai_stream::lacks_v1(start.rules) {
         return Err(Refusal::Rules);
     }
-    Ok(Request { start: *start, block: block.map(Into::into), keep })
+    Ok(Request { start: *start, block: block.map(Into::into), keep, duel: None })
 }
 
 /// The starts accepted so far in this process. A job of an earlier one can still be on its way when the next is
@@ -456,23 +477,24 @@ fn begin(e: &mut Exec, wanted: Wanted, number: u64) -> Result<Option<u32>, Refus
         Some(true) if !ARMED.load(Ordering::Acquire) => return Err(Refusal::Disarmed),
         Some(true) => {}
     }
-    let (label, start, (formation, was)) = match wanted {
+    let (label, start, (formation, was), duel) = match wanted {
         Wanted::Driven(r) => {
             ready(e.arena())?;
             kept()?;
             let (formation, was) = ask(e, &r)?;
-            (r.start.scene, Some(r.start), (formation, Some(was)))
+            let duel = r.duel.zip(r.block).map(|(setup, block)| Box::new(duel::Run::new(*setup, &block)));
+            (r.start.scene, Some(r.start), (formation, Some(was)), duel)
         }
         Wanted::Own(label, strike) => {
             free(e.arena(), label)?;
-            (label, None, ask_own(e, label, strike)?)
+            (label, None, ask_own(e, label, strike)?, None)
         }
     };
     change(|d| {
         if let Some(was) = was {
             d.first_strike_was.get_or_insert(was);
         }
-        d.queued = Some(Queued { start, formation });
+        d.queued = Some(Queued { start, formation, duel });
     });
     Ok(Some(label))
 }
@@ -503,6 +525,9 @@ fn ask(e: &mut Exec, r: &Request) -> Result<(Formation, i8), Refusal> {
     // the caches the game keeps of a save's sphere grid and gear; it writes into the block too
     let rebuilt = e.call_cdecl(EI_ABM_PARA_GET, &[]);
     e.mem().write_bytes(SAVE_BLOCK, &block);
+    if let Some(duel) = &r.duel {
+        duel.write_abilities(&mut e.mem());
+    }
     let was: i8 = e.mem().read(FIRST_ATTACK_SET);
     let asked = rebuilt.and_then(|_| {
         #[allow(clippy::cast_possible_truncation)] // `check`: -1..=2
@@ -575,6 +600,9 @@ fn on_battle_exe(e: &mut Exec, args: &Args, next: Next) -> Ret {
         return ret;
     };
     write_seed(e, &start);
+    if let Some(run) = q.duel {
+        duel::begin(e, *run);
+    }
     change(|d| d.battle = Some(Battle::new(start, true, std::mem::take(&mut d.go))));
     // the tap hashes this battle under its own rules, and the ones after it under those it was armed with
     let (armed_rules, generation) = {
@@ -598,6 +626,7 @@ fn on_battle_exe(e: &mut Exec, args: &Args, next: Next) -> Ret {
         change(|d| d.battle = None);
         if STATUS.get(&e.mem()) == 0 {
             put_first_strike_back(e);
+            duel::over(e);
         }
         refused(e, Refusal::Game);
     }
@@ -671,7 +700,8 @@ fn before_step(e: &Exec) -> Option<Step> {
     if b.go && !std::mem::replace(&mut b.gone, true) {
         // the Start's word on a lost battle; a battle of this game's own keeps the bit its story gave it
         let word: u32 = mem.read(END_STATUS);
-        if b.rule(RULE_NO_GAME_OVER) {
+        // nobody's game is over with a duel
+        if b.rule(RULE_NO_GAME_OVER) || b.rule(RULE_PVP) {
             b.bit_set = word & NO_GAME_OVER == 0;
             mem.write(END_STATUS, word | NO_GAME_OVER);
         } else if b.driven {

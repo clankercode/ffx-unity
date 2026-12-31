@@ -504,6 +504,41 @@ int32_t ffxu_battle_sync_events(ffxu_game *g, uint64_t after, ffxu_battle_event 
 int32_t ffxu_battle_sync_drive_start(ffxu_game *g, const ffxu_battle_start *start, const uint8_t *block,
                                      uint32_t block_len, uint32_t keep);
 
+/* Lane mp-duel-six-actor-spike: a duel, three of the party against three, as the desktop multiplayer mod plays it
+ * (docs/multiplayer-duel-engine.md). ffxu_battle_sync_drive_duel is _drive_start for one, on both duelists' games: the
+ * barrier, seats, commands and events are a driven battle's. The START needs rule 0x20 and the label FFXU_DUEL_STAGE;
+ * the block, which must be given, team A's three in front (0xff past them) and team B's first in the reserve, team B's
+ * records and gear merged in already. The hash of its turns goes on from the battle's as the protocol says; the tap
+ * is armed under ordinary rules, never under 0x20.
+ * _duel tells how it stands, also after its END (which is a VICTORY for everyone: the game's own word for it).
+ * _duel_forfeit ends it at the game's next look: who 0 or 1 is the team that left (the other wins), 2 calls it off.
+ * The duel stays a battle of six when the sharing ends before it does. */
+#define FFXU_DUEL_STAGE 0x01A90005u
+typedef struct ffxu_battle_duel {  /* 572 bytes */
+    uint8_t team_a[3], team_b[3];  /* characters 0 to 6, one to three a team; 0xff past them */
+    uint8_t given;                 /* the characters whose abilities record counts, a bit each */
+    uint8_t reserved;              /* 0 */
+    uint8_t shared_b[0x20];        /* team B's shared commands (its save block's +0x3d6c) */
+    uint8_t bag_b[0x150];          /* its items: 0x70 IDs of 2 bytes (+0x3ecc), 0x70 counts (+0x40cc). Hashed only */
+    uint8_t abilities[7][0x1c];    /* per character: HP and MP (int32_t), 8 values, 12 bytes of learnt abilities */
+} ffxu_battle_duel;
+int32_t ffxu_battle_sync_drive_duel(ffxu_game *g, const ffxu_battle_start *start, const ffxu_battle_duel *duel,
+                                    const uint8_t *block, uint32_t block_len, uint32_t keep);
+#define FFXU_DUEL_STANDS 0u /* no result yet */
+#define FFXU_DUEL_A_WINS 1u
+#define FFXU_DUEL_B_WINS 2u
+#define FFXU_DUEL_DRAW 3u   /* also a duel called off */
+#define FFXU_DUEL_A_FORFEITS 4u
+#define FFXU_DUEL_B_FORFEITS 5u
+typedef struct ffxu_battle_duel_state {
+    uint32_t stage;   /* 0 none yet, 1 its battle loads, 2 its six are in place, 3 over */
+    uint32_t result;  /* FFXU_DUEL_* */
+    uint32_t forfeit; /* the team that left: 0 A, 1 B, 3 none */
+    uint32_t hidden;  /* the stage's monsters, a bit for each slot: never shown, never in the battle */
+} ffxu_battle_duel_state;
+int32_t ffxu_battle_sync_duel(ffxu_game *g, ffxu_battle_duel_state *out);
+int32_t ffxu_battle_sync_duel_forfeit(ffxu_game *g, uint32_t who);
+
 /* The load barrier. A driven battle always waits, loaded, at the game's load status 0x16 until _go; after _hold(1)
  * the battles this game starts itself do too (from the next one on). A READY event says it waits. There is no time
  * limit here: whoever drives it calls _go, or disarms (the battle then begins by itself, with nothing restored).
