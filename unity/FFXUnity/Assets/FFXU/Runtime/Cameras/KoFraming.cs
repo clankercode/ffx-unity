@@ -62,7 +62,7 @@ namespace FFXU.Runtime.Cameras
         /// Two capsule ends a part: room for a whole party of three lying with <see cref="RagdollPlan.Options.MaxBodies"/>
         /// parts each; grown (once, not each frame) if more ever lie, so no body's parts are left out of the framing.
         /// </summary>
-        private static Vector3[] Points = new Vector3[96];
+        internal static Vector3[] Points { get; private set; } = new Vector3[96];
         /// <summary>
         /// The frame's covered corners: the battle HUD's panels anchored to the bottom (command menu, its tabs and help
         /// line, the party's HP panel), each as (side -1 left / +1 right, its inner edge's x, its top's y) in the
@@ -245,7 +245,7 @@ namespace FFXU.Runtime.Cameras
                 {
                     var part = rig.Parts[b];
                     if (part.Body == null) continue;
-                    if (n + 2 > Points.Length) System.Array.Resize(ref Points, Points.Length * 2);
+                    if (n + 2 > Points.Length) { var more = Points; System.Array.Resize(ref more, more.Length * 2); Points = more; }
                     var c = part.Capsule;
                     // lane B488: as drawn (a body asleep and swaying is drawn moved from where its bodies sleep)
                     rig.Drawn(b, out var at, out var turn);

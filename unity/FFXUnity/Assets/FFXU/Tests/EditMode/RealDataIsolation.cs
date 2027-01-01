@@ -247,6 +247,7 @@ public sealed class RealDataIsolation
         ButtonGlyphs.UseForTest(PromptDevice.Keyboard);
         BattleCameraBar.ResetForTest();
         BattleSides.ResetForTest(); // lane mp-duel-battle-ui: no duel, nothing announced
+        DuelFraming.Reset(); // lane B624
         PartyPickerStage.ResetModelBasesCacheForTest();
         FFXU.Runtime.DebugTools.AeonModelCache.ResetForTests();
         FFXU.Runtime.DebugTools.PartyModelCache.ResetForTests(); // lane B414 review: its staged entries are static too
