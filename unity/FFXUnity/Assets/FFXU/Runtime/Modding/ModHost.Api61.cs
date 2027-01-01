@@ -215,6 +215,7 @@ namespace FFXU.Modding
             t.Set("hash_no_cues", DynValue.True);
             t.Set("fiend_seats", DynValue.True);
             t.Set("overdrives", DynValue.True); // lane mp-overdrive (API 64)
+            t.Set("duel_auto_life", DynValue.True); // lane mp-duel-hud-and-autolife: the block's flag 0x80
             // for FFXU players to compare: other tables, another battle. Nil before the game has read them.
             uint hash = BattleHash();
             if (hash != 0) t.Set("data_hash", DynValue.NewNumber(hash));

@@ -13,6 +13,8 @@ namespace FFXU.Interop
         public const int DuelTeamSize = 3, DuelBagBytes = 0x150, DuelSharedBytes = 0x20, DuelAbilityBytes = 0x1C, DuelCharacters = 7;
         /// <summary>Nobody in a place of a team.</summary>
         public const byte DuelNobody = 0xFF;
+        /// <summary><c>FFXU_DUEL_AUTO_LIFE</c>: who comes back by Auto-Life is not out. Both games of a duel need the same.</summary>
+        public const byte DuelAutoLife = 1;
 
         /// <summary>What a duel is beyond its start: <c>ffxu_battle_duel</c> (572 bytes, no padding).</summary>
         [StructLayout(LayoutKind.Sequential, Pack = 1)]
@@ -25,7 +27,8 @@ namespace FFXU.Interop
             public byte[] TeamB;
             /// <summary>The characters whose record in <see cref="Abilities"/> counts, a bit each.</summary>
             public byte Given;
-            public byte Reserved;
+            /// <summary>0 or <see cref="DuelAutoLife"/>.</summary>
+            public byte Flags;
             /// <summary>Team B's own of what a save has once: the commands all its characters share, and its items.</summary>
             [MarshalAs(UnmanagedType.ByValArray, SizeConst = DuelSharedBytes)]
             public byte[] SharedB;

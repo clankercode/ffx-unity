@@ -310,6 +310,129 @@ namespace FFXU.Tests.EditMode
         private static (string Own, string Foes) Titles(BattleHudView hud) =>
             (hud.PartyPanel.Q<Label>(className: "duel-title").text, hud.RivalsPanel.Q<Label>(className: "duel-title").text);
 
+        // ---- whose turn it is ----
+
+        /// <summary>The command window over a battle whose last pick the game still has in memory, as it leaves it.</summary>
+        private sealed class Turn : IDisposable
+        {
+            private readonly GameObject _go = new GameObject("duel turn test");
+            private readonly FfxGame _game = new FfxGame(false);
+            internal readonly UiText Text = Names();
+            internal readonly BattleMenuView Menu;
+            internal readonly Snapshot S = Named(Battle(0, 1, 2, 3, 4, 6));
+
+            internal Turn()
+            {
+                _go.SetActive(false);
+                Text.Bind(_game, 1);
+                Menu = new BattleMenuView(new VisualElement(), _go.AddComponent<Ui>());
+                Fill(BattleData.Shared, S);
+                var v = BattleData.Shared.View;
+                v.ActingActor = BattleView.NoActor;
+                v.List.Open = v.HasTargetLists = false;
+                S.Menus.BattleIds = Array.Empty<byte>();
+                foreach (var b in S.Battlers)
+                {
+                    var a = new Actor { Slot = (ushort)v.Find(b.Index)!.Slot, Id = (ushort)(b.Index + 1), Drawn = true, Alpha = 1 };
+                    for (int m = 0; m < 16; m += 5) a.World[m] = 1;
+                    S.Actors.Add(a);
+                }
+            }
+
+            /// <summary>The window of <paramref name="chooser"/> is open (-1: nobody's), and the pick in memory is at <paramref name="aim"/>.</summary>
+            internal void Show(int chooser, int aim = 1)
+            {
+                S.Update++;
+                S.Menus.BattleWindow = chooser < 0 ? 0 : 1u << chooser;
+                S.Menus.BattleCharacter = (short)(chooser < 0 ? 0xff : chooser);
+                S.Menus.BattleDepth = 2;
+                var t = S.Menus.BattleTarget;
+                (t.Open, t.Kind, t.Side, t.Character, t.Mask, t.Count) = (true, 1, 0, (ushort)aim, 1u << aim, 3);
+                Menu.Render(S, Text);
+            }
+
+            internal (bool Panel, bool Help, bool Marks, bool Aims) Seen =>
+                (Shown(Menu.Panel), Shown(Menu.HelpBox), Menu.TargetOpen, (bool)typeof(BattleMenuView).GetField("_targeting", Any)!.GetValue(Menu)!);
+
+            public void Dispose()
+            {
+                Menu.Dispose();
+                _game.Dispose();
+                UnityEngine.Object.DestroyImmediate(_go);
+                BattleData.Shared.Refresh(null, new Snapshot(), new UiText()); // no view any more
+            }
+        }
+
+        /// <summary>Owner reports of build 305: "? / Target", the outline and the mark over the last target stayed up while the opponent
+        /// thought. No window is open then, and the game leaves the last pick in memory.</summary>
+        [Test]
+        public void AnOpponentsTurnShowsNoCommandsAndNoTarget([Values(BattleSides.TeamA, BattleSides.TeamB)] int local)
+        {
+            using var turn = new Turn();
+            Duel(local);
+            int[] own = local == BattleSides.TeamA ? A : B, foes = local == BattleSides.TeamA ? B : A;
+            foreach (int chr in own)
+            {
+                turn.Show(chr);
+                Assert.That(turn.Seen, Is.EqualTo((true, true, true, true)), $"{chr} is the player's: their window, the target and its mark");
+                turn.Show(-1);
+                Assert.That(turn.Seen, Is.EqualTo((false, false, false, false)), $"after {chr}, while the opponent thinks");
+            }
+            foreach (int chr in foes)
+            {
+                turn.Show(chr);
+                Assert.That(turn.Seen, Is.EqualTo((false, false, false, false)), $"a window of {chr}, an opponent's, is not the player's to see");
+            }
+            turn.Show(own[0]);
+            Assert.That(turn.Seen, Is.EqualTo((true, true, true, true)), "and the player's next turn has it again");
+        }
+
+        /// <summary>The same outside a duel: another player's turn of a shared battle, and the moments between two turns.</summary>
+        [Test]
+        public void OutsideADuelTheGamesWindowDecides()
+        {
+            using var turn = new Turn();
+            foreach (int chr in new[] { 0, 1, 6 })
+            {
+                turn.Show(chr);
+                Assert.That(turn.Seen, Is.EqualTo((true, true, true, true)), $"{chr}'s window");
+                turn.Show(-1);
+                Assert.That(turn.Seen, Is.EqualTo((false, false, false, false)), "nobody's window");
+            }
+            Duel(BattleSides.NoTeam);
+            turn.Show(1);
+            Assert.That(turn.Seen.Panel, Is.True, "nobody said whose side the player is on: every window the game opens counts");
+        }
+
+        /// <summary>The turn order marks nobody as aimed at, and a mod hears of no menu and no target.</summary>
+        [Test]
+        public void AnOpponentsTurnAimsAtNobodyInTheTurnOrderAndForTheMods()
+        {
+            using var turn = new Turn();
+            using var mods = new Mods();
+            var portraits = new BattlePortraits();
+            var bar = new CtbBar(new VisualElement(), portraits, (_, _) => { });
+            try
+            {
+                Duel(BattleSides.TeamA);
+                (bool Menu, int[] Aimed, int Big) Told()
+                {
+                    mods.Read(turn.S);
+                    bar.Render(turn.S, Names(), BattleData.Shared, true, 700);
+                    return (mods.Runtime.State.BattleMenu, mods.Runtime.State.Battlers.Where(b => b.Targeted).Select(b => b.Index).ToArray(), (int)typeof(BattlePortraits).GetField("_target", Any)!.GetValue(portraits)!);
+                }
+                turn.Show(0, aim: 1);
+                var own = Told();
+                Assert.That((own.Menu, own.Big), Is.EqualTo((true, 1)));
+                Assert.That(own.Aimed, Is.EqualTo(new[] { 1 }));
+                turn.Show(-1, aim: 1);
+                var theirs = Told();
+                Assert.That((theirs.Menu, theirs.Big), Is.EqualTo((false, -1)));
+                Assert.That(theirs.Aimed, Is.Empty);
+            }
+            finally { portraits.Dispose(); }
+        }
+
         // ---- the turn order ----
 
         /// <summary>The battle's data as a running game gives it: every battler of <paramref name="s"/> in the order, one turn each.</summary>

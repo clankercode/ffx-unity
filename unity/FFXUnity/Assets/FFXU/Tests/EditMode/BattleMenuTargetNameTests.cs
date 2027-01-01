@@ -167,6 +167,7 @@ namespace FFXU.Tests
                 var snap = new Snapshot { Update = 77 };
                 snap.World.Battle = true;
                 snap.Menus.BattleIds = Array.Empty<byte>();
+                snap.Menus.BattleWindow = 1;
                 snap.Menus.BattleTarget.Open = true;
                 snap.Menus.BattleTarget.Side = 0;
                 snap.Menus.BattleTarget.Character = 0;

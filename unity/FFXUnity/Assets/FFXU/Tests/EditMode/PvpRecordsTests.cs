@@ -211,12 +211,16 @@ namespace FFXU.Tests
                 Assert.That(why, Does.Contain(says));
             }
             Not(b => b.Mode = 1, "mode");
-            Not(b => b.Flags = 1, "flags");
+            foreach (byte flags in new byte[] { 1, 0x40, 0x81 }) Not(b => b.Flags = flags, "flags");
             Not(b => b.DuelId = 0, "id");
             Not(b => b.TeamA = new byte[] { 0, 1 }, "twice");
             Not(b => b.TeamA = new byte[] { 0, 7 }, "cannot duel");
             Not(b => b.SumsA = b.SumsA.Take(1).ToArray(), "sums");
             Not(b => b.TeamB = null, "team B");
+
+            var lives = PvpSamples.Block(new byte[] { 0, 2 }, PvpSamples.Team(1));
+            lives.Flags = OpponentBlock.AutoLife;
+            Assert.That(OpponentBlock.Read(PvpSamples.Written(lives), out string no)?.Flags, Is.EqualTo(0x80), no);
 
             byte[] raw = PvpSamples.Written(PvpSamples.Block(new byte[] { 0, 2 }, PvpSamples.Team(1)));
             for (int n = 0; n < raw.Length; n++) Assert.That(OpponentBlock.Read(raw.Take(n).ToArray(), out _), Is.Null, n + " bytes");

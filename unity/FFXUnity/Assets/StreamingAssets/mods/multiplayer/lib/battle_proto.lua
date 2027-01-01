@@ -199,6 +199,7 @@ function proto.advertise(announce, can, overdrives)
   if can.hash_no_cues then features[#features + 1] = "hash_no_cues" end
   if can.fiend_seats then features[#features + 1] = "fiend_seats" end
   if overdrives then features[#features + 1] = "overdrives" end
+  if can.duel_auto_life then features[#features + 1] = "duel_auto_life" end -- (lib/duels.lua, duels.AUTO_LIFE)
   announce.FEATURES, announce.FIENDS = features, can.fiend_seats == true
   announce.DATA_HASH = digest(can)
 end

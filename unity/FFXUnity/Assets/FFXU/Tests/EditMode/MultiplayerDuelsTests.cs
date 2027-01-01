@@ -417,7 +417,7 @@ namespace FFXU.Tests
                 Is.EqualTo(new[] { (100.0, 10.0, 34.0), (102.0, 10.0, 34.0), (105.0, 10.0, 34.0) }));
             Assert.That(Hex(Write(lua, "encode_team", got.Table.Get("team")).Bytes), Is.EqualTo(Hex(Of(1, 3, 6))));
             Assert.That(Hex(Write(lua, "encode_block", got).Bytes), Is.EqualTo(Hex(raw)));
-            foreach (byte[] other in new[] { Block(Of(2), new byte[] { 4 }, bracket: 0), Block(Of(0, 1), new byte[] { 6, 5 }, bracket: 100, id: 0xFFFFFFFF) })
+            foreach (byte[] other in new[] { Block(Of(2), new byte[] { 4 }, bracket: 0), Block(Of(0, 1), new byte[] { 6, 5 }, bracket: 100, id: 0xFFFFFFFF), Block(Of(1, 3), flags: 0x80) })
                 Assert.That(Hex(Write(lua, "encode_block", Read(lua, "decode_block", other).Got).Bytes), Is.EqualTo(Hex(other)));
         }
 
@@ -428,7 +428,7 @@ namespace FFXU.Tests
             byte[] them = Of(1, 3, 6);
             var bad = new List<(string, byte[])>
             {
-                ("mode 1", Block(them, mode: 1)), ("mode 255", Block(them, mode: 255)), ("aeons", Block(them, flags: 1)), ("flag 0x80", Block(them, flags: 0x80)),
+                ("mode 1", Block(them, mode: 1)), ("mode 255", Block(them, mode: 255)), ("aeons", Block(them, flags: 1)), ("flag 0x40", Block(them, flags: 0x40)), ("aeons and Auto-Life", Block(them, flags: 0x81)),
                 ("duel 0", Block(them, id: 0)), ("nobody of the challenger's", Block(them, new byte[0])), ("four of them", Block(them, new byte[] { 0, 2, 4, 5 })),
                 ("255 said", Block(them, said: 255)), ("two said, three there", Block(them, said: 2)), ("one twice", Block(them, new byte[] { 0, 2, 0 })),
                 ("character 7", Block(them, new byte[] { 7 })), ("one on both teams", Block(them, new byte[] { 0, 3 })),

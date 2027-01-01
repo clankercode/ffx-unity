@@ -221,7 +221,13 @@ namespace FFXU.Modding.Net
         public byte Mode = PartyVsParty, Bracket;
         /// <summary>The duel of channel 9 that this Start fights; never 0.</summary>
         public uint DuelId;
-        /// <summary>Always 0: bit 0 is kept for aeons.</summary>
+        /// <summary>
+        /// FFXU's own flag: a character whom Auto-Life brings back is not out, so a team whose last one falls with it fights on.
+        /// The other clients have decided the duel by then, refuse a block with any flag, and so never get one: the challenger sets
+        /// it only for a player whose FFXU has announced "duel_auto_life" (the mod's <c>lib/duels.lua</c>).
+        /// </summary>
+        public const byte AutoLife = 0x80;
+        /// <summary>0 or <see cref="AutoLife"/>. Bit 0 is kept for aeons.</summary>
         public byte Flags;
         /// <summary>The challenger's picks in their order, whose records are in the Start's save, and their synced sums.</summary>
         public byte[] TeamA = Array.Empty<byte>();
@@ -231,7 +237,7 @@ namespace FFXU.Modding.Net
         internal string Problem()
         {
             if (Mode != PartyVsParty) return $"no such mode of a duel: {Mode}";
-            if (Flags != 0) return "the duel has flags of a later version";
+            if ((Flags & ~AutoLife) != 0) return "the duel has flags of a later version";
             if (DuelId == 0) return "the id is no duel's";
             if (TeamB == null) return "team B is missing";
             if (TeamB.Problem() is { } bad) return bad;

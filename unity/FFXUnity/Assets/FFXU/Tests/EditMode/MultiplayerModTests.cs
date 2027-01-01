@@ -692,8 +692,8 @@ function hear(id, payload) return announce:heard(room.members[id], payload) end
         {
             get
             {
-                var b = new List<byte> { 0x46, 0x46, 0x58, 0x55, 2, 6 };
-                foreach (string name in new[] { "coop2", "parity1", "parity2", "hash_no_cues", "fiend_seats", "overdrives" })
+                var b = new List<byte> { 0x46, 0x46, 0x58, 0x55, 2, 7 };
+                foreach (string name in new[] { "coop2", "parity1", "parity2", "hash_no_cues", "fiend_seats", "overdrives", "duel_auto_life" })
                 {
                     b.Add((byte)name.Length); b.Add(0);
                     b.AddRange(System.Text.Encoding.ASCII.GetBytes(name));

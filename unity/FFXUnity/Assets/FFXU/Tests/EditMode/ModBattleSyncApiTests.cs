@@ -131,12 +131,12 @@ namespace FFXU.Tests
         public void WhatIsSupportedNeedsNoOwner()
         {
             Write("a", "local s = ffxu.battle_sync.supported()\n"
-                + "ffxu.log(string.format('%s %s %s %s %s %s', tostring(s.parity1), tostring(s.parity2), tostring(s.fiend_seats), tostring(s.overdrives), tostring(s.hash_no_cues), tostring(s.data_hash)))\n"
+                + "ffxu.log(string.format('%s %s %s %s %s %s %s', tostring(s.duel_auto_life), tostring(s.parity1), tostring(s.parity2), tostring(s.fiend_seats), tostring(s.overdrives), tostring(s.hash_no_cues), tostring(s.data_hash)))\n"
                 + "ffxu.log('write ' .. tostring(pcall(function() s.parity2 = true end)))\n"
                 + "ffxu.log('phase ' .. ffxu.battle_sync.status().phase .. ' ' .. #ffxu.battle_sync.poll())");
             _host.LoadAll(_dir);
             Runs();
-            Assert.That(_services.Said.Take(1), Is.EqualTo(new[] { "true true true true true 4660" }));
+            Assert.That(_services.Said.Take(1), Is.EqualTo(new[] { "true true true true true true 4660" }));
             Assert.That(_services.Said[1], Does.StartWith("write false"));
             Assert.That(_services.Said[2], Is.EqualTo("phase off 0"));
         }

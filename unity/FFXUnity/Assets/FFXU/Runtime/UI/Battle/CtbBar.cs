@@ -81,7 +81,7 @@ namespace FFXU.Runtime.UI.Battle
             var v = data.View;
             show &= data.Available && v.InBattle && !v.CtbHidden;
             var target = s.Menus.BattleTarget;
-            bool choosing = show && v.BattleActive && target.Open && !s.Boosters.AutoBattle;
+            bool choosing = show && v.BattleActive && target.Open && !s.Boosters.AutoBattle && BattleSides.PlayerChooses(s.Menus);
             if (!choosing && _hoveredActor >= 0) { _hoveredActor = -1; _hover?.Invoke(-1); }
             uint aimed = !show ? 0 : choosing ? target.Mask : v.ActingActor != BattleView.NoActor ? v.ActingTargets : 0;
             _model.Build(v, aimed, show ? Fit(room) : 0);

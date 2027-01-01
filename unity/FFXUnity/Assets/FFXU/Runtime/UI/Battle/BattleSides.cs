@@ -117,6 +117,20 @@ namespace FFXU.Runtime.UI.Battle
             return its == NoTeam ? slot >= BattlerInfo.FirstMonster : its != team;
         }
 
+        /// <summary>
+        /// The player at this screen chooses a command or a target now: the game's command window is open, and in a duel it is
+        /// one of their own team's. Ask this before <c>Menus.BattleTarget</c> or the open list is believed. The game leaves
+        /// both as the last choice had them until the next window opens, and for a turn that another player commands none
+        /// opens at all (<c>battle_sync/gate.rs</c>): the last pick then looked open for as long as that player thought.
+        /// A duel's spectator is anybody whom nobody gave a team, so their windows count.
+        /// </summary>
+        public static bool PlayerChooses(Menus m)
+        {
+            if (m.BattleWindow == 0) return false;
+            int team = TeamOf(m.BattleCharacter);
+            return team == NoTeam || LocalTeam == NoTeam || team == LocalTeam;
+        }
+
         /// <summary>What to write over <paramref name="team"/>'s gauges: its player's name, else what it is to the viewer.</summary>
         public static string TitleOf(int team)
         {

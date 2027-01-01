@@ -103,7 +103,7 @@ struct Duel {
     team_a: [u8; 3],
     team_b: [u8; 3],
     given: u8,
-    reserved: u8,
+    flags: u8,
     shared_b: [u8; 0x20],
     bag_b: [u8; 0x150],
     abilities: [[u8; 0x1c]; 7],
@@ -2157,7 +2157,7 @@ fn teams(block: &mut [u8]) -> Duel {
     let shared_b = block[SHARED..][..0x20].try_into().unwrap();
     let given = team_a.iter().chain(&team_b).fold(0, |m, c| m | 1 << c);
     let abilities = std::array::from_fn(|c| [0xc0 | c as u8; 0x1c]);
-    Duel { team_a, team_b, given, reserved: 0, shared_b, bag_b, abilities }
+    Duel { team_a, team_b, given, flags: 0, shared_b, bag_b, abilities }
 }
 
 fn duel_start() -> Start {
@@ -2284,7 +2284,7 @@ impl Play {
 
     /// Those of the actor's own team and of the other who stand, a bit each.
     fn standing(&self, d: &Duel, actor: u32) -> [u32; 2] {
-        let bits = |of: [u8; 3]| of.into_iter().filter(|&c| self.stands(c.into())).fold(0u32, |m, c| m | 1 << c);
+        let bits = |of: [u8; 3]| of.into_iter().filter(|&c| c != 0xff && self.stands(c.into())).fold(0u32, |m, c| m | 1 << c);
         let sides = [bits(d.team_a), bits(d.team_b)];
         if d.team_a.contains(&(actor as u8)) { sides } else { [sides[1], sides[0]] }
     }
@@ -2565,10 +2565,14 @@ fn play_duel_windows(folder: &Path) {
         eprintln!("DUEL WINDOW: actor {actor}: {listed:x?}, aims at {aimed:#x}");
         assert_eq!(listed.map(sort), sides.clone().map(sort), "actor {actor}");
         assert!(sides[1].contains(&aimed), "it opens on a foe");
+        // what the HUD tells a pick by (`BattleSides.PlayerChooses`): the window is open all through it, and shut after it,
+        // while the level it was made on stays a target's (kind 1) in memory
+        assert_eq!(p.word(WINDOW_OPEN), 1 << actor, "{actor} picks a target in its window");
         p.press(CONFIRM);
         p.step_until(60, "the attack", || p.commands().len() > before);
         let c = p.commands()[before];
         assert_eq!((c.actor, &c.block[8..10], &c.block[16..20]), (actor.into(), &[0, 0x30][..], &aimed.to_le_bytes()[..]));
+        assert_eq!(p.word(WINDOW_OPEN), 0, "{actor} has chosen");
         teams[mine] = true;
     }
     assert_eq!(teams, [true; 2], "a window for each team");
@@ -2847,6 +2851,7 @@ fn a_duels_overdrives_are_the_same_on_two_games() {
 fn duel_children(test: &str, kinds: &[&str]) {
     match as_child() {
         Some((k, folder)) if k == "duel-windows" => play_duel_windows(&folder),
+        Some((k, folder)) if k.starts_with("duel-falls") => play_duel_auto_life(&folder, k == "duel-falls-and-rises"),
         Some((k, folder)) if k.starts_with("duel-") => play_duel_out(&folder, &k[5..]),
         Some((k, _)) => panic!("no child {k}"),
         None if has_game(test) => {
@@ -2865,6 +2870,78 @@ fn a_duels_windows_offer_the_other_team() {
 fn every_way_out_of_a_duel_leaves_the_players_own_game() {
     let kinds = ["duel-off-early-left", "duel-escape-flee-load"];
     duel_children("every_way_out_of_a_duel_leaves_the_players_own_game", &kinds);
+}
+
+/// The last of team B falls with Auto-Life on. With the duel's flag (`FFXU_DUEL_AUTO_LIFE`) the game brings them back, and the
+/// duel goes on until they fall again. Without it that blow decides, as on the desktop.
+fn play_duel_auto_life(folder: &Path, revives: bool) {
+    const STATUSES: u32 = 0x616;
+    const AUTO_LIFE: u16 = 0x200;
+    let p = Play::boot(folder, 109);
+    let (own, map) = (p.block(), p.memory(ABILITY_MAP, 7 * 0x1c));
+    let mut block = p.memory(SAVE_BLOCK, BLOCK);
+    with_full_gauges(&mut block);
+    let six = teams(&mut block);
+    // two in team B: the third of this save evades every attack
+    let d = Duel { flags: u8::from(revives), team_b: [six.team_b[0], six.team_b[1], 0xff], ..six };
+    p.challenge(&duel_start(), &block, &d, seated(REMOTE, 0));
+    p.through_the_barrier(20);
+    let [last, other] = [0, 1].map(|k| u32::from(d.team_b[k]));
+    let at = |i: u32, o: u32| p.word(CHR_TOP) + 0xf90 * i + o;
+    let write = |addr: u32, bytes: &[u8]| {
+        assert_eq!(unsafe { ffxu_eval_write(p.g, addr, bytes.as_ptr(), bytes.len() as u32) }, 1);
+    };
+    let battle = p.status().battle;
+    let mut seen = p.told(BEGAN).unwrap().seq;
+    let (mut fell, mut rose, mut turns) = (0, 0, 0);
+    let mut was_down = false;
+    for _ in 0..9000 {
+        p.step();
+        // (once the battle is freed there is no actor to look at)
+        if p.status().running == 0 || p.word(CHR_TOP) == 0 {
+            break;
+        }
+        let down = p.actor(last, 0xdcc, 1) != [0];
+        if down && !was_down {
+            fell += 1;
+            eprintln!("DUEL AUTO-LIFE: {last} fell, {:?}", p.duel());
+        } else if was_down && !down {
+            rose += 1;
+            eprintln!("DUEL AUTO-LIFE: {last} is back with {} HP, {:?}", p.hp(last), p.duel());
+            assert!(p.hp(last) as i32 > 0);
+            assert!(!p.stands(other), "nobody else of the team stood meanwhile");
+        }
+        was_down = down;
+        if revives && fell == 1 {
+            assert_eq!(p.duel().result, 0, "nobody has won");
+        }
+        let Some(point) = p.since(&mut seen).into_iter().find(|e| e.kind == POINT) else { continue };
+        // (the battle sets everyone's HP up as it begins) whatever hits team B fells them, and only the last one has Auto-Life
+        if turns == 0 {
+            write(at(last, STATUSES), &AUTO_LIFE.to_le_bytes());
+        }
+        turns += 1;
+        for c in [last, other].into_iter().filter(|&c| p.stands(c)) {
+            write(at(c, 0x5d0), &1i32.to_le_bytes());
+        }
+        let foes = p.standing(&d, point.a)[1];
+        let foe = if foes & 1 << other != 0 { other } else { foes.trailing_zeros() };
+        let one = block_of(point.a, &[(0x3000, 0xff, 1 << foe)]);
+        assert_eq!(p.offer(battle, &point, &one, 0, &mut seen), None, "an attack of {} on {foe}", point.a);
+    }
+    assert!(fell > 0, "{last} never fell in {turns} turns");
+    p.step_until(3000, "the duel's end", || p.status().running == 0);
+    eprintln!("DUEL AUTO-LIFE: flag {revives}: fell {fell}, rose {rose}, {turns} turns, {:?}", p.duel());
+    assert_eq!((p.status().running, p.duel().result), (0, 1), "team A has won");
+    assert_eq!(fell, if revives { 2 } else { 1 });
+    assert!(!revives || rose == 1, "{last} came back {rose} times");
+    p.after_the_duel(&own, &map);
+    p.stop();
+}
+
+#[test]
+fn a_duel_goes_on_while_auto_life_brings_the_last_one_back() {
+    duel_children("a_duel_goes_on_while_auto_life_brings_the_last_one_back", &["duel-falls", "duel-falls-and-rises"]);
 }
 
 /// The tap's own variable for a recording's path.

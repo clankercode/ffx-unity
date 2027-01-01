@@ -45,6 +45,10 @@ duels.WITHDRAWN, duels.BAD_RECORDS, duels.SHARED_SAVE, duels.UPDATE_NEEDED = 5, 
 
 -- A Challenge's flag for the records' layout of today (version 2 of a team).
 duels.RECORDS_V2 = 1
+-- FFXU's own flag of an opponent block: whom Auto-Life brings back is not out, and their team fights on. By the desktop mod's
+-- rule, which all others play by, a team has lost the moment its last one falls. They refuse a block with a flag, so it is set
+-- only for a player whose FFXU said "duel_auto_life" in its announce.
+duels.AUTO_LIFE = 0x80
 -- The Pick of a player with nobody left to choose.
 duels.PASS = 0xFF
 
@@ -210,8 +214,8 @@ function duels.encode_team(team) return written(build_team, duels.decode_team, t
 -- The opponent block of a Start whose rules have the duel bit: { mode, bracket, id, chars, flags, sums, team }, or nil and why
 -- it is no duel. `chars`: whom the challenger picked, first pick first. `sums`: what the grid gives each of those; the rest of
 -- them comes earlier in the Start, inside its save. `team`: all of the accepter's side. On the wire: mode u8 (0, party against
--- party; the others are reserved), bracket u8, id u32, u8 n, n chr u8, flags u8 (0; bit 0 is kept for aeons), n sums, the
--- team. `raw` is the block alone: the Start goes on with the two bytes of its encounter, which its own reader takes off the end.
+-- party; the others are reserved), bracket u8, id u32, u8 n, n chr u8, flags u8 (0 or
+-- AUTO_LIFE; bit 0 is kept for aeons), n sums, the team. `raw` is the block alone: the Start goes on with the two bytes of its encounter, which its own reader takes off the end.
 function duels.decode_block(raw)
   if #raw > MOST_BLOCK then return nil, "the block is too long" end
   local r = bytes.reader(raw)
@@ -226,7 +230,7 @@ function duels.decode_block(raw)
     block.chars[i], seen[chr] = chr, true
   end
   block.flags = r:u8()
-  if block.flags ~= 0 then return nil, "flags of a later version" end
+  if block.flags ~= 0 and block.flags ~= duels.AUTO_LIFE then return nil, "flags of a later version" end
   for i = 1, n do
     block.sums[i] = read_sums(r, {})
     if not block.sums[i] then return nil, "sums below 0" end
@@ -350,6 +354,7 @@ local EVERYONE = 0xFFFFFFFF
 --   shared_save()      the party is a host's, from a shared battle
 --   shared_battle()    a shared battle of the room runs, whoever is in it (may be missing: none does)
 --   no_cues()          may the hash of this duel leave the sound cues out: does every game in the room say so? (may be missing: no)
+--   auto_life(id)      do our game and this player's both know AUTO_LIFE? (may be missing: no)
 --   playable(team)     can the game load a team, given as raw bytes? True, or false and why. (may be missing: what is asked here is
 --                      then all that is)
 --   party()            { pool, front }, as auto_pick() has it
@@ -587,19 +592,34 @@ end
 
 -- The opponent block of the Start, from what both players have seen: the challenger's game sends it, the other's looks
 -- whether it is that one. Made once, soon after both said Ready.
-local function agreed(duel)
+local function agreed(self, duel)
   if duel.block then return duel.block end
   local sums = {}
   for i, chr in ipairs(duel.draft.a) do
     for _, record in ipairs(duel.teams.a.records) do if record.chr == chr then sums[i] = record end end
   end
+  local lives = self.deps.auto_life and self.deps.auto_life(duel.other)
   duel.block = built(build_block, {
-    mode = 0, bracket = duel.bracket, id = duel.id, chars = duel.draft.a, flags = 0, sums = sums, team = duel.teams.b,
+    mode = 0, bracket = duel.bracket, id = duel.id, chars = duel.draft.a, flags = lives and duels.AUTO_LIFE or 0, sums = sums,
+    team = duel.teams.b,
   })
   return duel.block
 end
 
-local function make_block(_, duel) agreed(duel) end
+local function make_block(self, duel) agreed(self, duel) end
+
+-- Is this the block both agreed on? Its flag is the challenger's to choose, who may not have heard our announce or we not
+-- theirs: then the duel goes by what the Start says, in both games.
+local function is_agreed(self, duel, raw)
+  local ours, at = agreed(self, duel), 8 + #duel.draft.a -- (behind mode, bracket, id, n and the characters)
+  if not raw or not ours or #raw ~= #ours then return false end
+  local flag = raw:unicode(at)
+  if flag ~= 0 and flag ~= duels.AUTO_LIFE or raw:sub(1, at - 1) ~= ours:sub(1, at - 1) or raw:sub(at + 1) ~= ours:sub(at + 1) then
+    return false
+  end
+  duel.block = raw
+  return true
+end
 
 -- A Start came whose rules have the duel's bit. Its opponent block when we are to play it, else nil and the reason to drop out
 -- with. raw: the block's bytes alone, nil when the rest of the Start is not the duel's. A Start without that bit is none of a
@@ -611,7 +631,7 @@ function duels:takes_start(from, rules, raw)
     return nil, duels.DROP_REFUSED
   end
   local busy = self.deps.busy() or self.deps.shared_save()
-  if busy or not duels.is_duel(rules) or bit32.band(rules, RULE_PARITY) == 0 or raw ~= agreed(duel) then
+  if busy or not duels.is_duel(rules) or bit32.band(rules, RULE_PARITY) == 0 or not is_agreed(self, duel, raw) then
     close(self, { by = self.room.me })
     return nil, busy and duels.DROP_BUSY or duels.DROP_REFUSED
   end

@@ -132,6 +132,7 @@ namespace FFXU.Modding
             }
             var duel = new FfxGame.BattleDuel
             {
+                Flags = (block.Flags & OpponentBlock.AutoLife) != 0 ? FfxGame.DuelAutoLife : (byte)0,
                 TeamA = Team(block.TeamA), TeamB = Team(block.TeamB.Characters), SharedB = (byte[])block.TeamB.Shared.Clone(), BagB = block.TeamB.Bag.ToBytes(),
                 Abilities = new byte[FfxGame.DuelCharacters * FfxGame.DuelAbilityBytes],
             };
