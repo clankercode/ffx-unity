@@ -2,6 +2,7 @@
 -- records that travel, and the way from a challenge to the battle's Start. It draws nothing and fights nothing.
 --
 -- lib/extras.lua joins it to the mod once the game can fight a duel: until then the room drops the channel and nothing is claimed.
+local Pose = require("lib.pose")
 local bytes = ffxu.bytes
 local duels = {}
 duels.__index = duels
@@ -293,6 +294,8 @@ end
 -- A Pose's capabilities: this game plays duels; and its player takes none now (which counts only beside the first).
 duels.CAPS_PVP, duels.CAPS_DUELS_OFF = 0x40, 0x80
 local CAPS_PARITY, CAPS_PARITY2 = 0x02, 0x04
+-- The state bits of a Pose whose player cannot take a challenge now, besides a battle: their game would answer that it is busy.
+local THEIRS_BUSY = Pose.MENU + Pose.CUTSCENE + Pose.DIALOG + Pose.LOADING + Pose.NO_PLAYER
 -- The bits of a Start's rules that those two stand for. The first is a must: without it the two games' random numbers part.
 local RULE_PARITY, RULE_PARITY2, RULE_NO_CUES = 1, 2, 0x80
 -- The bit of a Start's rules for a duel. With a rally call, pursuers or a full party beside it the Start is an error.
@@ -342,6 +345,7 @@ local EVERYONE = 0xFFFFFFFF
 --   relay(channel, target, flags, payload)   true, or false and why
 --   caps(id)           the capabilities in a member's last Pose, nil without one; ours for our own id. A duel needs the parity
 --                      rules (0x02) of both, so our Pose has to claim them too.
+--   state(id)          the state bits in a member's last Pose, nil without one (may be missing: nobody is known to be busy)
 --   busy()             in a battle, a scene or a menu
 --   shared_save()      the party is a host's, from a shared battle
 --   shared_battle()    a shared battle of the room runs, whoever is in it (may be missing: none does)
@@ -470,6 +474,9 @@ function duels:bar(to)
   if bit32.band(caps, duels.CAPS_PVP) == 0 or bit32.band(caps, CAPS_PARITY) == 0 then return member.name .. " can't duel." end
   if bit32.band(caps, duels.CAPS_DUELS_OFF) ~= 0 then return member.name .. " isn't taking duels right now." end
   if member.gone then return member.name .. " is away." end
+  local state = deps.state and deps.state(to) or 0
+  if bit32.band(state, Pose.BATTLE) ~= 0 then return member.name .. " is in a battle." end
+  if bit32.band(state, THEIRS_BUSY) ~= 0 then return member.name .. " is busy (a menu, a scene or a talk)." end
 end
 
 -- Challenges a member. The duel's id, or false and why not. opts.bracket: one of BRACKETS (50).

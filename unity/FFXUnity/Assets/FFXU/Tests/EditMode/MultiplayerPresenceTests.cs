@@ -177,7 +177,7 @@ namespace FFXU.Tests
         /// <summary>The mod switched on, connected as player 9 and in a Wander room of Yuna's (7); every clock injected.</summary>
         private sealed class Player : IDisposable
         {
-            public readonly ModNetServices Services = new ModNetServices();
+            public readonly ModNetServices Services;
             public readonly ModNetFakeDialer Dialer = new ModNetFakeDialer();
             public readonly ModState State = new ModState { Map = 7, Update = 1 };
             public readonly ModHost Host;
@@ -190,8 +190,10 @@ namespace FFXU.Tests
             private ulong _seq = 1;
             private int _read;
 
-            public Player(string dir, bool join = true, double now = 1000, bool walker = false)
+            /// <param name="duels">With a game behind it that can fight duels; without one the mod claims none.</param>
+            public Player(string dir, bool join = true, double now = 1000, bool walker = false, bool duels = false)
             {
+                Services = duels ? new ModBattleSyncServices() : new ModNetServices();
                 Now = now;
                 RemoteFigures.ClockForTest = () => Now;
                 Host = new ModHost(Services, State, id => id == Id || walker && id == "walk-model", () => Now / 1000)
@@ -288,7 +290,7 @@ namespace FFXU.Tests
         [Test]
         public void OurPoseSaysWhereThePlayerIsAndHowTheyMove()
         {
-            using var p = new Player(_dir);
+            using var p = new Player(_dir, duels: true);
             p.State.Map = 300;
             p.State.Speed = 2;
             p.Leader(10, -20, 30, 1.5f, 57, 37.5f);
@@ -299,8 +301,8 @@ namespace FFXU.Tests
             Assert.That(sent.Count, Is.EqualTo(1));
             Assert.That(FakeRelay.Hex(sent[0].Take(29).ToArray()), Is.EqualTo(FakeRelay.Hex(Pose(tick, 300, 10, -20, 30, 1.5f, 114, 0, 8, size: 29))),
                 "the speed by the wall clock: twice the leader's at game speed 2");
-            Assert.That((F(sent[0], 31), FakeRelay.Hex(sent[0].Skip(35).ToArray())), Is.EqualTo((37.5f, "06ff000040")),
-                "the gait; and what this game claims in a Wander room: both parity rules, and the hash without the cues");
+            Assert.That((F(sent[0], 31), FakeRelay.Hex(sent[0].Skip(35).ToArray())), Is.EqualTo((37.5f, "46ff000040")),
+                "the gait; and what this game claims in a Wander room: duels, both parity rules, and the hash without the cues");
             // the game held: the leader's speed keeps its last value, the wall clock says 0
             p.State.Paused = true;
             p.State.SceneBits = 2;

@@ -19,8 +19,8 @@ namespace FFXU.Tests
         private const string Id = "multiplayer";
         private const byte CoopMode = 1, FiendMode = 2;
         private const uint First = (9u << 16) + 1;
-        /// <summary>What today's desktop mod and web version claim in a Fiend Master room: both parity rules, fiend seats, no cues in the hash.</summary>
-        private static readonly (byte, byte) Today = (0x06, 0x50);
+        /// <summary>What today's desktop mod and web version claim in a Fiend Master room: duels, both parity rules, fiend seats, no cues in the hash.</summary>
+        private static readonly (byte, byte) Today = (0x46, 0x50);
         private string _dir;
 
         [SetUp]
@@ -97,6 +97,8 @@ namespace FFXU.Tests
         /// <summary>A host's battle has the rules that every game in the room knows, and the battle is played by them to the same end.</summary>
         [TestCase(0x06, 0x40, 0x83u)]
         [TestCase(0x06, 0x50, 0x83u)]
+        [TestCase(0x46, 0x50, 0x83u)]
+        [TestCase(0xC6, 0x50, 0x83u)]
         [TestCase(0x06, 0x00, 0x03u)]
         [TestCase(0x02, 0x00, 0x01u)]
         [TestCase(0x02, 0x40, 0x81u)]
@@ -351,18 +353,22 @@ namespace FFXU.Tests
             }
         }
 
-        /// <summary>Duels and blitzball duels stay shut to everybody: nothing of theirs is claimed, read or answered.</summary>
+        /// <summary>Duels are open beside another game's players, in every room, where this game can fight one; blitzball duels stay shut.
+        /// What is no message of either is not answered, and where duels are shut too nothing of theirs is claimed, read or answered.
+        /// (A whole duel in such a room: MultiplayerDuelFightTests.)</summary>
         [Test]
-        public void DuelsStayShut()
+        public void DuelsAreOpenWhereThisGameCanFightThem([Values(true, false)] bool able, [Values(CoopMode, FiendMode)] byte mode)
         {
-            using var t = Room(2, Others(("Tidus", (0xC6, 0x53))));
+            using var t = Room(2, Others(("Tidus", (0xC6, 0x53))), mode, before: p => p.Game.Duels = able);
             t.Frames(400);
+            Assert.That(Lua(t["Yuna"], "ROOM().routed[9] ~= nil"), Is.EqualTo(able ? "true" : "false"), "is the duels' channel heard?");
+            Assert.That(Lua(t["Yuna"], "ROOM().routed[10] ~= nil"), Is.EqualTo("false"));
             int sent = t["Yuna"].Sent(0x06).Count(x => x.Substring(2, 2) is "09" or "0a");
             t.Relay(9, 7, 9, new byte[40]);
             t.Relay(9, 7, 10, new byte[40]);
             t.Frames(60);
             Assert.That((sent, t["Yuna"].Sent(0x06).Count(x => x.Substring(2, 2) is "09" or "0a")), Is.EqualTo((0, 0)));
-            Assert.That(MultiplayerFiendMasterTests.Claims(t["Yuna"]).Select(c => c & 0x3C0), Is.All.EqualTo(0));
+            Assert.That(MultiplayerFiendMasterTests.Claims(t["Yuna"]), Is.Not.Empty.And.All.EqualTo(able ? 0x5046 : 0x5006));
         }
     }
 }

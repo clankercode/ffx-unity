@@ -459,7 +459,7 @@ function game(players, host, take_turns) return assert(Seats.new(Seats.plan(play
         /// <summary>Puts a made-up ffxu.battle_sync under the mod: every call goes to the test's own SIM.</summary>
         private const string Prelude = @"
 local calls = {}
-for _, name in ipairs{ 'supported', 'acquire', 'release', 'arm', 'set_seats', 'start_message', 'read_start', 'apply_start', 'go', 'command', 'plain', 'fiend', 'fiend_command', 'poll', 'status', 'abort', 'bring_in', 'party', 'cheer' } do
+for _, name in ipairs{ 'supported', 'acquire', 'release', 'arm', 'set_seats', 'start_message', 'read_start', 'apply_start', 'go', 'command', 'plain', 'fiend', 'fiend_command', 'poll', 'status', 'abort', 'bring_in', 'party', 'cheer', 'duel_supported' } do
   calls[name] = function(...) return SIM(name, ...) end
 end
 -- (ffxu.overdrive_sync is the test's OD, asked for only where the made-up FFXU says that it shares Overdrives)
@@ -489,7 +489,7 @@ end
             private static readonly Dictionary<string, int> Costs = new Dictionary<string, int>
             {
                 ["supported"] = 16, ["acquire"] = 8, ["release"] = 8, ["arm"] = 32, ["set_seats"] = 32, ["start_message"] = 64, ["read_start"] = 64,
-                ["apply_start"] = 64, ["go"] = 8, ["command"] = 16, ["plain"] = 16, ["fiend"] = 64, ["fiend_command"] = 64, ["poll"] = 8, ["status"] = 32, ["abort"] = 16, ["bring_in"] = 16, ["party"] = 32, ["cheer"] = 8,
+                ["apply_start"] = 64, ["go"] = 8, ["command"] = 16, ["plain"] = 16, ["fiend"] = 64, ["fiend_command"] = 64, ["poll"] = 8, ["status"] = 32, ["abort"] = 16, ["bring_in"] = 16, ["party"] = 32, ["cheer"] = 8, ["duel_supported"] = 8,
             };
             private const string NotHeld = "this mod does not hold the shared battle", None = "no shared battle runs";
             /// <summary>This FFXU shares Overdrives too (API 64), and they are here: a command <see cref="Overdrive"/> opens a
@@ -509,6 +509,8 @@ end
             public bool Parity2 = true, Allowed = true, NoCues = true, FiendSeats = true;
             /// <summary>0: the game has not read its battle data yet.</summary>
             public uint DataHash = 0xFF0201;
+            /// <summary>It can fight duels, as FFXU's can: the Poses say so. (None is fought here: that is MultiplayerDuelFightTests.)</summary>
+            public bool Duels = true;
             /// <summary>Why the game takes no battle now; why it cannot read a Start, or play one by its rules.</summary>
             public string Busy, Unreadable, Unplayable;
             /// <summary>The rules it reads out of a Start, whatever stands at the byte where the made-up one here has them: in a real
@@ -600,7 +602,7 @@ end
             {
                 string name = a[0].String;
                 Budget.Charge(Costs[name] + (a.Count > 1 && a[1].Type == DataType.String ? a[1].String.Length / 16 : 0));
-                if (name != "poll" && name != "status") Calls.Add(name);
+                if (name != "poll" && name != "status" && name != "duel_supported") Calls.Add(name);
                 switch (name)
                 {
                     // these four ask nobody whose the battle is
@@ -610,6 +612,7 @@ end
                         if (Plan != null) (t["rally"], t["rally_call"]) = (true, Cry);
                         if (DataHash != 0) t["data_hash"] = (double)DataHash;
                         return DynValue.NewTable(t);
+                    case "duel_supported": return Duels && Parity2 ? Yes : No("this game cannot play duels");
                     case "status":
                         var now = new Table(Lua);
                         if (Held) now["owner"] = Id;

@@ -2767,7 +2767,7 @@ tools/tests/mp_pair_tests.sh        # its own tests: no player, box or relay nee
 | `--devsave N` | The developer save the players start on (7). |
 | `--relay URL` | A relay that already runs, `ws://127.0.0.1:PORT/ffxmp` or `tcp://127.0.0.1:PORT`. |
 | `--timeout S` | The whole wait, boots included (900; with `--duel` 2400). |
-| `--duel` | With `--two`, or with `--bot` for the web client: two duels, each side challenging once. |
+| `--duel` | With `--two`, or with `--bot` for the web client: two duels, each side challenging once. Not with `--room coop` or `fiends`. |
 | `--shot` | A picture of each player at the end, into the run folder; with `--duel` also one in every part of a duel. |
 
 **It never contacts the public relay.** It starts its own on a free port of 127.0.0.1 and refuses any other `--relay`
@@ -2785,8 +2785,8 @@ ended (a process that went, the mod's own error, the time):
 - `--bot`: the bot joined; at least three of the player's Poses reached it, all of them whole, naming the player's room,
   with `caps` 0x46 (duels, and both parity rules) and `caps2` 0x40 (the hash without cues), with 0x20 (visible fiends) or not;
   the player has the bot in its room, sees it where it stands and reads its Poses. A figure is asked for only of a bot whose
-  Poses name a model. `ffxmp-bot`'s name none, which
-  is "Ring only" to every client, so nobody is drawn for it and none is asked for;
+  Poses name a model. `ffxmp-bot`'s name none, which is "Ring only" to every client, so nobody is drawn for it and none is
+  asked for;
 - `--bot --room coop` or `--room fiends`: besides that `caps2` has 0x10 (fiend seats), the battles are shared by the rules
   0x83, and the bot read the battle's Start, was ready, heard Go, every turn's hash and an End with the save hash of the
   player's game; the player's game played the bot's commands; the web client's own rules took every command of the player's;

@@ -497,8 +497,11 @@ namespace FFXU.Tests
             string other = who == "Tidus" ? "Yuna" : "Tidus";
             r.Until(() => r[other].Phase == "nil" && r[who].Lua("ROOM.code") == "nil", "out of the room, and told");
             Assert.That(r.Of(9).Select(m => m.From), Is.EqualTo(new[] { r[who].Id }));
+            r.Says(who, "duel_fight", "You left the duel: " + other + " wins it");
+            r.Frames(100, 100); // (the battle goes on to its end, for longer than a card stays that says why there is no duel)
             r.Ends();
             r.Frames(20);
+            Assert.That(r[who].Text("duel"), Does.Contain("You left the duel: " + other + " wins it").And.Contain("nothing won, nothing lost"));
             Assert.That(r[other].Text("duel"), Does.Contain(who + " forfeits. You win the duel").Or.Contain(who + " left. You win the duel"));
         }
 
@@ -549,9 +552,14 @@ namespace FFXU.Tests
             yuna.Do("APP.disconnect()");
             r.Leaves(7);
             r.Until(() => r.Players.All(p => p.Phase == "nil"), "over in both");
+            r.Says("Yuna", "duel_fight", "The room is gone, and the duel is lost: Tidus wins it");
+            r.Frames(100, 100);
             r.Ends();
             r.Frames(20);
             Assert.That(r["Tidus"].Text("duel"), Does.Contain("Yuna left. You win the duel"));
+            Assert.That(yuna.Text("duel"), Does.Contain("The room is gone, and the duel is lost: Tidus wins it"));
+            r.Frames(200, 100);
+            Assert.That(yuna.It.OpenWindows.Select(w => w.Id), Has.None.EqualTo("duel").And.None.EqualTo("duel_fight").And.None.EqualTo("duels"));
         }
 
         /// <summary>The other game never loads: before Go everybody goes home, and nobody has won.</summary>
@@ -649,6 +657,100 @@ namespace FFXU.Tests
             Assert.That(r["Tidus"].Most, Is.LessThan(18000));
         }
 
+        /// <summary>The same before Go, while both games load, from either side. A Dropped 11 counts for nothing then, so the report waits
+        /// for Go; and the one word that the fight still needs of the flooder (the accepter's Ready, the challenger's Go) is heard
+        /// through the flood. So there is a fight, and the flooder loses it at once, in both games.</summary>
+        [Test]
+        public void AFloodBeforeGoLosesTheDuelInBothGames([Values("Yuna", "Tidus")] string flooder, [Values("hashes", "duel messages", "both")] string what,
+            [Values(false, true)] bool afterReady, [Values(10, 60)] int fps)
+        {
+            using var r = new Room(_dir);
+            r.Agree();
+            r.Draft();
+            r.Load();
+            string victim = flooder == "Yuna" ? "Tidus" : "Yuna";
+            uint battle = BitConverter.ToUInt32(r.Of(1).Single().Payload, 1);
+            byte[] hello = DuelWire.Write(new DuelMessage { Kind = DuelKind.Pick, Id = 9, Seq = 0, Chr = 1 }, out _);
+            double due = 0;
+            int sent = 0;
+            // (to the other alone: a game's own flood that came back would be its own trouble)
+            void Flood(double seconds, Func<bool> until)
+            {
+                for (int frame = 0; frame < seconds * fps && !until(); frame++)
+                {
+                    for (due += 300.0 / fps; due >= 1; due--, sent++)
+                    {
+                        bool hash = what == "hashes" || what == "both" && sent % 2 == 0;
+                        r.Relay(r[flooder].Id, r[victim].Id, hash ? (byte)3 : (byte)9, hash ? Small(5, battle, (uint)(1 + sent), (uint)sent) : hello);
+                    }
+                    r.Frame(1000.0 / fps);
+                }
+            }
+            void Loads(string who) { r[who].Services.Scores.Begins(); r[who].Game.DuelLoads(); }
+            if (afterReady)
+            {
+                Loads(flooder);
+                r.Until(() => r.Of(2).Any(m => m.From == r[flooder].Id), "the flooder's Ready");
+            }
+            foreach (var p in r.Players) p.Most = 0;
+            Flood(3, () => false);
+            Assert.That(r.Players.Select(p => p.Phase), Is.All.EqualTo("loading"), "nobody has lost anything before Go");
+            Assert.That(r.Of(9), Is.Empty, "and a report would be wasted");
+            foreach (var p in r.Players) if (p.Name != flooder || !afterReady) Loads(p.Name);
+            string after = what == "duel messages" ? "fighting" : "nil"; // (those are bounded by themselves: the fight goes on)
+            Flood(20, () => r.Players.All(p => p.Phase == after));
+            Assert.That(r.Players.Select(p => p.Phase), Is.All.EqualTo(after), "the same in both games");
+            TestContext.Out.WriteLine($"{flooder}, {what}, {fps} fps: {sent} messages, most steps {r[victim].Most}");
+            Assert.That(r.Of(3).Select(m => m.From), Is.EqualTo(new[] { 9u }), "one Go, the challenger's");
+            if (what == "duel messages") Assert.That(r.Of(9), Is.Empty);
+            else
+            {
+                Assert.That(r.Of(9).Where(m => m.From == r[victim].Id).Select(m => BitConverter.ToUInt32(m.Payload, 5)), Is.EqualTo(new[] { 11u }), "one report, after Go");
+                int lost = flooder == "Tidus" ? 0 : 1;
+                foreach (var p in r.Players) Assert.That(p.Game.Calls.Where(c => c.StartsWith("forfeit", StringComparison.Ordinal)), Is.EqualTo(new[] { "forfeit " + lost }), p.Name);
+                r.Ends();
+                r.Frames(20);
+                Assert.That(r[victim].Text("duel"), Does.Contain(flooder + " forfeits. You win the duel"));
+                Assert.That(r[flooder].Text("duel"), Does.Contain("You forfeit. " + victim + " wins the duel"));
+            }
+            Assert.That(r[victim].Most, Is.LessThan(18000));
+        }
+
+        /// <summary>So much comes at once, after the other game stood still, that the two's box is full: the word that the fight waits for is kept
+        /// all the same, and who sent all that loses.</summary>
+        [Test]
+        public void TheWordTheFightWaitsForIsNotLostInAFullBox([Values("Yuna", "Tidus")] string flooder)
+        {
+            using var r = new Room(_dir);
+            r.Agree();
+            r.Draft();
+            r.Load();
+            string victim = flooder == "Yuna" ? "Tidus" : "Yuna";
+            byte[] hello = DuelWire.Write(new DuelMessage { Kind = DuelKind.Pick, Id = 9, Seq = 0, Chr = 1 }, out _);
+            uint battle = BitConverter.ToUInt32(r.Of(1).Single().Payload, 1);
+            void Say(int count) { for (int i = 0; i < count; i++) r.Relay(r[flooder].Id, r[victim].Id, 9, hello); }
+            void Loads(string who) { r[who].Services.Scores.Begins(); r[who].Game.DuelLoads(); }
+            // no more on the battle channel than is heard, but each takes long to judge: what comes behind them piles up
+            r[victim].Deaf = true;
+            for (int i = 0; i < 120; i++) r.Relay(r[flooder].Id, r[victim].Id, 3, Small(5, battle, (uint)(1 + i), (uint)i));
+            Say(600);
+            Loads(victim);
+            r.Until(() => r.Of(2).Any(m => m.From == r[victim].Id), "the victim's Ready");
+            Loads(flooder);
+            byte word = flooder == "Tidus" ? (byte)3 : (byte)2;
+            r.Until(() => r.Of(word).Any(m => m.From == r[flooder].Id), "the word that is waited for");
+            Say(600);
+            r[victim].Deaf = false;
+            r[victim].Most = 0;
+            r.Until(() => r.Players.All(p => p.Phase == "nil"), "decided in both games", 600);
+            TestContext.Out.WriteLine($"{flooder}: {r[victim].Lua("X.duel_box.lost")} lost, most steps {r[victim].Most}");
+            Assert.That(double.Parse(r[victim].Lua("X.duel_box.lost")), Is.GreaterThan(0), "(the box was full)");
+            Assert.That(r[victim].Most, Is.LessThan(18000));
+            int lost = flooder == "Tidus" ? 0 : 1;
+            foreach (var p in r.Players) Assert.That(p.Game.Calls.Where(c => c.StartsWith("forfeit", StringComparison.Ordinal)), Is.EqualTo(new[] { "forfeit " + lost }), p.Name);
+            r.Ends();
+        }
+
         /// <summary>Whose Overdrive it is plays it, and the other game goes on with that result.</summary>
         [Test]
         public void AnOverdriveIsPlayedByItsOwnPlayerAlone()
@@ -666,6 +768,12 @@ namespace FFXU.Tests
         }
 
         // ---- a player without FFXU ------------------------------------------------------------------------------------------------------
+
+        private static byte[] PoseBytes(byte caps = 0x46, byte caps2 = 0x40, byte state = 0) => Bytes(w =>
+        {
+            w.Write((byte)1); w.Write(1u); w.Write((ushort)7); for (int i = 0; i < 5; i++) w.Write(0f);
+            w.Write((byte)0); w.Write(state); w.Write((ushort)0); w.Write(-1f); w.Write(caps); w.Write((byte)0xFF); w.Write((ushort)0); w.Write(caps2);
+        });
 
         /// <summary>The desktop mod or the web client, as far as the wire goes: DuelWire and StartCodec, which are ports of the desktop's.</summary>
         private sealed class Stranger
@@ -695,11 +803,7 @@ namespace FFXU.Tests
                 RecordsA = _challenges ? Mine : Theirs, RecordsB = _challenges ? Theirs : Mine,
             };
 
-            public void Pose(byte caps = 0x46, byte caps2 = 0x40) => _room.Relay(Id, 0, 1, Bytes(w =>
-            {
-                w.Write((byte)1); w.Write(1u); w.Write((ushort)7); for (int i = 0; i < 5; i++) w.Write(0f);
-                w.Write((byte)0); w.Write((byte)0); w.Write((ushort)0); w.Write(-1f); w.Write(caps); w.Write((byte)0xFF); w.Write((ushort)0); w.Write(caps2);
-            }), 1);
+            public void Pose(byte caps = 0x46, byte caps2 = 0x40, byte state = 0) => _room.Relay(Id, 0, 1, PoseBytes(caps, caps2, state), 1);
 
             private void Say(DuelMessage m)
             {
@@ -923,6 +1027,63 @@ namespace FFXU.Tests
             f.Until(() => f["Yuna"].Item("duels", "challenge_12") is { Dim: false }, "in Fiend Master any two");
         }
 
+        /// <summary>Who is busy says so in their Pose, and their game would only say no: the button is grey, and a line says why.</summary>
+        [Test]
+        public void WhoIsBusyCannotBeChallenged()
+        {
+            using var r = new Room(_dir, 1, others: (Stranger.Id, "Sam"));
+            var sam = new Stranger(r, challenges: false);
+            var tidus = r["Tidus"];
+            foreach (var (state, why) in new[] { (1, "Sam is in a battle."), (3, "Sam is in a battle."), (2, Busy), (4, Busy), (8, Busy), (16, Busy), (32, Busy) })
+            {
+                sam.Pose();
+                r.Until(() => tidus.Item("duels", "challenge_20") is { Dim: false }, "he is free");
+                sam.Pose(state: (byte)state);
+                r.Until(() => tidus.Item("duels", "challenge_20") is { Dim: true }, "he is busy: " + state);
+                Assert.That(tidus.Text("duels"), Does.Contain(why), state.ToString());
+            }
+            sam.Pose(state: 64);
+            r.Until(() => tidus.Item("duels", "challenge_20") is { Dim: false }, "who types can be asked");
+        }
+        private const string Busy = "Sam is busy (a menu, a scene or a talk).";
+
+        /// <summary>A Co-op or Fiend Master room of another game's host, who challenges one of two FFXU players: the one plays the duel, the other
+        /// declines its Start and waits, and afterwards both are the host's guests as before.</summary>
+        [Test]
+        public void TheHostOfAMixedRoomDuelsOneOfUs([Values(Coop, Fiends)] byte mode)
+        {
+            using var r = new Room(_dir, mode: mode, host: Stranger.Id, others: (Stranger.Id, "Sam"));
+            var sam = new Stranger(r, challenges: true);
+            var (tidus, yuna) = (r["Tidus"], r["Yuna"]);
+            sam.Pose(caps2: 0x50);
+            r.Until(() => r.Players.All(p => p.Game.Armed), "both share the battles of Sam's game");
+            Assert.That(r.Players.Select(p => p.Claims), Is.All.EqualTo((0x46, 0x50)), "duels, and shared battles with their fiends");
+            sam.Challenge(9);
+            r.Until(() => tidus.Phase == "asked", "asked");
+            tidus.Do("X.duels:accept(X.duels.duel.id)");
+            for (int i = 0; i < 3; i++) r.Pick("Tidus", new[] { 1, 2, 5 }[i]);
+            r.Ready("Tidus");
+            r.Until(() => tidus.Phase == "armed", "both have said yes");
+            r.Frames(190);
+            byte[] start = sam.MakeStart();
+            uint battle = BitConverter.ToUInt32(start, 1);
+            r.Relay(Stranger.Id, 0, 3, start);
+            r.Until(() => tidus.Game.AtBarrier, "Tidus' game plays the duel");
+            r.Until(() => r.Of(9).Count > 0, "Yuna's does not");
+            Assert.That(r.Of(9).Select(m => (m.From, BitConverter.ToUInt32(m.Payload, 1), BitConverter.ToUInt32(m.Payload, 5))), Is.EqualTo(new[] { (7u, battle, 10u) }));
+            Assert.That((yuna.Fighting, yuna.Game.InBattle, yuna.Game.Borrowed), Is.EqualTo((false, false, false)));
+            tidus.Services.Scores.Begins();
+            tidus.Game.DuelLoads();
+            r.Until(() => r.Of(2).Any(m => m.From == 9), "our Ready");
+            r.Relay(Stranger.Id, Everyone, 3, Small(3, battle));
+            r.Until(() => tidus.Phase == "fighting", "his Go");
+            tidus.Game.DuelEnds(PvpResult.AWins);
+            r.Until(() => !tidus.Fighting, "home");
+            Room.Home(tidus);
+            r.Frames(60);
+            Assert.That(r.Players.Select(p => p.Lua("BATTLE.armed .. ' ' .. tostring(BATTLE.held)")), Is.All.EqualTo("guest true"), "his next battle is everybody's again");
+        }
+
         /// <summary>A game that cannot fight one claims nothing and hears nothing of the channel; when it can, it says so.</summary>
         [Test]
         public void WithoutAGameThatCanDuelNothingIsClaimed()
@@ -947,25 +1108,30 @@ namespace FFXU.Tests
         // ---- the windows ----------------------------------------------------------------------------------------------------------------------
 
         /// <summary>On a real panel of the review sizes (1600 by 900 at 1280x720): every window of a duel shows all it has, without a
-        /// scrollbar, beside the room's own and inside the screen.</summary>
+        /// scrollbar, beside the room's own and inside the screen. In a full room only the players' list scrolls, within its own
+        /// height, also where a reason stands under every other name.</summary>
         [Test]
-        public void EveryWindowOfADuelFitsWhole()
+        public void EveryWindowOfADuelFitsWhole([Values(3, 16)] int members)
         {
-            using var r = new Room(_dir, 3);
+            var others = Enumerable.Range(0, members - 3).Select(i => ((uint)(20 + i), "A rather long name " + i)).ToArray();
+            using var r = new Room(_dir, 3, others: others);
+            for (int i = 0; i < others.Length; i += 2) r.Relay(others[i].Item1, 0, 1, PoseBytes(), 1);
             var tidus = r["Tidus"];
+            tidus.Most = 0;
             using var panel = new BattleMenuListFitTests.LayoutHost();
             var layer = new VisualElement();
             layer.style.width = 1600; layer.style.height = 900;
             panel.Root.Add(layer);
             var views = new ModWindows(tidus.Host);
             views.AttachForTest(layer);
+            int wide = 1600, high = 900;
             void Fits(string what, params string[] ids)
             {
                 for (int i = 0; i < 6; i++)
                 {
                     r.Frame(100);
                     views.TickAnchored(new FFXU.Api.Snapshot(), hidden: false, battle: tidus.Game.InBattle, gameMenu: false, now: r.Now / 1000, paused: false);
-                    panel.LayoutAt(1600, 900, 1f);
+                    panel.LayoutAt(wide, high, 1f);
                 }
                 foreach (string id in ids)
                 {
@@ -978,7 +1144,7 @@ namespace FFXU.Tests
                         TestContext.Out.WriteLine($"{what}, {id}: {body.contentContainer.layout.height:F0} of {body.contentViewport.layout.height:F0}, at {root.worldBound}");
                         Assert.That(body.contentContainer.layout.height, Is.LessThanOrEqualTo(body.contentViewport.layout.height + 0.5f), what + ": " + id + " scrolls");
                     }
-                    Assert.That((root.worldBound.xMin >= -0.5f, root.worldBound.yMin >= -0.5f, root.worldBound.xMax <= 1600.5f, root.worldBound.yMax <= 900.5f),
+                    Assert.That((root.worldBound.xMin >= -0.5f, root.worldBound.yMin >= -0.5f, root.worldBound.xMax <= wide + 0.5f, root.worldBound.yMax <= high + 0.5f),
                         Is.EqualTo((true, true, true, true)), what + ": " + id + " is off the screen " + root.worldBound);
                     foreach (var label in root.Query<Button>().ToList())
                         Assert.That(label.worldBound.xMax, Is.LessThanOrEqualTo(root.worldBound.xMax + 0.5f), what + ": '" + label.text + "' sticks out");
@@ -987,6 +1153,19 @@ namespace FFXU.Tests
             try
             {
                 Fits("a room", "lobby", "duels");
+                var players = views.RootOfForTest(tidus.Window("duels")).Q<ScrollView>("mod-section-scroll");
+                Assert.That(players, Is.Not.Null, "the players have a list of their own");
+                TestContext.Out.WriteLine($"{members} members: {players.contentContainer.layout.height:F0} of {players.contentViewport.layout.height:F0} in the list, most steps {tidus.Most}");
+                Assert.That(players.contentContainer.layout.height > players.contentViewport.layout.height + 0.5f, Is.EqualTo(members > 3), "it scrolls in a full room alone");
+                Assert.That(players.contentViewport.layout.height, Is.GreaterThan(members > 3 ? 150f : 50f), "and shows several of them at once");
+                Assert.That(tidus.Most, Is.LessThan(18000));
+                tidus.Do("X.duel_ui.notice, X.duel_ui.dirty = 'Your party is the host\\'s. Load your own save to duel.', true");
+                Fits("a notice", "duels");
+                (wide, high) = (1280, 720); // (an interface scaled to that many units)
+                (layer.style.width, layer.style.height) = (wide, high);
+                Fits("a small layer", "duels");
+                (wide, high) = (1600, 900);
+                (layer.style.width, layer.style.height) = (wide, high);
                 r["Tidus"].Press("duels", "challenge_7");
                 Fits("waiting", "duel");
                 r["Yuna"].Press("duel", "accept");

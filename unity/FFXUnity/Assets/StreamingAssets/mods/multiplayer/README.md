@@ -255,7 +255,8 @@ Nothing is won or lost by it, and what is used up comes back.
   lets it run out acts on instinct. Both teams use the challenger's items. There are no aeons, no Switch and no auto-battle
   (F4 and the mods that play one step aside).
 - **Forfeit**, in the little window of the fight, pressed twice, loses the duel; so do Flee, leaving the room and a game that
-  falls silent for two turns' time. Before both games have loaded it is no loss: the duel is called off.
+  falls silent for two turns' time, or that floods the other's (more than 120 messages of the battle in 8 seconds, also before the
+  fight began: then it loses as it begins). Before both games have loaded it is no loss: the duel is called off.
 - **Afterwards** your own save is back as it was, whoever won: HP, MP, items, gear, gil and place. A card says who won.
 - In a room of shared battles the others play on by themselves meanwhile, and sharing goes on when the duel is over.
 
@@ -304,11 +305,11 @@ alone, in a room of shared battles the host's is everybody's. Nobody has random 
 - What others send is bounded a frame. The mod may be stopped after 20,000 steps in one call, and each of its six frame
   handlers has that budget for itself. The most seen: the core 18,800, with everything on at once (chat, marks, the host's role
   on offer, a room of 16 and a shared battle of Overdrives) and one member flooding it; visible fiends and Hunt 11,200,
-  blitzball duels 16,800, duels with their battle 11,700, their windows 5,600, scenes and Possess 15,100. The tests hold each to 18,000, and the core with everything
-  on to 18,800: floods in rooms of 8 and of 16, with chat and without, in and out of battles, a whole room walking through a
-  door together, and a full room left and joined again. Of what waits to be read, only a member's newest update, link state
-  and announce count, and only the room's newest settings and table of pings: a game that stood still for two minutes comes
-  back to its room.
+  blitzball duels 16,800, duels with their battle 11,700, their windows 10,200 (in a room of 16), scenes and Possess 15,100. The
+  tests hold each to 18,000, and the core with everything on to 18,800: floods in rooms of 8 and of 16, with chat and without, in
+  and out of battles, a whole room walking through a door together, and a full room left and joined again. Of what waits to be
+  read, only a member's newest update, link state and announce count, and only the room's newest settings and table of pings: a
+  game that stood still for two minutes comes back to its room.
 - **One** member sending all the relay allows (300 messages and 1 MiB a second) does not fill the link's inbox at 15
   frames a second or more, also with everything on at once (chat, marks, the host's role on offer, a room of 16 and a shared
   battle of Overdrives). At 10 it does not either while less is on: not even while the others walk (tested for 55 s, 8 members

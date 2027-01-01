@@ -11,6 +11,8 @@ local ROOM, CARD, FIGHT = "duels", "duel", "duel_fight"
 local DRAW_MS, LOOK_MS = 200, 1000
 -- How long a card stays that says why there is no duel, and the one with the result; a second press gives up within SURE_MS.
 local CLOSED_MS, RESULT_MS, SURE_MS = 8000, 15000, 4000
+-- The players' list scrolls by itself from this height on: so a room of sixteen fits the window whole, each with a reason too.
+local PLAYERS_HIGH = 270
 -- With this few seconds left the time is shown in red.
 local HURRY = 5
 local BRACKETS = { { id = "0", label = "Off" }, { id = "30", label = "S.Lv 30" }, { id = "50", label = "S.Lv 50" },
@@ -92,6 +94,19 @@ local function outcome(self, duel, how)
   return won and "You win the duel" or self:name(winner) .. " wins the duel", won
 end
 
+-- How the fight of this battle ended for who was out of the duel before the game had said how: our player left, or the link is gone.
+-- The game's own word is in the battle then (the deciding blow may have come just before they went). Nil: not known yet, or it was
+-- called off.
+local function ended(self, b)
+  if not b.result or b.result == "called_off" then return nil end
+  local duel = b.duel
+  local line, won = outcome(self, duel, { winner = b.winner, result = b.result })
+  if won == false and self.went and (b.result == "a_forfeits" or b.result == "b_forfeits") then
+    line = (self.went == "left" and "You left the duel: " or "The room is gone, and the duel is lost: ") .. self:name(duel.other) .. " wins it"
+  end
+  return { line = line, won = won, bracket = duel.bracket }
+end
+
 -- Something of the duel is another now. "home": the duel is over and all is back, `what` the battle that was.
 function ui:changed(event, what)
   self.dirty = true
@@ -105,12 +120,17 @@ function ui:changed(event, what)
     if b and b.duel.id == what.id and what.result and what.result ~= "called_off" then
       local line, won = outcome(self, b.duel, what)
       self.over = { line = line, won = won, bracket = b.duel.bracket }
-    else self.closed = { text = why_closed(self, what), ms = ffxu.clock.ms() } end
+    else
+      -- (nobody's doing: the room is gone, and with it our number there)
+      self.went = what.reason == Duels.LEFT and (what.by == nil and "link" or what.by == self.room.me and "left") or nil
+      self.closed = { text = why_closed(self, what), ms = ffxu.clock.ms() }
+    end
     self.pressed, self.notice, self.sure_ms = nil, nil, nil
   elseif event == "home" then
-    self.result, self.over = self.over, nil
+    self.result, self.over = self.over or ended(self, what), nil
+    self.went = nil
     if self.result then
-      self.result.ms = ffxu.clock.ms()
+      self.closed, self.result.ms = nil, ffxu.clock.ms()
       ffxu.log("the duel's result: " .. self.result.line)
     end
   end
@@ -153,12 +173,11 @@ function ui:draw_room()
     { "text", self.bracket == "0" and "Off: each character fights as built."
       or "Synced to S.Lv " .. self.bracket .. ": saves are never changed.", id = "synced", role = "muted" },
   }
-  local n = 0
+  local players = {}
   for _, id in ipairs(room.order) do
     if id ~= room.me and not room.members[id].spectator then
       local bar = flow:bar(id)
-      n = n + 1
-      items[#items + 1] = { "line", items = {
+      players[#players + 1] = { "line", items = {
         { "text", room.members[id].name, color = color_of(self, id), bold = true, wrap = false },
         { "button", "Challenge", id = "challenge_" .. id, role = "primary", help = bar,
           disabled = bar ~= nil or flow.duel ~= nil or self.fight.on ~= nil,
@@ -167,10 +186,11 @@ function ui:draw_room()
             return ok and true or false, why
           end) },
       } }
-      if bar then items[#items + 1] = { "text", bar, role = "muted" } end
+      if bar then players[#players + 1] = { "text", bar, role = "muted" } end
     end
   end
-  if n == 0 then items[#items + 1] = { "text", "Nobody else plays in this room yet.", role = "muted" } end
+  if not players[1] then players[1] = { "text", "Nobody else plays in this room yet.", role = "muted" } end
+  items[#items + 1] = { "section", id = "players", max_height = PLAYERS_HIGH, items = players }
   if self.notice and not flow.duel then items[#items + 1] = { "text", self.notice, id = "notice", role = "warn" } end
   items[#items + 1] = { "checkbox", "Accept duel challenges", id = "accepts", value = not flow.duels_off,
     help = "Unchecked: nobody can challenge you. You can still challenge others.",
@@ -353,7 +373,9 @@ function ui:draw_fight(now)
   local b = fight.on
   local duel, wait, up = b.duel, b.wait, fight.overdrives.waiting_for_overdrive
   local text, color = "The battle goes on", "white"
-  if b.decided then text, color = self.over and self.over.line or "The duel was called off", "gold"
+  if b.decided then
+    local over = self.over or ended(self, b)
+    text, color = over and over.line or "The duel was called off", "gold"
   elseif not b.taken then text = "On the way to the duel ground..."
   elseif not b.loaded then text = "Loading the battle..."
   elseif not b.go then text = "Waiting for " .. b.name .. "..."

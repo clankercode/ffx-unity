@@ -214,15 +214,15 @@ namespace FFXU.Tests
         /// caps 0x02 and 0x04: both parity rules; caps2 0x40: the hash without the cues. They are said wherever this game can share
         /// battles, as the desktop mod does: a host there chooses its battles' rules by them. caps2's 0x10 says that this game can seat
         /// players on fiends. A desktop host may turn a room into a Fiend Master one when everybody in it says so: no Wander
-        /// room hears it from us. Of duels (caps 0x40 and 0x80) and blitzball duels (caps2 0x01 and 0x02) nothing is said.
+        /// room hears it from us. caps 0x40: this game can fight duels, in every room. Of blitzball duels (caps2 0x01 and 0x02) nothing is said.
         /// </summary>
-        [TestCase(2, true, true, true, 0x5006)]
-        [TestCase(1, true, true, true, 0x5006)]
-        [TestCase(1, false, true, true, 0x4006)]
-        [TestCase(1, true, true, false, 0x1006)]
-        [TestCase(4, true, true, true, 0x4006)]
-        [TestCase(4, false, true, true, 0x4006)]
-        [TestCase(4, true, true, false, 0x0006)]
+        [TestCase(2, true, true, true, 0x5046)]
+        [TestCase(1, true, true, true, 0x5046)]
+        [TestCase(1, false, true, true, 0x4046)]
+        [TestCase(1, true, true, false, 0x1046)]
+        [TestCase(4, true, true, true, 0x4046)]
+        [TestCase(4, false, true, true, 0x4046)]
+        [TestCase(4, true, true, false, 0x0046)]
         [TestCase(4, true, false, true, 0)]
         public void ThePoseClaimsTheRulesOfSharedBattlesAndFiendMasterOnlyInTheirRooms(int mode, bool seats, bool parity, bool cues, int claim)
         {
@@ -248,7 +248,7 @@ namespace FFXU.Tests
             p.Coming.Enqueue(FakeRelay.ReplayDone(0));
             t.Frames(800);
             Assert.That(p.Sent(0x05), Is.Empty);
-            Assert.That(Claims(p), Is.Not.Empty.And.All.EqualTo(mode == 4 ? 0x4006 : 0x5006));
+            Assert.That(Claims(p), Is.Not.Empty.And.All.EqualTo(mode == 4 ? 0x4046 : 0x5046));
             t.ToAll(FakeRelay.RoomUpdated(3, "{}"));
             t.Until(() => p.Sent(0x05).Count > 0, "we leave", 60);
         }
@@ -258,21 +258,21 @@ namespace FFXU.Tests
         [Test]
         public void TheClaimGoesWithWhatItHangsOn([Values("the mode", "the mode in a battle", "a desktop player")] string what)
         {
-            int then = what == "a desktop player" ? 0x5006 : 0x4006;
+            int then = what == "a desktop player" ? 0x5046 : 0x4046;
             using var t = Room(2, before: p => p.Idle = true);
             RemoteFigures.ClockForTest = () => t.Now;
             foreach (var x in t.Players) x.State.HasLeader = true;
             var p = t["Yuna"];
             int Now(int frames) { int sent = Claims(p).Count; t.Frames(frames); return Claims(p).Skip(sent).DefaultIfEmpty(-1).Last(); }
             if (what == "the mode in a battle") t.Fight();
-            Assert.That(Now(100), Is.EqualTo(0x5006));
+            Assert.That(Now(100), Is.EqualTo(0x5046));
             t.ToAll(what == "a desktop player" ? FakeRelay.MemberJoined(new FakeRelay.Member(20, "Cid")) : FakeRelay.RoomUpdated(4, "{}"));
             Assert.That(Now(what == "a desktop player" ? 100 : 25), Is.EqualTo(then), "within 0.4 s");
             int gone = Claims(p).Count;
             t.Frames(200);
             Assert.That(Claims(p).Skip(gone), Is.Not.Empty.And.All.EqualTo(then));
             t.ToAll(what == "a desktop player" ? FakeRelay.MemberLeft(20, 0) : FakeRelay.RoomUpdated(FiendMode, "{}"));
-            Assert.That(Now(what == "a desktop player" ? 100 : 25), Is.EqualTo(0x5006));
+            Assert.That(Now(what == "a desktop player" ? 100 : 25), Is.EqualTo(0x5046));
         }
 
         [TestCase("other data", "Battles are not shared: Yuna's game data is not the same as yours.")]

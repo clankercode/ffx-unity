@@ -23,9 +23,12 @@ local OTHERS, EVERYONE = 0, 0xFFFFFFFF
 local HEAD, SHORT, LONGEST = 27, 27 + 302, 27 + 37 * 1024
 fight.SHORT, fight.LONGEST = SHORT, LONGEST
 local BATTLE, LABEL = HEAD + 2, HEAD + 6
+-- (the kinds of two that are as short as most are: 13 bytes)
+local READY, GO, SMALL = 2, 3, HEAD + 13
 -- What the other player may say in WINDOW_MS: a game says two or three things a turn. Who says more is not heard any more, and
--- the room is told that they are gone. (Twice that can come at once, where one window ends and the next begins: still less than
--- lib/extras.lua's box holds of one player.)
+-- the room is told that they are gone, which loses them the fight: once there is one, for before Go that word counts for nothing in
+-- any game. (Twice that can come at once, where one window ends and the next begins: still less than lib/extras.lua's box holds
+-- of one player.)
 local SAID, WINDOW_MS = 120, 8000
 -- A command goes to the game when its turn is this near, and none is kept for one further ahead than AHEAD; so many at most.
 local NEAR, AHEAD, MOST_HELD = 2, Turns.COMMANDS_AHEAD, 64
@@ -157,7 +160,7 @@ end
 -- still the Start may come right behind their Ready.
 function fight:phase(event, what)
   if (event == "preview" or event == "armed") and not self.open then
-    self.open, self.mark, self.counted, self.count_ms, self.deaf = true, nil, 0, 0, false
+    self.open, self.mark, self.counted, self.count_ms, self.deaf, self.let_in = true, nil, 0, 0, false, false
     self.ids = { [what.other] = true, [what.me] = true }
     self.room:route(fight.CHANNEL, what.mine == "b" and LONGEST or SHORT, self.taker, self.ids)
   elseif event == "closed" then
@@ -252,20 +255,32 @@ function fight:take_long(from, body)
   return true
 end
 
+-- The one word of the other player's that there is no fight without: the accepter's Ready, the challenger's Go. Once it is heard
+-- through their flood too, and kept where too much of theirs waits already. Else who floods before Go would only hold the duel
+-- up, or fight on alone when the Go was theirs.
+local function awaited(self, body)
+  if self.let_in or #body ~= SMALL then return false end
+  local duel, b = self.flow.duel, self.on
+  if not duel or b and b.go or body:unicode(HEAD + 1) ~= (duel.mine == "a" and READY or GO) then return false end
+  self.let_in = true
+  return true
+end
+
 -- A short message of one of the two as it comes (room:route): false when it is none of the duel's, else what it took besides.
 function fight:take(from, body)
   if not self.mark or #body > SHORT or body:sub(BATTLE, BATTLE + 3) ~= self.mark then return false end
+  local must = false
   if from ~= self.room.me then
-    if self.deaf then return fight.LOOK end
-    local now = ffxu.clock.ms()
-    if now - self.count_ms >= WINDOW_MS then self.count_ms, self.counted = now, 0 end
-    self.counted = self.counted + 1
-    if self.counted > SAID then
-      self.deaf = true -- (tick() says so)
-      return fight.LOOK
+    must = awaited(self, body)
+    if not self.deaf then
+      local now = ffxu.clock.ms()
+      if now - self.count_ms >= WINDOW_MS then self.count_ms, self.counted = now, 0 end
+      self.counted = self.counted + 1
+      self.deaf = self.counted > SAID -- (tick() says so)
     end
+    if self.deaf and not must then return fight.LOOK end
   end
-  self.box:put(from, body, self)
+  self.box:put(from, body, self, must)
   return fight.LOOK
 end
 
@@ -604,7 +619,7 @@ function fight:tick()
   b.ms = b.clock:tick(now, not up, other and (other.link == 1 or other.link == 2) and { b.other } or {})
   -- (nobody is silent while a link is down: the relay itself says when it stays so)
   if not up or other and other.link >= 2 then self.flow:heard(b.other) end
-  if self.deaf and not b.reported and not b.decided then
+  if self.deaf and b.go and not b.reported and not b.decided then
     b.reported = true
     log(b, b.name .. " sends too much on the battle channel")
     self:drop(Duels.DROP_SILENT, 0)

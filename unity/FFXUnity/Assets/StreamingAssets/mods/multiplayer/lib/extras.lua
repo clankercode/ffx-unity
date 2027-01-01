@@ -103,10 +103,11 @@ end
 
 -- (room:route's take: nothing but this is done with it while messages are taken)
 -- whose: the part it is for, when that is not the one read() is given: { on_wire, JUDGING: what one takes it }.
-function box:put(from, body, whose)
+-- must: it is kept even when too many of its sender wait. (One a duel: lib/duel_fight.lua.)
+function box:put(from, body, whose, must)
   if not self.room.code then return end
   local n, two = self.waits[from] or 0, self.two(from)
-  if two and n >= OURS or not two and (n >= THEIRS or #body > self.short or n == 0 and self.senders >= SENDERS) then
+  if two and n >= OURS and not must or not two and (n >= THEIRS or #body > self.short or n == 0 and self.senders >= SENDERS) then
     self.lost, self.burst = self.lost + 1, self.burst or two and from
     return
   end
@@ -380,6 +381,7 @@ function duels.make(self)
   local Duels, room = require("lib.duels"), self.room
   self.duels = Duels.new(setmetatable({ room = room, clock = ffxu.clock.ms, duels_supported = false,
     relay = function(...) return self.say(room:relay(...)) end, caps = function(id) return member_caps(self, id, "caps") end,
+    state = function(id) local p = self.avatars.last[id] return p and p.state end,
   }, { __index = game }))
   self.duel_box = box.new(self, 27 + Duels.SHORT, function(id)
     local duel = self.duels.duel or fight and fight.on and fight.on.duel
