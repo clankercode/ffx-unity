@@ -192,8 +192,8 @@ namespace FFXU.Tests
             StringAssert.Contains("probe-cond-boom", r.Error, "a condition that errors says so instead of 'never true'");
 
             // The error belongs to the wait whose condition raised: a later wait is not blamed for it.
-            // Stepped by hand, and its time runs out only in the second wait: on a clock, a pause of the editor's in the
-            // first one (a collection is 0.4 s) timed that one out, rightly with its own error.
+            // Stepped by hand, and its time runs out only in the second wait: with 40 ms on the clock the first one timed
+            // out once in a full run, rightly with its own error, and the test was red.
             var call = session.Begin(
                 "local n = 0\n" +
                 "ffxu.dev.wait_until(function() n = n + 1; if n == 1 then error('stale-boom') end return true end)\n" +
