@@ -1131,6 +1131,46 @@ namespace FFXU.Tests
             finally { views.Dispose(); }
         }
 
+        /// <summary>Both switches are in the Esc menu, and a window of the field alone is hidden there: the answer has to stand over it.</summary>
+        [Test]
+        public void WhatIsMissingStandsOverTheEscMenu()
+        {
+            using var p = new Player(_dir, chat: false, features: 7);
+            using var panel = new BattleMenuListFitTests.LayoutHost();
+            UnityEngine.UIElements.VisualElement Layer()
+            {
+                var made = new UnityEngine.UIElements.VisualElement();
+                made.style.position = UnityEngine.UIElements.Position.Absolute;
+                made.style.width = 1600; made.style.height = 900;
+                panel.Root.Add(made);
+                return made;
+            }
+            UnityEngine.UIElements.VisualElement field = Layer(), menu = Layer();
+            var views = new ModWindows(p.Host);
+            try
+            {
+                views.AttachForTest(field, menu);
+                (bool Shown, bool OverTheMenu) Look(bool open)
+                {
+                    p.State.SceneBits = open ? Menu : 0;
+                    for (int i = 0; i < 4; i++)
+                    {
+                        p.Frame(250);
+                        views.SetPcMenu(open, false);
+                        views.TickAnchored(new FFXU.Api.Snapshot(), hidden: open, battle: false, gameMenu: false, now: p.Now / 1000, paused: false);
+                        panel.LayoutAt(1600, 900, 1f);
+                    }
+                    var root = views.RootOfForTest(p.Window("chat"));
+                    return (root.resolvedStyle.display == UnityEngine.UIElements.DisplayStyle.Flex && root.worldBound.height > 40f, root.parent == menu);
+                }
+                p.State.SceneBits = Menu; // the player is in the menu, and ticks the box there
+                Assert.That(p.Host.RunAction(Id, "chat"), Is.Null);
+                Assert.That(Look(open: true), Is.EqualTo((true, true)), "at once, over the menu");
+                Assert.That(Look(open: false), Is.EqualTo((true, false)), "and on the field after it");
+            }
+            finally { views.Dispose(); }
+        }
+
         private const int Menu = 2, Cutscene = 4, Dialog = 8, Nobody = 32;
 
         /// <summary>In a scene the window stood on FFXU's own Skip cutscene button (both in the lower left). A subtitle turns the cutscene bit off.</summary>

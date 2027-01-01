@@ -1,5 +1,6 @@
 -- The chat window: what was said, a scope at a time, and the field to write in. It draws what lib/chat.lua's talk holds.
 -- There is no call to scroll a window's body, so it shows as many of the newest lines as fit, and "Earlier" turns back.
+-- Without chat it is not there, unless the player asks for it: then it says what is missing, and the way to it.
 local Chat = require("lib.chat")
 local Ink = require("lib.ink")
 local Pose = require("lib.pose")
@@ -49,21 +50,52 @@ function ui.refusal(reason, retry_ms, scope)
 end
 
 -- talk: lib/chat.lua's. where: { room = the room, region() = the region we are in,
--- region_name(), name_of(region), figures() = lib/avatars.lua's figures by member }.
+-- region_name(), name_of(region), figures() = lib/avatars.lua's figures by member, link() = the link's state or "off",
+-- lobby_open() and open_lobby() = the multiplayer window }.
+-- shown: the chat is not hidden (kept across restarts). asked: the player wants the window though there is no chat. up: one of
+-- the two holds now, so there is a window, but for where it is `away`. told: that a relay has no chat was said in this run.
 function ui.new(talk, where)
   local self = setmetatable({ talk = talk, where = where, scope = WORLD, shown = ffxu.store.chat_shown ~= false, writing = false,
-    draft = "", jobs = {}, back = 0, unread = {}, bubbles = {}, regions = {}, away = false, dirty = true, drawn_ms = -DRAW_MS, touched = 0 }, ui)
+    draft = "", jobs = {}, back = 0, unread = {}, bubbles = {}, regions = {},
+    asked = false, up = false, told = false, away = false, dirty = true, drawn_ms = -DRAW_MS, touched = 0 }, ui)
   talk.refused = function(said, reason, retry_ms) self:refused(said, reason, retry_ms) end
   talk.over = function() self:over() end
+  talk.turned = function(on) self:show(on) end -- whoever turns Chat on in Settings wants to see it
   self:menu()
   return self
 end
 
 function ui:menu()
   ffxu.menu.toggle("chat", "Show the chat window", function()
-    self:show(not self.shown)
-    return self.shown
-  end, { description = "With a relay that chats, and Chat turned on in Settings, Mods.", checked = self.shown })
+    self:show(not self.up)
+    return self.up
+  end, { description = "On the field, away in battles and scenes. Without chat it says what is missing.", checked = self.up })
+end
+
+-- Something changed that the window goes by: it is drawn again, or goes, and the box on the mod's page follows.
+function ui:news()
+  self.dirty = true
+  local granted = self.talk.granted
+  if granted and self.asked then self.asked, self.shown, ffxu.store.chat_shown = false, true, true end
+  local up = self.asked
+  if granted then up = self.shown end
+  if not up then
+    self.writing = false
+    if self.drawn then
+      self.drawn = false
+      ffxu.ui.close(WINDOW)
+    end
+  end
+  if up == self.up then return end
+  self.up = up
+  self:menu()
+end
+
+-- A new session. A relay without chat is told of once in a run, to who has Chat on and did not hide it.
+function ui:welcomed()
+  if not self.talk.on or not self.talk.asked or self.talk.able or not self.shown or self.told then return end
+  self.told = true
+  self:show(true)
 end
 
 -- Is the player in a battle or a scene? There the window is away: FFXU has its Skip cutscene button where it stands.
@@ -92,13 +124,11 @@ function ui:follow()
   end
 end
 
+-- The player wants the window, or wants it gone. Without chat that hides no chat: closing what it says then is not kept.
 function ui:show(on)
-  self.shown, ffxu.store.chat_shown = on, on
-  if not on then
-    self.writing = false
-    ffxu.ui.close(WINDOW)
-  end
-  self.dirty = true
+  if self.talk.granted then self.shown, ffxu.store.chat_shown = on, on else self.asked = on end
+  if on and not self.up then self.away = elsewhere(false) end -- (nobody looked while there was no window)
+  self:news()
 end
 
 -- Takes a key once there is a relay that chats: who does not chat keeps them all.
@@ -120,18 +150,16 @@ function ui:heard(scope, line)
     local new = self.unread[scope or 0]
     if scope and new then self.unread[scope] = #self.talk.lines[scope] > 0 and math.min(new, #self.talk.lines[scope]) or nil end
     for id, b in pairs(self.bubbles) do if self.talk.blocked[b.speaker] then self:unsay(id) end end
+    self:news()
   elseif scope ~= self.scope then
     if line.handle and not line.history and not line.mine then self.unread[scope] = math.min(99, (self.unread[scope] or 0) + 1) end
   elseif self.back > 0 then self.back = math.min(self.back + 1, Chat.KEPT - 1) end -- the page that is read stays
 end
 
--- No chat now: the window goes, and what stands over the heads.
+-- No chat now: what was being written and what stands over the heads goes (and the window, by news()).
 function ui:hush()
   for id in pairs(self.bubbles) do self:unsay(id) end
-  self.jobs, self.looking = {}, false
-  if not self.drawn then return end
-  self.writing, self.drawn = false, false
-  ffxu.ui.close(WINDOW)
+  self.jobs, self.looking, self.writing = {}, false, false
 end
 
 -- ---- over the heads --------------------------------------------------------------------------------------------------
@@ -198,10 +226,7 @@ function ui:write(by_key)
   if not self.talk.granted then return end
   self:follow()
   if self.away then return end
-  if not self.shown then
-    self:show(true)
-    self:menu()
-  end
+  if not self.shown then self:show(true) end
   self.touched, self.writing = ffxu.clock.ms(), true
   self:draw(self.touched)
   if self.draft == "" or self.draft == "/" then self:put(by_key and self.key == "/" and "/" or "") end
@@ -485,11 +510,43 @@ function ui:partner_items(items)
   end }
 end
 
+-- Why there is no chat now and what to do about it, in words; and is the next step one in the multiplayer window?
+function ui:missing()
+  local talk, link = self.talk, self.where.link()
+  local off = link == "off" or link == "closed"
+  if not talk.on then
+    local turn = "Turn Chat on in Settings \u{203A} Mods \u{203A} Multiplayer"
+    if talk.able then return "Chat is off.", turn .. ": it goes on at once.", false end
+    return "Chat is off.", turn .. (off and ", then press Connect." or ", then Disconnect and Connect again."), true
+  end
+  if off then return "Not connected to a relay.", "Press Connect in the multiplayer window: chat starts with the connection.", true end
+  if not talk.asked then
+    return "Chat starts with your next connection.", "This one began without it: press Disconnect in the multiplayer window, then Connect.", true
+  end
+  if link == "connecting" then return "Connecting...", "Chat starts when the relay answers.", false end
+  return "This relay has no chat.", "All else works. To chat, connect to a relay that has it.", false
+end
+
+function ui:window(show, items)
+  self.drawn = true
+  ffxu.ui.window(WINDOW, {
+    title = "Chat", anchor = "bottom_left", x = 24, y = -24, width = 420, show = show, draggable = true, remember = true,
+    closable = true, on_close = function() self:show(false) end, items = items,
+  })
+end
+
 function ui:draw(now)
   self.talk:sweep(self.scope)
   self.dirty, self.drawn_ms = false, now
-  if not self.shown or self.away or not self.talk.granted then return end
-  self.drawn = true
+  if not self.up or self.away then return end
+  if not self.talk.granted then
+    local what, how, lobby = self:missing()
+    local items = { { "text", what, id = "missing", size = 14, bold = true, color = "gold" }, { "text", how, id = "how", size = 13 } }
+    if lobby and not self.where.lobby_open() then
+      items[3] = { "button", "Show the multiplayer window", on_click = function() self.where.open_lobby() end }
+    end
+    return self:window({ "field", "pc_menu" }, items) -- over the Esc menu too, where the player asked for it
+  end
   local tabs = {}
   for i, scope in ipairs(ORDER) do
     local new = self.unread[scope]
@@ -514,14 +571,7 @@ function ui:draw(now)
   if not self.looking and self.first > 1 then todo[#todo + 1] = { id = "earlier", label = "Earlier" } end
   if not self.looking and self.back > 0 then todo[#todo + 1] = { id = "latest", label = "Latest" } end
   items[#items + 1] = { "tabs", todo, id = "todo", on_click = function(id) self:act(id) end }
-  ffxu.ui.window(WINDOW, {
-    title = "Chat", anchor = "bottom_left", x = 24, y = -24, width = 420, show = "field", draggable = true, remember = true,
-    closable = true, on_close = function()
-      self:show(false)
-      self:menu()
-    end,
-    items = items,
-  })
+  self:window("field", items)
 end
 
 function ui:act(id)
@@ -547,7 +597,7 @@ end
 
 -- Is the window to be drawn now? When something changed; less often in a busy frame.
 function ui:due(now, busy)
-  return self.dirty and self.shown and not self.away and self.talk.granted and now - self.drawn_ms >= (busy and BUSY_DRAW_MS or DRAW_MS)
+  return self.dirty and self.up and not self.away and now - self.drawn_ms >= (busy and BUSY_DRAW_MS or DRAW_MS)
 end
 
 return ui

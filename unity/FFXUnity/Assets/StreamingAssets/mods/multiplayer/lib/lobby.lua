@@ -76,6 +76,7 @@ end
 function lobby:toggle()
   self.open = not self.open
   if self.open then self:changed() else ffxu.ui.close(WINDOW) end
+  if self.app.toggled then self.app.toggled() end
   return self.open
 end
 
@@ -272,22 +273,23 @@ end
 -- What kind of room to make, for a game that can share battles.
 function lobby:mode_items(items)
   local form = self.form
+  -- (options: { id, label, value }; the value stays here, since a tab has no such field)
   local function choice(id, key, options)
-    for _, o in ipairs(options) do o.active = o.value == form[key] end
-    items[#items + 1] = { "tabs", options, id = id, on_click = function(picked)
-      for _, o in ipairs(options) do if o.id == picked then form[key] = o.value end end
+    local tabs, values = {}, {}
+    for i, o in ipairs(options) do tabs[i], values[o[1]] = { id = o[1], label = o[2], active = o[3] == form[key] }, o[3] end
+    items[#items + 1] = { "tabs", tabs, id = id, on_click = function(picked)
+      form[key] = values[picked]
       self:changed()
     end }
   end
-  local modes = { { id = "wander", label = "Wander", value = Room.WANDER }, { id = "coop", label = "Co-op", value = Room.COOP } }
-  if lobby.fiends then modes[3] = { id = "fiends", label = "Fiend Master", value = Room.FIENDS }
+  local modes = { { "wander", "Wander", Room.WANDER }, { "coop", "Co-op", Room.COOP } }
+  if lobby.fiends then modes[3] = { "fiends", "Fiend Master", Room.FIENDS }
   elseif form.mode == Room.FIENDS then form.mode = Room.WANDER end -- (picked on an earlier connection)
   choice("mode", "mode", modes)
   if form.mode == Room.WANDER then return end
   items[#items + 1] = { "text", form.mode == Room.COOP and "You fight the host's battles together."
     or "Some of you play the party, the others the fiends.", color = "muted" }
-  choice("turns", "take_turns", { { id = "own", label = "Own characters", value = false },
-    { id = "turns", label = "Take turns", value = true } })
+  choice("turns", "take_turns", { { "own", "Own characters", false }, { "turns", "Take turns", true } })
 end
 
 local function member_card(app, m, place)
@@ -365,6 +367,7 @@ function lobby:draw(now)
     on_close = function()
       self.open = false
       self:menu()
+      if app.toggled then app.toggled() end
     end,
     items = items,
   })

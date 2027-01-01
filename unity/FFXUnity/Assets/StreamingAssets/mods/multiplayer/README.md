@@ -114,17 +114,24 @@ What is sent, in a room this version plays in and while the link is up:
 ## Chat
 
 **Off until you turn it on**: Settings › Mods › Multiplayer, "Chat". It starts with the next Connect, and needs a relay
-that chats; with any other there is no chat window and nothing of chat is sent. Turning it off ends it at once: the relay
-is told that you hear nothing and take no direct messages, and the window and the lines over the heads go. Turned on
-again on the same connection, it goes on at once.
+that chats; with any other nothing of chat is sent. Turning it off ends it at once: the relay is told that you hear
+nothing and take no direct messages, and the window and the lines over the heads go. Turned on again on the same
+connection, it goes on at once.
+
+**Without chat the window says what is missing**, and only when you ask for it: with "Show the chat window", or by turning
+Chat on. It names the one thing that is in the way (Chat is off, no connection, a connection that began without chat, a
+relay that has none) and the next step, stands over the Esc menu too, and has a button for the multiplayer window when that
+is closed. It follows what you do, and turns into the chat as soon as there is one. A relay without chat is also told of
+once in a run, when you connect with Chat on. Closing what it says then does not hide the chat of another relay.
 
 - **The window** stands at the bottom left and can be moved. Press **/** (or L, N or B, when another mod has it; the window
   names the key) or "Write" to write. The / you press stands in the field already, so `/block Yuna` can be typed right on: a
   line that begins with a slash is a command and is never said to anybody. To say something, take the slash out, or open the
   field with "Write". Enter sends; an empty line, or a slash alone, closes the field. Enter does not open
   it, since it is the game's own Confirm. After Esc the field stays there without the keys. Esc › Mods ›
-  Multiplayer, "Show the chat window", hides it and brings it back. In battles, cutscenes and talks the window is away and
-  the key does nothing; a line you had begun is there when you open the field again.
+  Multiplayer, "Show the chat window", hides it and brings it back; the box is ticked while there is a window. In battles,
+  cutscenes and talks the window is away and the key does nothing; a line you had begun is there when you open the field
+  again.
 - **Where a line goes**: Party (your room), Region (everybody in the same region of Spira who listens), World (the whole
   relay), DM (one player).
 - **Your region** goes by the game's own place, the one its save screens name. Another region counts once you have been in
