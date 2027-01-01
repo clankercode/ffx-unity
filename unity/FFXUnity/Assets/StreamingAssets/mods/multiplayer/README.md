@@ -25,6 +25,12 @@ FFXU's multiplayer mod, over an ffx-multiplayer relay. It is **off by default in
    every run. The Settings pages have no row for it yet.
 4. Esc › Mods › Multiplayer: "Show the multiplayer window", then Connect. Nothing connects before that press.
 
+**The window's key** opens and closes it too, in the field: `.` when it is free, else `6`, else the numpad's `/`. FFXU's own
+"Battle camera: next" is on `.`, so it is `6` until you give that another key in Settings › Controls. The row in
+Esc › Mods names the key you have, and Settings › Controls lists it. To choose another, name it in the mod's `settings.toml`:
+`lobby = "Numpad7"` under `[keys]`, with a key that nobody else has. The key does nothing while you type, nor in battles
+and the game's menus, where the window is away.
+
 A mod never sees or names the address, so before connecting the window only says "the relay set in FFXU". An automated run
 reaches only a relay on this machine. Passwords are neither stored nor logged.
 

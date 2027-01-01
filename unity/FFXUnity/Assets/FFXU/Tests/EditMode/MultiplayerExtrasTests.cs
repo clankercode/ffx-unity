@@ -339,7 +339,7 @@ end
             Assert.That(p.Lua("X.fiends and X.hunt and X.duels and X.blitz and X.mirror and X.possess and true"), Is.EqualTo("true"));
             TestContext.Out.WriteLine("the first calls, core first: " + string.Join(", ", p.Worst.Take(6)) + " steps");
             Assert.That(p.Worst.Max(), Is.LessThan(Most));
-            Assert.That(p.Game.Bound, Is.Empty, "and out of a room no key is taken");
+            Assert.That(p.Game.Bound, Is.EqualTo(new[] { "lobby=Period" }), "and out of a room no key is taken but the window's");
         }
 
         [Test]
@@ -347,10 +347,10 @@ end
         {
             var keys = new List<string>();
             using (var p = new Player(_dir)) { p.Join(); keys.AddRange(p.Game.Bound); }
-            Assert.That(keys, Is.EqualTo(new[] { "ping=Comma", "waypoint=Semicolon", "follow=F10", "walk_as=Y" }));
+            Assert.That(keys, Is.EqualTo(new[] { "lobby=Period", "ping=Comma", "waypoint=Semicolon", "follow=F10", "walk_as=Y" }));
             using var q = new Player(_dir, before: g => g.Taken.AddRange(new[] { "Y", "Comma", "Semicolon", "F10" }));
             q.Join();
-            Assert.That(q.Game.Bound, Is.EqualTo(new[] { "ping=Digit9", "waypoint=Digit0", "follow=Digit8", "walk_as=Equals" }));
+            Assert.That(q.Game.Bound, Is.EqualTo(new[] { "lobby=Period", "ping=Digit9", "waypoint=Digit0", "follow=Digit8", "walk_as=Equals" }));
             var prefs = new FFXU.Runtime.UserSettings();
             foreach (string key in new[] { "Y", "Equals", "Quote", "Delete" })
                 Assert.That(FFXU.Runtime.FfxuKeys.ModConflict(prefs, FFXU.Runtime.ModKeys.Parse(key)), Is.Null, key + " is nobody's by default");

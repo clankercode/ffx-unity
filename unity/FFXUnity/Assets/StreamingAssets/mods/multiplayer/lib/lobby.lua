@@ -2,11 +2,17 @@
 -- It draws what main.lua's `app` holds and calls app's functions; it knows nothing of messages.
 local Room = require("lib.room")
 local Avatars = require("lib.avatars")
+local Pose = require("lib.pose")
 local WANTS = require("lib.fiend_master").WANTS
 local lobby = {}
 lobby.__index = lobby
 
 local WINDOW = "lobby"
+-- The key that opens and closes the window, and those tried after it. The full stop is beside the chat's slash, but FFXU steps
+-- the battle's cameras with it and gives it to a mod only when the player has moved those. So most players have the 6: free in
+-- FFXU and in the bundled mods, and here only the last choice of lib/follow.lua.
+local ACTION, KEYS = "lobby", { "Period", "Digit6", "NumpadDivide" }
+local KEY_NAMES = { Period = ".", Digit6 = "6", NumpadDivide = "numpad /" }
 -- Can this game share battles, and seat players on fiends (main.lua says so with each connection)? Then there are Co-op and
 -- Fiend Master rooms too, those that players of the desktop mod and the web version made as well. FFXU's own have a tag in their
 -- name: the room list says nothing of who is in one, and an FFXU from before only joins those.
@@ -64,13 +70,32 @@ function lobby.new(app)
     color = lobby.PALETTE[store.color] and store.color or 1,
     avatar = Avatars.NAMES[store.avatar] and store.avatar or 0, -- 0: Auto
   }, lobby)
+  self:bind()
   self:menu()
   return self
 end
 
+-- Takes the key as the mod loads: the window is where everything begins. With none free the menu's row still works.
+function lobby:bind()
+  for _, key in ipairs(KEYS) do
+    local ok, bound = ffxu.keys.bind(ACTION, key, "Show or hide the multiplayer window")
+    if ok then self.key = KEY_NAMES[bound] or bound return end
+  end
+end
+
+-- The key went down (FFXU says so only while nobody types and no menu of its own is open). In a battle and in the game's menus
+-- the window is not drawn: there the key does nothing, rather than change what nobody sees.
+function lobby:press(name)
+  if name ~= ACTION or bit32.band(ffxu.state.scene.bits, Pose.BATTLE + Pose.MENU) ~= 0 then return end
+  self:toggle()
+  self:menu()
+end
+
+-- The row on the mod's page, with whether the window is open.
 function lobby:menu()
   ffxu.menu.toggle("window", "Show the multiplayer window", function() return self:toggle() end,
-    { description = "Connect to the relay, list, create and join Wander rooms.", checked = self.open })
+    { description = "Connect to the relay, list, create and join rooms." .. (self.key and " Key: [" .. self.key .. "]" or ""),
+      checked = self.open })
 end
 
 function lobby:toggle()

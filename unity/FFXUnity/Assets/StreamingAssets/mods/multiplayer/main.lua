@@ -472,6 +472,7 @@ end
 function app.leave() if room:joined() then leave() end end
 
 lobby = Lobby.new(app)
+ffxu.on("key", function(name) lobby:press(name) end)
 
 -- Our ping and waypoint keys, only over a link that works: a ping that waits for its return comes when nobody looks any more.
 ffxu.on("key", function(name)
