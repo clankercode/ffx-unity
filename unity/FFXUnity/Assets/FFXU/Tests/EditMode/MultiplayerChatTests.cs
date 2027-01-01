@@ -1119,6 +1119,7 @@ namespace FFXU.Tests
                     Assert.That(at.xMin >= all.xMin && at.yMin >= all.yMin && at.xMax <= all.xMax && at.yMax <= all.yMax, Is.True, what + ": " + at);
                 }
                 void Again() { Tick(p); Assert.That(p.Window("chat"), Is.Null); Tick(p); }
+                p.Frames(20); // (it stood there before the link did: the chat takes its place with the next drawing, 200 ms at most)
                 Assert.That(p.Item("todo") != null, Is.EqualTo(granted));
                 Whole(1600, 900, "first");
                 Assert.That(views.DragWindowForTest(p.Window("chat"), 5000, 5000), Is.True);
