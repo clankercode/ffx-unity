@@ -51,6 +51,11 @@ that pin.
   panel bone had no link and hung rigid from its parent.
 - On another member's motions, an unmapped skin run between two canonical bones (a boot strap between foot and toes) is
   not cloth (B507: it flipped sides 35 times a minute in Rikku's idle).
+- A garment's own legs are not cloth (B625, `IsGarmentLeg`; `--no-garment-legs` for the before picture): a `Cloth.*`
+  chain whose first joint is at the hip and whose next is at the knee or on the shin, both within a quarter of the leg
+  capsule's radius of that leg's axis. Seymour's robe (`c008`, `c108`: `Cloth.0`, `Cloth.1`) is skinned to such a second
+  pair of legs, which his own clips pose, so it gets no chain and stays where the pose puts it. The nearest cloth of any
+  other exported model is the wedding train's first joint at 0.49 of the radius.
 - Unmapped chains on models without a rig map are found by `Discover` (names such as `Tail_*`, `hair`, `cloth`,
   `skirt`; not toes, fingers, jaw).
 - A tail (`TailSpec`, `RestFromPose`, B568) rests on the pose its own clip gives it each tick, not on the straight bind:
@@ -313,6 +318,9 @@ EditMode (run the filter for what you touched):
   the bumps, and after the turn the train need only lie 5 behind). A break in a slope, a stepped ramp, a slope in
   small triangles, a landing above a ramp, a slope's edge and the end of the walk mesh; a level floor, and a level
   floor beside ramps, unchanged to the last bit; no allocation.
+- `ClothChainRulesTests.GarmentLegs` (B625): a robe on a second pair of legs stays where its clip poses it, standing and
+  walking at ×1/×2/×4, while a panel beside the leg still hangs. With `FFXU_HD_CENSUS_DIR`: Seymour's chains keep their
+  side and stay out of his legs, and the rule takes only his two robe chains of every exported model.
 - `ClothChainCensusTests` (B507, needs `FFXU_HD_CENSUS_DIR` with the exported glbs): every FFX-2 model on its own and on
   another member's motions, plus the wedding dress: crown move (≤ 0.05 of a head radius), the deepest cloth vertex in
   a leg's own skin walking and in the idle (≤ 0.25 of a leg radius) and side flips per minute of idle (0).
@@ -378,6 +386,12 @@ Live, on x-left (`tools/xleft.sh`), developer saves only:
   ground. Causes: nothing held a lying link against gravity along the floor; the bend limit was measured from a hanging
   link that points downhill of the floor; the floor uphill of a joint was taken for a ledge. The tests before it had
   only level floors with steps. Fixed for every drape chain ("Slopes" above).
+- **B625 seymour-robe-cloth**: as the walking model, Seymour's robe flew up to one side and slammed down every few frames
+  while he stood still (owner, omeg00, ×2). Cause: the rig map names the robe's own legs `Cloth.0` and `Cloth.1`; on
+  another member's motions they became drapes. Their joints lie on the axis of the leg they are in, so the leg's capsule
+  and the skin pass pushed them out every step, with no authored side to push to (`PushOutCapsule` needs a fifth of a
+  radius), and the joint came out on another side each time: 83 side flips a minute standing, cloth 0.99 of a leg radius
+  in. Neither FFXU's cloth surface nor the game speed had a part in it. Fixed by leaving such chains to the pose.
 
 Lessons:
 

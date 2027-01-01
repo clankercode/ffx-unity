@@ -614,6 +614,8 @@ namespace FFXU.Runtime.Animation
                 if (!isCloth && !isHair && !isTail) continue;
                 var elems = chain.Elements;
                 if (elems == null || elems.Length < 2) continue;
+                // Lane B625: a garment's own legs are posed, never draped
+                if (isCloth && GarmentLegsPosed && IsGarmentLeg(shownMap, chain)) continue;
                 childCount ??= ChildCounts(driver);
                 var bones = ChainBones(driver, rig, elemToBone, childCount, elems, out int missingAt);
                 // Lane B507: hair lying on the skull stays with the head (the chain starts where it leaves the skull).
@@ -647,6 +649,40 @@ namespace FFXU.Runtime.Animation
                     name, ornament, drapeWithGravity, gravity);
             }
             return result;
+        }
+
+        /// <summary>Lane B625 (<c>--no-garment-legs</c> for the before picture): <see cref="IsGarmentLeg"/> chains are left to
+        /// the pose.</summary>
+        internal static bool GarmentLegsPosed = !GameSettings.Flag("no-garment-legs");
+
+        /// <summary>Lane B625: a joint this close to a leg's axis, in radii of that leg's capsule, is on it. Seymour's robe
+        /// legs are at 0.00; the nearest cloth of any other model (the wedding train's first joint) at 0.49.</summary>
+        internal const float GarmentLegRadii = 0.25f;
+
+        /// <summary>
+        /// Lane B625 (owner, omeg00: Seymour's robe "wild", flipping to one side and back standing still): whether a
+        /// <c>Cloth.*</c> chain is a garment's own leg: it starts at the hip on the axis of a thigh and its next joint is on
+        /// that leg's axis too. Seymour's robe (c008, c108: Cloth.0 and Cloth.1) is skinned to a second pair of legs inside
+        /// his own, which his clips pose. Draped, such a chain was pushed out of the leg it runs inside, and with no authored
+        /// side of the leg to go to (<see cref="PushOutCapsule"/>) each push went wherever the joint had drifted.
+        /// </summary>
+        internal static bool IsGarmentLeg(RigMap map, RigMap.Chain chain)
+        {
+            var p = chain.RestPositions;
+            if (p.Length < 3 || p.Length != chain.Elements.Length) return false;
+            return On(CanonicalRig.LeftUpperLeg, CanonicalRig.LeftLowerLeg, CanonicalRig.LeftFoot)
+                || On(CanonicalRig.RightUpperLeg, CanonicalRig.RightLowerLeg, CanonicalRig.RightFoot);
+
+            bool On(string upper, string lower, string foot)
+            {
+                if (!map.TryBone(upper, out var u) || !map.TryBone(lower, out var l) || !map.TryBone(foot, out var f)) return false;
+                Vector3 a = u.RestPosition, b = l.RestPosition, c = f.RestPosition;
+                // the radii the leg's capsules have (PushOutLeg)
+                float thigh = Mathf.Min(Vector3.Distance(a, b) * 0.33f, 1.35f) * GarmentLegRadii;
+                float shin = Mathf.Min(Vector3.Distance(b, c) * 0.20f, 0.85f) * GarmentLegRadii;
+                return DistToSegment(p[0], a, b) < thigh
+                    && (DistToSegment(p[1], a, b) < thigh || DistToSegment(p[1], b, c) < shin);
+            }
         }
 
         /// <summary>
