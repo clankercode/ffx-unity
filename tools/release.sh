@@ -491,7 +491,7 @@ native_tests() {   # <buckets...>
         mapfile -t failed < <(awk '/^failures:$/ {f=1; next} f && /^    [A-Za-z_][A-Za-z0-9_:]*$/ {print $1}
             /^test result:/ {f=0}' "$out" | sort -u)
         # a program that was ended (out of memory, a crash) names no failed test of its own: that is never a flake
-        if grep -q 'reached its memory limit' "$out"; then failed=(); fi
+        if grep -qE '^FAIL: (native-test reached its memory limit|the kernel ended)' "$out"; then failed=(); fi
         rm -f -- "$out"
         (( ${#failed[@]} >= 1 && ${#failed[@]} <= 5 )) || fail native test
         step "native test: ${#failed[@]} failed (${failed[*]}); rerunning each alone once"

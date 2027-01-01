@@ -116,8 +116,15 @@ if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
     killed=$(awk '$1 == "oom_kill" { print $2 }' "$group/memory.events" 2>/dev/null || true)
     printf 'memory: %s used %s MB at most (file cache included), limit %s\n' "$kind" "$((peak / 1048576))" "$max" >&2
     if (( ${killed:-0} > 0 )); then
-        printf 'FAIL: %s reached its memory limit (%s) and the kernel ended %s of its processes; see "Memory limits" in docs/dev-tools.md\n' \
-            "$kind" "$max" "$killed" >&2
+        # `oom` counts this scope's own limit only; a kill without one came from above it
+        own=$(awk '$1 == "oom" { print $2 }' "$group/memory.events" 2>/dev/null || true)
+        if (( ${own:-0} > 0 )); then
+            printf 'FAIL: %s reached its memory limit (%s) and the kernel ended %s of its processes; see "Memory limits" in docs/dev-tools.md\n' \
+                "$kind" "$max" "$killed" >&2
+        else
+            printf 'FAIL: the kernel ended %s processes of %s, which was under its own memory limit (%s): all FFXU jobs together reached the 18 GB of ffxu.slice, or the machine ran out\n' \
+                "$killed" "$kind" "$max" >&2
+        fi
         (( status != 0 )) || status=137
     fi
     exit "$status"
