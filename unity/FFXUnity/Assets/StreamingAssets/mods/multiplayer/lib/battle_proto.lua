@@ -27,10 +27,13 @@ proto.RALLY, proto.RALLY_CALL = 64, 4
 proto.FLAGS = 1 + 2 + 4 + 8 + 16 + proto.TAKE_TURNS
 proto.PARITY1, proto.PARITY2, proto.NO_GAME_OVER, proto.HASH_NO_CUES = 1, 2, 0x40, 0x80
 proto.RULES = proto.PARITY1 + proto.PARITY2 + proto.NO_GAME_OVER + proto.HASH_NO_CUES
+-- (the rule that makes a battle a duel of two players, which is none of ours)
+proto.DUEL = 0x20
 -- How a battle ended.
 proto.VICTORY, proto.ESCAPE, proto.DEFEAT, proto.ABORTED = 1, 2, 3, 4
 -- Why a game is out of a battle that the others go on with.
 proto.LEFT, proto.NO_FIELD, proto.LATE, proto.NO_END, proto.NO_LOAD, proto.NO_GO, proto.NO_SEAT, proto.REFUSED = 1, 2, 3, 4, 5, 6, 7, 9
+proto.NO_DUEL = 10
 proto.WHY = { [1] = "left the battle", [2] = "was not in the field", [3] = "came too late", [4] = "lost the battle's end",
   [5] = "could not load it", [6] = "never heard the host's go", [7] = "waited too long for the host", [9] = "cannot play it",
   -- (of duels, which other games have: whose Start this game did not take, and whose opponent said nothing any more)

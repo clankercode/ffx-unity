@@ -110,9 +110,12 @@ end
 -- way out (`ending`: it is of their next stay), and the replay may not be over. Nothing comes while a RoomJoined waits: a body
 -- is never another room's than that of the last RoomJoined that was read.
 -- A channel is opened, listened to or routed, never two of these. Again: another `most`. take nil: it is closed.
-function room:route(channel, most, take)
+-- ids: only what these say is handed over, and take may answer false for what it does not want: that, and what the others say,
+-- goes on as if there were no route. So a duel's battle has the battle channel beside a room's shared ones (room:listen).
+-- (Anything else that take answers says that it took longer.)
+function room:route(channel, most, take, ids)
   self.opened[channel] = nil
-  self.routed[channel] = take and { most = most, take = take } or nil
+  self.routed[channel] = take and { most = most, take = take, ids = ids } or nil
   self.limits[channel] = take and most or nil
   self.longest = 0
   for _, limit in pairs(self.limits) do self.longest = math.max(self.longest, limit) end
@@ -345,9 +348,10 @@ function room:skim(body, kind, a, b, c, d, channel)
     local open = self.opened[channel]
     if open then return true, kind, self:keep(open, body, a, b, c, d) and KEPT or nil end
     local route = self.routed[channel]
-    if route then
-      if #body <= route.most then route.take(id, body) else self.ignored = self.ignored + 1 end
-      return true, kind, ROUTED
+    if route and (not route.ids or route.ids[id]) then
+      local took
+      if #body <= route.most then took = route.take(id, body) else self.ignored = self.ignored + 1 end
+      if took ~= false then return true, kind, ROUTED, took end
     end
     if DROPPED[channel] then
       -- (only these are ever listened to, so that no other channel's flood pays for the question)

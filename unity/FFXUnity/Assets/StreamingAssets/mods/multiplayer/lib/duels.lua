@@ -256,8 +256,9 @@ function duels.encode_block(block) return written(build_block, duels.decode_bloc
 -- Whose turn each pick is: "a" the challenger's team, "b" the other player's.
 duels.ORDER = { "a", "b", "b", "a", "a", "b" }
 
--- A draft with nobody picked: `seq` picks made, the characters of each team in the order they were picked, who is taken.
-function duels.draft() return { seq = 0, a = {}, b = {}, taken = {} } end
+-- A draft with nobody picked: `seq` picks made, the characters of each team in the order they were picked, who is taken, and
+-- `log`, every pick as it came (a PASS too).
+function duels.draft() return { seq = 0, a = {}, b = {}, taken = {}, log = {} } end
 
 -- Makes a pick; true, or false and why not ("done", "turn", "seq", "character", "taken"), and then nothing has changed. After
 -- the sixth the draft is `done`, and `failed` when a team has nobody.
@@ -270,7 +271,7 @@ function duels.take_pick(draft, side, seq, chr)
     if draft.taken[chr] then return false, "taken" end
     draft[side][#draft[side] + 1], draft.taken[chr] = chr, true
   end
-  draft.seq = seq + 1
+  draft.seq, draft.log[seq + 1] = seq + 1, chr
   draft.done = draft.seq == #duels.ORDER
   draft.failed = draft.done and (#draft.a == 0 or #draft.b == 0)
   return true
@@ -456,23 +457,28 @@ local function barred(room, member)
   return room.mode ~= room.WANDER and room.mode ~= room.FIENDS and "No duels in this kind of room." or nil
 end
 
+-- Why a member can't be challenged, whatever our player is doing just now; nil when they can.
+function duels:bar(to)
+  local room, deps = self.room, self.deps
+  local member = room.members and room.members[to]
+  local caps = member and deps.caps(to) or 0
+  if deps.duels_supported ~= true then return "This version can't duel yet." end
+  if not member or room.replaying or to == room.me then return "They are not in the room." end
+  local bar = barred(room, member)
+  if bar then return bar end
+  if bit32.band(deps.caps(room.me) or 0, CAPS_PARITY) == 0 then return "This game can't duel right now." end
+  if bit32.band(caps, duels.CAPS_PVP) == 0 or bit32.band(caps, CAPS_PARITY) == 0 then return member.name .. " can't duel." end
+  if bit32.band(caps, duels.CAPS_DUELS_OFF) ~= 0 then return member.name .. " isn't taking duels right now." end
+  if member.gone then return member.name .. " is away." end
+end
+
 -- Challenges a member. The duel's id, or false and why not. opts.bracket: one of BRACKETS (50).
 function duels:challenge(to, opts)
   local room, deps = self.room, self.deps
   local bracket = opts and opts.bracket or 50
-  local member = room.members and room.members[to]
-  local caps = member and deps.caps(to) or 0
-  if deps.duels_supported ~= true then return false, "This version can't duel yet." end
-  if not member or room.replaying or to == room.me then return false, "They are not in the room." end
-  local bar = barred(room, member)
+  local bar = self:bar(to)
   if bar then return false, bar end
   if room.mode == room.FIENDS and deps.shared_battle and deps.shared_battle() then return false, "Not while the room's battle runs." end
-  if bit32.band(deps.caps(room.me) or 0, CAPS_PARITY) == 0 then return false, "This game can't duel right now." end
-  if bit32.band(caps, duels.CAPS_PVP) == 0 or bit32.band(caps, CAPS_PARITY) == 0 then
-    return false, member.name .. " can't duel."
-  end
-  if bit32.band(caps, duels.CAPS_DUELS_OFF) ~= 0 then return false, member.name .. " isn't taking duels right now." end
-  if member.gone then return false, member.name .. " is away." end
   if self.duel then return false, "You are in a duel already." end
   if deps.shared_save() then return false, "Your party is the host's. Load your own save to duel." end
   if deps.busy() then return false, "Not in a battle, a scene or a menu." end
@@ -533,9 +539,22 @@ local function send_pick(self, chr)
   return ok, why
 end
 
+-- May our player leave this pick out, and fight with one less? Not when that leaves their team with nobody.
+function duels:may_pass()
+  local duel = self.duel
+  if not duel or not may_pick(duel) then return false end
+  for i = duel.draft.seq + 2, #duels.ORDER do if duels.ORDER[i] == duel.mine then return true end end
+  return duel.draft[duel.mine][1] ~= nil
+end
+
+-- Our player's pick: a character, or PASS.
 function duels:pick(chr)
   local duel = self.duel
   if not duel or not may_pick(duel) then return false, "It is not your turn." end
+  if chr == duels.PASS then
+    if not self:may_pass() then return false, "Your team would have nobody." end
+    return send_pick(self, chr)
+  end
   if not whole(chr, LAST_CHARACTER) or not self.deps.party().pool[chr] then return false, "They are not in your party." end
   if duel.draft.taken[chr] then return false, "They are taken." end
   return send_pick(self, chr)
@@ -629,10 +648,14 @@ function duels:heard(from)
   if self.duel and from == self.duel.other then self.duel.heard = self.deps.clock() end
 end
 
--- The battle is over by itself; `winner` a player's id, nil for a draw.
-function duels:finish(winner)
-  if not self.duel or self.duel.phase ~= "fighting" then return false end
-  close(self, { winner = winner })
+-- The battle is over by itself; `winner` a player's id, nil for a draw. `how`: the game has said how it ended, also before a Go,
+-- and what it said goes on to our player (result, by, left, drop).
+function duels:finish(winner, how)
+  local phase = self.duel and self.duel.phase
+  if phase ~= "fighting" and not (how and phase == "loading") then return false end
+  how = how or {}
+  how.winner = winner
+  close(self, how)
   return true
 end
 
