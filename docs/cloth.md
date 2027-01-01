@@ -101,6 +101,10 @@ that pin.
 - Hair and ornaments: a second-order spring on each tip's offset from its moving rest tip, 60 Hz substeps, damped
   against the rest tip's own velocity; the rest velocity is low-passed over one 30 Hz update (B442 review) so a stop
   swings the same at every draw rate when the game moves in 30 Hz steps.
+  At grazing arm contact a capsule's push on an ornament's **rest** can jump even when the final collision moves
+  the tip by nothing (B619). For slow arms, rebase the spring offset and its rest history together: a change of
+  equilibrium is not motion of the particle. Carry the previous link line in its parent frame as the collision
+  side reference and limit free motion before collision. A fast swing still gets the full spring response.
 - Every animated piece is smooth between updates: the driver runs per drawn frame on the interpolated pose, never in
   30 Hz steps.
 - Modes (`--anim-cloth=game|physics|off`): **Game** follows the game's PS2 cloth points when the spec has a PS2 binding
@@ -195,6 +199,16 @@ Which side of a bone a link is pushed to is the part that has broken most:
   `--no-rest-floor`, `--no-skin-floor`; census `--cloth-floor-trace` logs how far the floor under resting skin
   rises over its joints' floor.
 
+- Cold start and standing contact (B619, owner omeg00). The field can draw an entire sheet before either
+  asynchronous floor reader has published. While they load, use the plane at the feet. At the first real contact
+  or a cut, lay the grounded links along their bind fan in the model frame, then solve seams without a kick,
+  even at zero elapsed time. Projecting a hanging link out of a cross-slope can send adjacent panels across one
+  another; the stretch limit alone cannot undo that fold. Once down, hold the supported end of each panel at
+  world contacts, reprojecting lengths, floor and seams. A small fraction of slip each tick was still enough to
+  sweep a hem sideways over a long idle. The actor root, not the breathing hips, releases the hold on a step
+  or turn. After movement, wait until the whole sheet has settled behind the body with its same-row stitches
+  in order. Capture after the final seam pass; apply before it. Flights intersecting the fan keep the tread rules
+  below. A changed floor releases contact and moving pieces are checked again where the sheet lies.
 - Slopes (B616, owner omeg00: "when facing looking downhill ... the train will like slide down in front of her").
   `ClothSlope.cs`; `--no-cloth-slope` for the before picture. Not on a ragdoll.
   - **Which links** (`OnSlope`, `Survey`). The rules are a link's own: they run only while a slope lies under its
@@ -243,9 +257,10 @@ Which side of a bone a link is pushed to is the part that has broken most:
     joints go to and fro is held (each 60th of a second half as far) until she moves.
   - **Turning on the spot.** A link on a slope lying in front of her leans back up to `LeanRound` (4) times harder
     until it has come round. From about 7 degrees that brings the train round behind her (12 degrees: in front of her
-    in 8 of 24 half turns without the rules, 0 with them). Open, and older than B616: on level and nearly level floor
-    the middle panel can stay hooked forward past her legs, and the train in front of her, until she walks (10 of 24
-    half turns on the level, the same with the rules on or off; on a ramp of level treads 7 before, 4 now).
+    in 8 of 24 half turns without the rules, 0 with them). On level ground, a held sheet turns with a pivot in
+    place (B619): otherwise its middle panel can catch forward of the legs and stay there. This does not carry a
+    walking turn, a train still settling or one on stairs. Those can still catch until she walks (B616 measured
+    10 of 24 half turns on the level before B619; on a ramp of level treads 7 before B616, 4 after it).
   - **Drawing lift.** On a slope the drawn cloth may be lifted twice `DrawLiftMax`, to ground that rises between two
     joints, and a lift lets go over `LiftLetGoSeconds` (0.25) instead of at once.
 
@@ -307,6 +322,10 @@ EditMode (run the filter for what you touched):
   keep their skin out of the leg.
 - `ClothChainRulesTests.Fabric` (B594): the wedding train through a walk-turn-stop at ×1/×2 and three speeds stretches
   no more than fabric (links ≤ 3 %, seams ≤ 20 %) and settles with at most one overshoot.
+- `ATrainOpensOnFirstContactAndKeepsItsSpread` and `AFeatherAtTheEdgeOfABreathingArmDoesNotSnap` (B619):
+  publish the floor after the cut, measure signed panel order, height, early steps and drift through 360 more idle
+  frames, and check clearance, reversal and second differences at grazing arm contact (×1/×2/×4). A separate
+  zero-time cut covers both readers, replacement of the support and reusing the driver with a new facing.
 - `ClothChainRulesTests.Slope` (B616): the wedding train on slopes of 10, 20 and 35 degrees, facing down, up and
   across, standing, walking, stopped and turned round: behind her; not under the floor and seams ≤ 20 % up to the
   turn; still once it lies. On uneven ground the same with wider limits (a walking joint may go 0.8 to and fro over

@@ -22,6 +22,7 @@ namespace FFXU.Runtime.Rooms3D
         private static int _partsCount;
         private static Task<FloorTris?>? _task;
         private static CancellationTokenSource? _cts;
+        internal static bool Reading => _task != null;
         private static List<FoliageMeshCopy>? _copies;
         // a read still running when its room went away: its snapshots are released on the main thread when it ends
         private static readonly List<(Task Task, List<FoliageMeshCopy> Copies)> Draining = new();

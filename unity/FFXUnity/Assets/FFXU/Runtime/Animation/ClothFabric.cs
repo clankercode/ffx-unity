@@ -19,9 +19,203 @@ namespace FFXU.Runtime.Animation
             public int A, Ja, B, Jb;
             /// <summary>The joints' authored distance in chain A's root-parent space.</summary>
             public float Gap;
+            public Vector3 Across;
         }
 
         private Seam[]? _seams;
+        private Transform? _fabricRoot;
+        private Vector3 _standAt;
+        private Quaternion _standRotation;
+        private float _standTime;
+        private int _supportVersion;
+        private bool _canRest, _realFloor, _held, _drawnPending, _pivot;
+
+        // The model root, unlike the hips, does not turn with a breath. A sheet has a bind direction
+        // in this frame even when its panels have different animated parents. Use it for ground
+        // contact only: the loose upper part must still follow the pose.
+        private bool TrackStand(Transform? actorRoot, float dt, bool cut)
+        {
+            if (actorRoot == null || _ragdollStep || !FabricSeams || !_hasFloor || !FloorEveryPath || !RestFloor
+                || (!SlopeFloor && (_drawnNear || _floor.normal.y < LevelNormal)))
+            {
+                _pivot = _held = _canRest = false;
+                return false;
+            }
+            Vector3 at = actorRoot.position;
+            Quaternion facing = actorRoot.rotation;
+            bool moved = (at - _standAt).sqrMagnitude > 0.0001f;
+            // On level ground the static friction of an extended sheet can trap its middle
+            // panel between the legs during a pivot. Carry the resting frame through the yaw,
+            // not a translation: walking and running turns must still trail freely.
+            _pivot = !cut && _canRest && !moved && facing != _standRotation && (_held || _pivot)
+                && _supportVersion == _nearVersion && _floor.normal.y >= LevelNormal && _stairCount == 0;
+            if (_pivot)
+            {
+                Quaternion turn = facing * Quaternion.Inverse(_standRotation);
+                foreach (var st in _chains)
+                {
+                    if (!st.OnSeam || !st.Initialized) continue;
+                    for (int i = 0; i < st.LinkCount; i++)
+                    {
+                        st.CurTip[i] = at + turn * (st.CurTip[i] - at);
+                        st.PrevOrigin[i] = at + turn * (st.PrevOrigin[i] - at);
+                        st.Vel[i] = turn * st.Vel[i];
+                    }
+                }
+            }
+            // The base, drawn mesh or a moving platform may change without a step. Never
+            // keep a contact from an earlier floor, and do not re-pose a moving train on a gather.
+            if (cut || !_canRest || _supportVersion != _nearVersion
+                || moved || facing != _standRotation)
+            {
+                _supportVersion = _nearVersion;
+                _standAt = at;
+                _standRotation = facing;
+                _standTime = 0f;
+                _held = false;
+            }
+            else _standTime += dt;
+            _canRest = true;
+            return cut && !OnFlight(actorRoot);
+        }
+
+        // A flight can be inside the broad phase and still be well away from the sheet.
+        // Leave the tread solver alone only where the fan would actually meet a flight.
+        private bool OnFlight(Transform root)
+        {
+            if (_stairCount == 0) return false;
+            foreach (var st in _chains)
+            {
+                if (!st.OnSeam || st.Transforms[0] == null) continue;
+                Vector3 at = st.Transforms[0].position;
+                Vector3 along = _fabricRoot!.TransformDirection(st.FloorLean);
+                along.y = 0f;
+                along = along.normalized * MeanScale(st.Transforms[0]);
+                if (TryStairs(at, at.y, out _)) return true;
+                for (int i = 0; i < st.LinkCount; i++)
+                {
+                    at += along * st.RestLen[i];
+                    if (TryStairs(at, at.y + MaxClimb * (at - root.position).magnitude, out _)) return true;
+                }
+            }
+            return false;
+        }
+
+        // Follow the authored fan where the sheet turns onto the ground. Projecting a nearly
+        // vertical link onto a tilted triangle instead amplifies tiny changes of normal into
+        // arbitrary sideways directions. Seams limit stretch, not crossing or compression.
+        private void LayPanel(ChainState st, int i, Vector3 o, float len, float scale, ref Vector3 x)
+        {
+            Vector3 along = _fabricRoot!.TransformDirection(st.FloorLean);
+            along.y = 0f;
+            if (along.sqrMagnitude < FabricLeanMin * FabricLeanMin) return;
+            along.Normalize();
+            Vector3 probe = o + along * len;
+            OnSlope(st, i, probe, o, len, scale);
+            Plane ground = st.Sloped[i] && st.JointFloor[i].normal.y > 0f ? st.JointFloor[i] : _stand;
+            float h = ground.GetDistanceToPoint(o) - (FloorClearance + LinkSkinR(st, i)) * scale;
+            if (h >= len) return;
+            Vector3 normal = ground.normal;
+            along.y = -(along.x * normal.x + along.z * normal.z) / normal.y;
+            h = Mathf.Max(h, -len);
+            x = o + along.normalized * Mathf.Sqrt(len * len - h * h) - normal * h;
+            OnFloor(st, i, ref x, o, len, scale, count: false);
+        }
+
+        // Static friction is a position constraint, not damping. Remember the resting contacts
+        // across breaths instead of accepting a fraction of every tick's slip. A step or turn
+        // releases the anchors immediately; after walking allow the sheet time to settle.
+        private void CaptureSheet(bool seed)
+        {
+            if (!seed && (_held || _standTime < GripAfterSeconds)) return;
+            bool grounded = true;
+            for (int c = 0; c < _chains.Length; c++)
+            {
+                var st = _chains[c];
+                if (!st.OnSeam || !_seamStepped![c]) continue;
+                st.FirstRest = st.LinkCount;
+                Vector3 along = _fabricRoot!.TransformDirection(st.FloorLean);
+                along.y = 0f;
+                along.Normalize();
+                float reach = 0f;
+                for (int i = 0; i < st.LinkCount; i++)
+                {
+                    var bone = st.Transforms[i];
+                    var tip = st.Transforms[i + 1];
+                    if (bone == null || tip == null) { grounded = false; continue; }
+                    Vector3 o = bone.position, t = tip.position;
+                    float ws = MeanScale(bone), len = st.RestLen[i] * ws;
+                    reach += len;
+                    if (seed)
+                    {
+                        st.PrevOrigin[i] = o;
+                        st.Vel[i] = Vector3.zero;
+                    }
+                    // Never arrest a panel on its way around the body, even if the actor stopped.
+                    if (!seed && i + 1 == st.LinkCount && (Vector3.Dot(t - st.Transforms[0].position, along) < 0.5f * reach
+                        || (t - st.PrevTip[i]).magnitude > 2f * ws * _stepDt)) return;
+                    if ((t - o).y < -0.8f * len || !Supported(st, i, t, o, len, ws))
+                        st.FirstRest = st.LinkCount;
+                    else if (st.FirstRest == st.LinkCount) st.FirstRest = i;
+                    st.Anchors[i] = t;
+                }
+                if (st.FirstRest + 1 >= st.LinkCount) grounded = false;
+            }
+            if (!grounded) return;
+            // The stretch solve cannot tell a compressed seam from an inverted one. Check
+            // corresponding rows (not diagonal stitches) before saving their order.
+            foreach (var seam in _seams!)
+            {
+                if (seam.Ja != seam.Jb || !_seamStepped![seam.A] || !_seamStepped[seam.B]) continue;
+                var a = _chains[seam.A];
+                var b = _chains[seam.B];
+                int i = seam.Ja - 1;
+                if (i < a.FirstRest || i < b.FirstRest) continue;
+                Vector3 across = _fabricRoot!.TransformDirection(seam.Across);
+                across.y = 0f;
+                if (Vector3.Dot(across, b.Anchors[i] - a.Anchors[i]) < 0f) return;
+            }
+            _held = true;
+        }
+
+        private bool Supported(ChainState st, int i, Vector3 t, Vector3 o, float len, float ws)
+        {
+            OnSlope(st, i, t, o, len, ws);
+            if (_stairCount > 0 && st.Stairs[i].normal.y > 0f) return false;
+            bool climbs = Climbs(st, i, t, o, ws, out float ceiling);
+            Plane floor = FloorUnder(st, i, t, ceiling, climbs);
+            float gap = floor.GetDistanceToPoint(t) - (FloorClearance + LinkSkinR(st, i)) * ws;
+            return gap <= 0.18f * ws;
+        }
+
+        private void HoldSheet()
+        {
+            for (int c = 0; c < _chains.Length; c++)
+            {
+                var st = _chains[c];
+                if (!st.OnSeam || !_seamStepped![c]) continue;
+                for (int i = st.FirstRest; i < st.LinkCount; i++)
+                {
+                    var bone = st.Transforms[i];
+                    var tip = st.Transforms[i + 1];
+                    if (bone == null || tip == null) continue;
+                    Vector3 o = bone.position, t = tip.position;
+                    float ws = MeanScale(bone), len = st.RestLen[i] * ws;
+                    Vector3 d = st.Anchors[i] - o;
+                    if (len < 1e-5f || d.sqrMagnitude < 1e-8f) continue;
+                    Vector3 x = o + d.normalized * len;
+                    if (_movingNear && !Supported(st, i, x, o, len, ws)) { _held = false; return; }
+                    OnFloor(st, i, ref x, o, len, ws, count: false);
+                    Quaternion keep = tip.rotation;
+                    bone.rotation = Quaternion.FromToRotation(t - o, x - o) * bone.rotation;
+                    if (i + 1 < st.LinkCount) tip.rotation = keep;
+                    st.CurTip[i] = tip.position;
+                    st.PrevOrigin[i] = o;
+                    st.Vel[i] = Vector3.zero;
+                }
+            }
+        }
+
         /// <summary>Per chain: stepped by the physics this tick (only those take part in the seams).</summary>
         private bool[]? _seamStepped;
         /// <summary>Per chain (null for a chain on no seam): its tips before the seams moved them.</summary>
@@ -136,6 +330,7 @@ namespace FFXU.Runtime.Animation
                 var (a, ja, b, jb) = kv.Key;
                 var sa = _chains[a];
                 if (!BindJoint(rest, sa, ja, out Vector3 pa) || !BindJoint(rest, _chains[b], jb, out Vector3 pb)) continue;
+                Vector3 across = pb - pa;
                 // in chain A's root-parent space, as the solve measures it (times that bone's scale)
                 int parentA = sa.Spec.Bones.Length > 0 && sa.Spec.Bones[0] >= 0 && sa.Spec.Bones[0] < descs.Length
                     ? descs[sa.Spec.Bones[0]].Parent : -1;
@@ -147,13 +342,14 @@ namespace FFXU.Runtime.Animation
                 }
                 float gap = (pb - pa).magnitude;
                 if (!(gap > 1e-4f) || !float.IsFinite(gap)) continue;
-                seams.Add(new Seam { A = a, Ja = ja, B = b, Jb = jb, Gap = gap });
+                seams.Add(new Seam { A = a, Ja = ja, B = b, Jb = jb, Gap = gap, Across = across });
             }
             if (seams.Count == 0) return;
             // a fixed order: the same seams solve the same way every run, and the cap keeps the same ones
             seams.Sort((x, y) => x.A != y.A ? x.A.CompareTo(y.A) : x.Ja != y.Ja ? x.Ja.CompareTo(y.Ja)
                 : x.B != y.B ? x.B.CompareTo(y.B) : x.Jb.CompareTo(y.Jb));
             if (seams.Count > MaxFabricSeams) seams.RemoveRange(MaxFabricSeams, seams.Count - MaxFabricSeams);
+            _fabricRoot = driver.InstanceRoot;
             _seams = seams.ToArray();
             _seamStepped = new bool[_chains.Length];
             _seamBefore = new Vector3[]?[_chains.Length];
@@ -169,7 +365,13 @@ namespace FFXU.Runtime.Animation
                 _seamLen[s.B] ??= new float[_chains[s.B].LinkCount];
             }
             int onSeam = 0;
-            foreach (var st in _chains) if (st.OnSeam) onSeam++;
+            foreach (var st in _chains)
+            {
+                if (!st.OnSeam) continue;
+                onSeam++;
+                if (BindJoint(rest, st, 0, out var root) && BindJoint(rest, st, st.LinkCount, out var hem))
+                    st.FloorLean = (hem - root).normalized;
+            }
             Debug.Log($"ffx cloth seams: {_seams.Length} joint pairs over {onSeam} chains");
         }
 

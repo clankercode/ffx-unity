@@ -21,6 +21,7 @@ namespace FFXU.Runtime.Rooms3D
         private static int _map = int.MinValue;
         private static Task<Vector3[]?>? _task;
         private static CancellationTokenSource? _cts;
+        internal static bool Reading => _task != null;
 
         /// <summary>Open walk triangles published for the current room (0 while reading or with none).</summary>
         internal static int Triangles { get; private set; }

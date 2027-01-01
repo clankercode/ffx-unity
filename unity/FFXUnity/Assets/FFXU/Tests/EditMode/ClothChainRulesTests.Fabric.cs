@@ -151,6 +151,109 @@ namespace FFXU.Tests.EditMode
             return ClothChainDriver.Create(b.Driver, b.Rig, b.View, specs)!;
         }
 
+        [Test]
+        public void AStandingSheetReleasesWhenItsSupportDropsAndReopensOnACut()
+        {
+            var body = WeddingTrainBody();
+            FFXU.Runtime.Rooms3D.WalkFloor.ResetForTest();
+            try
+            {
+                var cloth = WeddingTrainDriver(body, out var joints);
+                var root = body.Root.transform;
+                void Publish(float y)
+                {
+                    Vector3 At(float x, float z) => new Vector3(x, y, z);
+                    var floor = new[] { At(-60, -60), At(60, -60), At(60, 60), At(-60, -60), At(60, 60), At(-60, 60) };
+                    FFXU.Runtime.Rooms3D.WalkFloor.SetBase(body, floor, floor.Length);
+                }
+                cloth.Tick(null, 0, 0f, 1f, true, null, root, readingWalk: true, readingDrawn: true);
+                Assert.Greater(joints[2, 7].position.z, 12f, "already open while both readers are busy");
+                Assert.Greater(joints[2, 7].position.y, 0f, "not buried on the zero-time cut");
+                Publish(0f);
+                cloth.Tick(null, 0, 0f, 1f, false, null, root, readingWalk: false, readingDrawn: true);
+                Vector3 At(float x, float z) => new Vector3(x, 0.15f + z * 0.08f, z);
+                var drawn = new[] { At(-40, -40), At(40, -40), At(40, 40), At(-40, -40), At(40, 40), At(-40, 40) };
+                FFXU.Runtime.Rooms3D.WalkFloor.SetDrawn(body, FFXU.Runtime.Rooms3D.FloorTris.Of(drawn));
+                cloth.Tick(null, 0, 0f, 1f, false, null, root);
+                Assert.Greater(joints[2, 7].position.y, 1.5f, "the later drawn floor wins immediately");
+                for (int i = 0; i < 120; i++) cloth.Tick(null, 0, 1f / 60f, 1f, false, null, root);
+                FFXU.Runtime.Rooms3D.WalkFloor.ClearDrawn(body);
+                Publish(-2f);
+                for (int i = 0; i < 180; i++) cloth.Tick(null, 0, 1f / 60f, 1f, false, null, root);
+                Assert.Less(joints[2, 7].position.y, -1f, "no anchor left in mid-air");
+                cloth.Reset();
+                root.SetPositionAndRotation(new Vector3(10f, -2f, 10f), Quaternion.Euler(0f, 120f, 0f));
+                cloth.Tick(null, 0, 0f, 1f, true, null, root);
+                Assert.Greater(root.InverseTransformPoint(joints[2, 7].position).z, 12f, "the new actor's facing");
+            }
+            finally
+            {
+                FFXU.Runtime.Rooms3D.WalkFloor.ResetForTest();
+                UnityEngine.Object.DestroyImmediate(body.Root);
+            }
+        }
+
+        // A load can draw the replacement before the room publishes its floor. The next tick must lay
+        // the panels out, not feed a row of buried tips to the seam and skin passes. Test at field
+        // coordinates: an idle rocks the hips, but the feet neither translate nor turn.
+        [TestCase(1, 0f, 0f)]
+        [TestCase(2, 0.12f, 0.04f)]
+        [TestCase(4, -0.08f, 0.15f)]
+        public void ATrainOpensOnFirstContactAndKeepsItsSpread(int speed, float across, float rise)
+        {
+            var body = WeddingTrainBody();
+            FFXU.Runtime.Rooms3D.WalkFloor.ResetForTest();
+            try
+            {
+                var cloth = WeddingTrainDriver(body, out var joints);
+                var root = body.Root.transform;
+                root.position = new Vector3(-114f, 33f, -1052f);
+                Vector3 At(float x, float z) => root.position + new Vector3(x, across * x + rise * z, z);
+                var floor = new[] { At(-40,-40), At(40,-40), At(40,40), At(-40,-40), At(40,40), At(-40,40) };
+                var hips = body.ByName[CanonicalRig.Hips];
+                float dt = speed / 60f;
+                cloth.Tick(null, 0, 0f, 1f, true, null, root);
+                FFXU.Runtime.Rooms3D.WalkFloor.SetBase(body, floor, floor.Length);
+                float minGap = float.PositiveInfinity, drift = 0f, jump = 0f, height = 0f, behind = float.PositiveInfinity;
+                var last = new Vector3[5];
+                var settled = new Vector3[5];
+                int settle = 4 * 60 / speed;
+                for (int f = 0; f <= settle + 360; f++)
+                {
+                    float breath = Mathf.Sin(f * dt * 2f);
+                    hips.localRotation = Quaternion.Euler(1.5f * breath, 2f * breath, breath);
+                    cloth.Tick(null, 0, dt, 1f, false, null, root);
+                    for (int p = 0; p < 5; p++)
+                    {
+                        var tip = joints[p, 7].position - root.position;
+                        if (p == 2) behind = Mathf.Min(behind, tip.z);
+                        for (int j = 5; j <= 7; j++)
+                        {
+                            Vector3 q = joints[p, j].position - root.position;
+                            height = Mathf.Max(height, q.y - across * q.x - rise * q.z);
+                            if (p > 0) minGap = Mathf.Min(minGap, joints[p - 1, j].position.x - joints[p, j].position.x);
+                        }
+                        if (f > 0 && f < 30) jump = Mathf.Max(jump, (tip - last[p]).magnitude);
+                        last[p] = tip;
+                        if (f == settle) settled[p] = tip;
+                        if (f > settle) drift = Mathf.Max(drift, (tip - settled[p]).magnitude);
+                    }
+                }
+                string measured = $"behind {behind:F3}, narrowest gap {minGap:F3}, start step {jump:F3}, drift {drift:F3}, height {height:F3}";
+                TestContext.WriteLine(measured);
+                Assert.Greater(behind, 12f, measured);
+                Assert.Greater(minGap, 0.4f, measured);
+                Assert.Less(jump, 0.65f * speed, measured);
+                Assert.Less(drift, 0.25f, measured);
+                Assert.Less(height, 1.6f, measured);
+            }
+            finally
+            {
+                FFXU.Runtime.Rooms3D.WalkFloor.ResetForTest();
+                UnityEngine.Object.DestroyImmediate(body.Root);
+            }
+        }
+
         /// <summary>
         /// Lane B594: the wedding train on a body that stands 4 s, walks straight on at <paramref name="walkSpeed"/> units a
         /// second (3 s), turns 90 degrees left over half a second still walking, walks on 1.5 s and stops in 0.15 s, then

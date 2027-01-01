@@ -355,6 +355,7 @@ namespace FFXU.Tests.EditMode
             var now = SlopeTrain(0f, Facing.Downhill, 15f, 1, 0f, null, Ramps);
             TestContext.WriteLine($"without the slope rules: {Describe(was)}");
             TestContext.WriteLine($"with them: {Describe(now)}");
+            Assert.Greater(now.TurnBehind, 7f, "static contact must not arrest a half-turn in front of the legs");
             Assert.AreEqual(Describe(was), Describe(now));
             Assert.AreEqual(was.Path, now.Path, "every joint is where it was, to the last bit");
         }
