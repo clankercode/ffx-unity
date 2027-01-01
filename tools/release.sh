@@ -426,6 +426,7 @@ make_preview() {
         preview=""
         step "PLAYABLE NOW: $player/linux64/FFXUnity.x86_64   (no early copy could be made in $progress; not verified yet)"
     fi
+    step "  While EditMode tests run, playing on the default data folder can fail RealDataIsolation: set FFXU_DATA_DIR to a scratch folder"
 }
 release_exit() {
     if (( preview_open )); then preview_note 'the release was stopped before its tests and checks ended.'; fi
@@ -499,23 +500,24 @@ native_failures() {   # <output>
         END { if (!said) print "whole a run that names no failed program" }' "$1" | sort -u
 }
 native_tests() {   # <buckets...>
-    local out line name what
+    local out line name what rc
     local -a lines args failed whole
     mapfile -t lines < <(buckets native-args "$@")
     (( ${#lines[@]} > 0 )) || fail "native test (no arguments for $*)"
     for line in "${lines[@]}"; do
         read -r -a args <<< "$line"
         out=$(mktemp "${TMPDIR:-/tmp}/ffxu-native-test.XXXXXX")
-        if tools/native.sh test linux "${args[@]}" > "$out" 2>&1; then
-            cat "$out" >> "$log"; rm -f -- "$out"
-            continue
-        fi
+        rc=0; tools/native.sh test linux "${args[@]}" > "$out" 2>&1 || rc=$?
         cat "$out" >> "$log"
+        if (( rc == 0 )); then rm -f -- "$out"; continue; fi
         failed=() whole=()
         while read -r what name; do
             if [[ $what == test ]]; then failed+=("$name"); else whole+=("$name"); fi
         done < <(native_failures "$out")
         if grep -qE '^FAIL: (native-test reached its memory limit|the kernel ended)' "$out"; then whole+=("out of memory"); fi
+        # 101 is "tests failed". With any other status the run itself was ended (137: its whole scope was killed), and the
+        # programs after that never ran: an earlier program's flake must not stand for them
+        (( rc == 101 )) || whole+=("the run ended with exit status $rc")
         rm -f -- "$out"
         # none of these is ever a flake: there is no test to run again alone
         (( ${#whole[@]} == 0 )) || fail "native test (no failed test accounts for: $(printf '%s; ' "${whole[@]}" | sed 's/; $//'))"

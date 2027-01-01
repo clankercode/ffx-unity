@@ -222,7 +222,7 @@ cat > "$bin/cargo" <<'EOF'
 #!/usr/bin/env python3
 # Cargo: `build` makes the plug-in; `test` lists one program a target, each of which passes unless FAKE_NATIVE_FAIL names
 # it (FAKE_FLAKE=1: not when it is run for one test alone). FAKE_NATIVE_CRASH=NAME: that one dies and names no test, and
-# passes alone; FAKE_DOC_FAIL=1: the doc tests don't compile.
+# passes alone; FAKE_KILL_RUNNER=NAME: the runner is killed while that one runs; FAKE_DOC_FAIL=1: the doc tests don't compile.
 import json, os, pathlib, sys
 args, root, target = sys.argv[1:], pathlib.Path.cwd(), pathlib.Path(os.environ["CARGO_TARGET_DIR"])
 if "--no-run" not in args:
@@ -249,6 +249,7 @@ for crate in crates:
         exe.write_text(f'''#!/usr/bin/env bash
 echo "native {kind} {name}" >> "$CALLS"
 if [[ ${{FAKE_NATIVE_CRASH:-}} == "{name}" && "$*" != *--exact* ]]; then echo 'running 1 test'; exit 139; fi
+if [[ ${{FAKE_KILL_RUNNER:-}} == "{name}" && "$*" != *--exact* ]]; then kill -KILL $PPID; sleep 1; exit 1; fi
 if [[ ${{FAKE_NATIVE_FAIL:-}} == "{name}" && ! ( -n ${{FAKE_FLAKE:-}} && "$*" == *--exact* ) ]]; then
     printf 'failures:\\n    it_works\\n\\ntest result: FAILED. 0 passed; 1 failed\\n'; exit 101
 fi
@@ -390,6 +391,8 @@ order=$(grep -nE '^cargo build|^unity .*BuildLinux64|^cargo clippy|^native |^uni
 same "$order" 'cargo unity cargo native unity' 'the plug-in and the player are built before anything is tested'
 awk '/PLAYABLE NOW/ { seen = 1 } /tests: / { exit !seen }' "$main/.scratch/release-901.log" || fail 'the playable path is not said before the tests'
 has "$tmp/release" "PLAYABLE NOW: cd $progress/preview-901-first && ./ffx.sh" 'the path to play'
+grep -A1 'PLAYABLE NOW' "$tmp/release" | tail -n 1 > "$tmp/out"
+has "$tmp/out" 'RealDataIsolation.*FFXU_DATA_DIR' 'the line beneath says how to play beside the EditMode tests'
 
 # one program's flake must not hide another program that crashed, nor failed doc tests. Each goes into a new release:
 # the native stamps are put aside for it, so that all programs run.
@@ -397,6 +400,14 @@ mkdir "$tmp/aside"; mv "$proven"/native-* "$tmp/aside/"
 if FAKE_NATIVE_CRASH=battle_sync_drive FAKE_NATIVE_FAIL=save_borrow FAKE_FLAKE=1 release 903 crash; then fail 'a crashed native program beside a flake passes'; fi
 has "$tmp/release" 'FAIL native test \(no failed test accounts for: .*battle_sync_drive' 'the crashed program is named'
 [[ ! -e $main/.scratch/release-903.ok ]] || fail 'a release with a crashed native program left .ok'
+hasnt "$tmp/release" 'rerunning each alone' 'nothing is run again for it'
+rm -f "$proven"/native-*
+# the whole run is killed (137) after an earlier program's flake: the programs after it never ran, and nothing names them
+: > "$CALLS"
+if FAKE_NATIVE_FAIL=battle_sync_drive FAKE_FLAKE=1 FAKE_KILL_RUNNER=save_borrow release 903 crash; then fail 'a native run killed after a flake passes'; fi
+same "$(grep -E '^native test (battle_sync_drive|save_borrow)' "$CALLS" | paste -sd,)" 'native test battle_sync_drive,native test save_borrow' 'the flake comes before the kill'
+has "$tmp/release" 'FAIL native test \(no failed test accounts for: the run ended with exit status 137\)' 'the exit status is named'
+[[ ! -e $main/.scratch/release-903.ok ]] || fail 'a release with a killed native run left .ok'
 hasnt "$tmp/release" 'rerunning each alone' 'nothing is run again for it'
 rm -f "$proven"/native-*
 if FAKE_DOC_FAIL=1 FAKE_NATIVE_FAIL=save_borrow FAKE_FLAKE=1 release 903 crash; then fail 'failed doc tests beside a flake pass'; fi
