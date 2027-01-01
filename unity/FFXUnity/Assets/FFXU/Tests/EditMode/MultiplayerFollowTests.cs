@@ -24,7 +24,7 @@ namespace FFXU.Tests
         }
 
         [TearDown]
-        public void RemoveFolder() { MultiplayerModLoads.Unload(); _api = null; if (Directory.Exists(_dir)) Directory.Delete(_dir, true); }
+        public void RemoveFolder() { try { MultiplayerModLoads.Unload(); } finally { _api = null; if (Directory.Exists(_dir)) Directory.Delete(_dir, true); } }
 
         private static string Bundled => Path.Combine(Application.streamingAssetsPath, "mods");
         /// <summary>Another mod API for the mod than its own, for a test of an FFXU that lacks a call.</summary>

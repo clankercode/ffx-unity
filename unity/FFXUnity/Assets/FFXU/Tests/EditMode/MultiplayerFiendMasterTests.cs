@@ -32,9 +32,12 @@ namespace FFXU.Tests
         [TearDown]
         public void RemoveFolder()
         {
-            MultiplayerModLoads.Unload();
-            RemoteFigures.ResetForTest();
-            if (Directory.Exists(_dir)) Directory.Delete(_dir, true);
+            try { MultiplayerModLoads.Unload(); }
+            finally
+            {
+                RemoteFigures.ResetForTest();
+                if (Directory.Exists(_dir)) Directory.Delete(_dir, true);
+            }
         }
 
         /// <summary>The mod's libraries in a mod's sandbox, for a test to call into.</summary>

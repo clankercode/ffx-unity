@@ -30,8 +30,11 @@ namespace FFXU.Tests
         [TearDown]
         public void RemoveFolder()
         {
-            MultiplayerModLoads.Unload();
-            if (Directory.Exists(_dir)) Directory.Delete(_dir, true);
+            try { MultiplayerModLoads.Unload(); }
+            finally
+            {
+                if (Directory.Exists(_dir)) Directory.Delete(_dir, true);
+            }
         }
 
         private static string Bundled => Path.Combine(Application.streamingAssetsPath, "mods");

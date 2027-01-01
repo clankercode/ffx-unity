@@ -27,7 +27,7 @@ namespace FFXU.Tests
         }
 
         [TearDown]
-        public void RemoveFolder() { MultiplayerModLoads.Unload(); if (Directory.Exists(_dir)) Directory.Delete(_dir, true); }
+        public void RemoveFolder() { try { MultiplayerModLoads.Unload(); } finally { if (Directory.Exists(_dir)) Directory.Delete(_dir, true); } }
 
         /// <summary>This player's FFXU shares Overdrives, and the player plays each of theirs for some frames.</summary>
         internal static void Scores(Player p, int frames = 5)

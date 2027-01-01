@@ -39,13 +39,14 @@ namespace FFXU.Tests
         [TearDown]
         public void RemoveFolder()
         {
-            MultiplayerModLoads.Unload();
-            FieldFloor.ForTest = null;
-            RemoteFigures.ResetForTest();
-            if (Directory.Exists(_dir)) Directory.Delete(_dir, true);
+            try { MultiplayerModLoads.Unload(); }
+            finally
+            {
+                FieldFloor.ForTest = null;
+                RemoteFigures.ResetForTest();
+                if (Directory.Exists(_dir)) Directory.Delete(_dir, true);
+            }
         }
-
-        private static string Bundled => Path.Combine(Application.streamingAssetsPath, "mods");
 
         // ---- the game, made up ---------------------------------------------------------------------------------------------
 

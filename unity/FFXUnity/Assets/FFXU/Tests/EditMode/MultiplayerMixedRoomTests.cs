@@ -33,9 +33,12 @@ namespace FFXU.Tests
         [TearDown]
         public void RemoveFolder()
         {
-            MultiplayerModLoads.Unload();
-            RemoteFigures.ResetForTest();
-            if (Directory.Exists(_dir)) Directory.Delete(_dir, true);
+            try { MultiplayerModLoads.Unload(); }
+            finally
+            {
+                RemoteFigures.ResetForTest();
+                if (Directory.Exists(_dir)) Directory.Delete(_dir, true);
+            }
         }
 
         /// <summary>A room of players whose games share Overdrives, as every desktop and web game does; <paramref name="others"/> play those.</summary>

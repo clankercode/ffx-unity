@@ -31,9 +31,12 @@ namespace FFXU.Tests
         [TearDown]
         public void RemoveFolder()
         {
-            MultiplayerModLoads.Unload();
-            RemoteFigures.ResetForTest();
-            if (Directory.Exists(_dir)) Directory.Delete(_dir, true);
+            try { MultiplayerModLoads.Unload(); }
+            finally
+            {
+                RemoteFigures.ResetForTest();
+                if (Directory.Exists(_dir)) Directory.Delete(_dir, true);
+            }
         }
 
         private static string Bundled => Path.Combine(Application.streamingAssetsPath, "mods");
@@ -761,7 +764,7 @@ namespace FFXU.Tests
             long steps = host.Find(Id).Budget.Steps;
             host.UnloadAll();
             TestContext.Out.WriteLine($"the mod loads in {steps} steps");
-            Assert.That(steps, Is.LessThan(ModBudget.FreeSteps * 9 / 10));
+            Assert.That(steps, Is.GreaterThan(5000).And.LessThan(ModBudget.FreeSteps * 9 / 10), "under 5,000 it is not the real mod that was loaded");
         }
 
         /// <summary>Blocks as many names as the list takes less <paramref name="room"/>, without a word in a scope.</summary>
@@ -797,7 +800,7 @@ namespace FFXU.Tests
                 p.Frames(5);
                 Assert.That(p.MostSteps, Is.LessThan(ModBudget.FreeSteps * 9 / 10));
             }
-            Assert.That(steps, Is.LessThan(ModBudget.FreeSteps * 9 / 10));
+            Assert.That(steps, Is.GreaterThan(5000).And.LessThan(ModBudget.FreeSteps * 9 / 10), "under 5,000 it is not the real mod that was loaded");
         }
 
         [Test]

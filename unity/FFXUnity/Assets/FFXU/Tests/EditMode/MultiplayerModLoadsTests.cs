@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.ExceptionServices;
 using FFXU.Modding;
 using MoonSharp.Interpreter;
 using MoonSharp.Interpreter.Debugging;
@@ -26,11 +27,11 @@ namespace FFXU.Tests
         private sealed class Chunk { public IList Code; public SourceCode Source; }
 
         private const BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;
-        private static readonly FieldInfo ByteCode = typeof(Script).GetField("m_ByteCode", Private), Sources = typeof(Script).GetField("m_Sources", Private);
-        private static readonly FieldInfo Code = ByteCode.FieldType.GetField("Code");
-        private static readonly MethodInfo Range = Code.FieldType.GetMethod("GetRange"), Append = Code.FieldType.GetMethod("AddRange");
-        private static readonly MethodInfo Owner = typeof(SourceCode).GetProperty(nameof(SourceCode.OwnerScript)).GetSetMethod(true);
-        private static readonly MethodInfo MakeClosure = typeof(Script).GetMethod("MakeClosure", Private);
+        private static readonly FieldInfo ByteCode = Field(typeof(Script), "m_ByteCode", Private), Sources = Field(typeof(Script), "m_Sources", Private);
+        private static readonly FieldInfo Code = Field(ByteCode.FieldType, "Code", BindingFlags.Instance | BindingFlags.Public);
+        private static readonly MethodInfo Range = Method(Code.FieldType, "GetRange"), Append = Method(Code.FieldType, "AddRange");
+        private static readonly MethodInfo Owner = Method(typeof(SourceCode), "set_" + nameof(SourceCode.OwnerScript), BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+        private static readonly MethodInfo MakeClosure = Method(typeof(Script), "MakeClosure", Private);
         // (jumps are absolute and lines name their source by its number, so a chunk fits only where it was compiled for)
         private static readonly Dictionary<(string Name, string Source, int At, int Index), Chunk> Compiled = new Dictionary<(string, string, int, int), Chunk>();
         /// <summary>A main.lua shorter than this is a test's own few lines: compiled each time, and not kept.</summary>
@@ -39,12 +40,27 @@ namespace FFXU.Tests
         private static string _main, _manifest;
         private static readonly List<ModHost> Loaded = new List<ModHost>();
 
+        private static FieldInfo Field(Type type, string name, BindingFlags flags) => type.GetField(name, flags) ?? throw Gone(type, name, "field");
+        private static MethodInfo Method(Type type, string name, BindingFlags flags = BindingFlags.Instance | BindingFlags.Public) => type.GetMethod(name, flags) ?? throw Gone(type, name, "method");
+        private static Exception Gone(Type type, string name, string kind) =>
+            new InvalidOperationException($"MultiplayerModLoads shares compiled Lua through the {kind} {type.FullName}.{name}, which is gone: MoonSharp changed, so change MultiplayerModLoads with it.");
+
         /// <summary>After each test: its hosts let go of what they hold. A host whose mod put a marker on the map is in the map's
-        /// own list until then, and stayed in memory with all of its Lua for the rest of the run.</summary>
+        /// own list until then, and stayed in memory with all of its Lua for the rest of the run. One that throws does not keep the
+        /// others: all are let go, then the first error is thrown.</summary>
         internal static void Unload()
         {
-            foreach (var host in Loaded) { host.StoreFolder = null; host.UnloadAll(); }
-            Loaded.Clear();
+            ExceptionDispatchInfo first = null;
+            try
+            {
+                foreach (var host in Loaded)
+                {
+                    try { host.StoreFolder = null; host.UnloadAll(); }
+                    catch (Exception e) { first ??= ExceptionDispatchInfo.Capture(e); }
+                }
+            }
+            finally { Loaded.Clear(); }
+            first?.Throw();
         }
 
         private static string Mod => Path.Combine(Application.streamingAssetsPath, "mods", Id);
@@ -54,10 +70,11 @@ namespace FFXU.Tests
         private static (string Name, string Source)[] Libraries => _libraries ??= Directory.GetFiles(Path.Combine(Mod, "lib"), "*.lua")
             .OrderBy(file => file, StringComparer.Ordinal).Select(file => ("lib." + Path.GetFileNameWithoutExtension(file), File.ReadAllText(file))).ToArray();
 
-        /// <summary>The mod in <paramref name="host"/>, with <paramref name="main"/> in place of its main.lua and another manifest, when they are given.</summary>
+        /// <summary>The mod in <paramref name="host"/>, with <paramref name="main"/> in place of its main.lua and another manifest, when they are given.
+        /// Its stand-in folder is not "mods": a test that then loads the real mod over <paramref name="dir"/>/mods would get the stand-in.</summary>
         internal static ModHost.Mod Load(ModHost host, string dir, string main = null, string manifest = null)
         {
-            string mods = Path.Combine(dir, "mods"), folder = Path.Combine(mods, Id);
+            string mods = Path.Combine(dir, "shared-mods"), folder = Path.Combine(mods, Id);
             Directory.CreateDirectory(folder);
             File.WriteAllText(Path.Combine(folder, ModManifest.FileName), manifest ?? Manifest);
             File.WriteAllText(Path.Combine(folder, "main.lua"), "-- (MultiplayerModLoads runs it)");
@@ -120,7 +137,7 @@ namespace FFXU.Tests
         }
 
         [TearDown]
-        public void RemoveFolder() { MultiplayerModLoads.Unload(); if (Directory.Exists(_dir)) Directory.Delete(_dir, true); }
+        public void RemoveFolder() { try { MultiplayerModLoads.Unload(); } finally { if (Directory.Exists(_dir)) Directory.Delete(_dir, true); } }
 
         private static ModHost Host() => new ModHost(new ModNetServices(), new ModState { Map = 7, Update = 1 }, id => id == MultiplayerModLoads.Id, () => 0) { MonotonicMs = () => 1000 };
 

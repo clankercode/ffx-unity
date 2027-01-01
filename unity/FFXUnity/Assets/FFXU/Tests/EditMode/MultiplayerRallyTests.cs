@@ -25,7 +25,7 @@ namespace FFXU.Tests
         }
 
         [TearDown]
-        public void RemoveFolder() { MultiplayerModLoads.Unload(); if (Directory.Exists(_dir)) Directory.Delete(_dir, true); }
+        public void RemoveFolder() { try { MultiplayerModLoads.Unload(); } finally { if (Directory.Exists(_dir)) Directory.Delete(_dir, true); } }
 
         /// <summary>The mod's own folder with <paramref name="main"/> in place of its main.lua, loaded.</summary>
         private static ModHost Load(string dir, string main)

@@ -19,7 +19,7 @@ namespace FFXU.Tests
         [SetUp]
         public void MakeFolder() => _dir = Path.Combine(Path.GetTempPath(), "ffxu-mp-integration-" + Guid.NewGuid().ToString("N"));
         [TearDown]
-        public void RemoveFolder() { MultiplayerModLoads.Unload(); if (Directory.Exists(_dir)) Directory.Delete(_dir, true); }
+        public void RemoveFolder() { try { MultiplayerModLoads.Unload(); } finally { if (Directory.Exists(_dir)) Directory.Delete(_dir, true); } }
 
         private static string Bundled => Path.Combine(Application.streamingAssetsPath, "mods");
 
@@ -177,7 +177,7 @@ function said() local s = table.concat(asked, ' ') asked = {} return s end
             long steps = host.Find(Id).Budget.Steps;
             host.UnloadAll();
             TestContext.Out.WriteLine($"the mod loads in {steps} steps");
-            Assert.That(steps, Is.LessThan(ModBudget.FreeSteps * 9 / 10));
+            Assert.That(steps, Is.GreaterThan(5000).And.LessThan(ModBudget.FreeSteps * 9 / 10), "under 5,000 it is not the real mod that was loaded");
         }
     }
 }
