@@ -158,15 +158,23 @@ grep -qF 'did not end within 3s' "$tmp/t5.out" || fail 'the hung editor was not 
 grep -q 'result="Passed"' "$(sed -n 's/^EditMode results: //p' "$tmp/t5.out")" || fail 'the complete results were not judged'
 ok 'time limit: an editor that hung after it wrote complete, passing results is a pass (judged by the file)'
 
+session_has_no_editor() { ! ps -o args= -s "$1" 2>/dev/null | grep -qF -- '--output'; }
 # The same class here. A local editor that wrote its results and did not exit held this checkout's editor lock for
 # good on 2026-12-20 (12 minutes, ended by hand): its watchdog looked for a process named Unity, and the editor
 # started through the CLI is not named so. It is found by its command line now, whatever its name.
 start "$tmp/t6.out" 'export FAKE_UNITY_HANG=1 FFXU_UNITY_EXIT_GRACE=0; main test EditMode QuitCodes' local; t6=$caller_pid
-wait_for 25 grep -qF 'has not exited after 0s; ending it' "$tmp/t6.out" || fail 'a local editor that hung after its results was not ended'
+wait_for 90 grep -qF 'has not exited after 0s; ending it' "$tmp/t6.out" || fail 'a local editor that hung after its results was not ended'
 end_recorded   # the fake editor's helper, started before the editor was ended
 finish "$t6"; (( rc == 0 )) || fail "a local editor that hung after writing its results came home as $rc"
 grep -q 'result="Passed"' "$(sed -n 's/^EditMode results: //p' "$tmp/t6.out")" || fail 'the complete results were not judged (local)'
 ok 'local hang: an editor that wrote its results and did not exit is ended by its command line (judged by the file)'
+# One that TERM does not end is killed, which looks like the kernel's own kill (exit 137, no pass): this one is ours.
+start "$tmp/t7.out" 'export FAKE_UNITY_HANG=1 FAKE_UNITY_IGNORE_TERM=1 FFXU_UNITY_EXIT_GRACE=0; main test EditMode QuitCodes' local; t7=$caller_pid
+wait_for 90 grep -qF 'has not exited after 0s; ending it' "$tmp/t7.out" || fail 'a local editor that hung and ignores TERM was not ended'
+wait_for 90 session_has_no_editor "$t7"   # two looks through /proc and a pause: 24 s at a load of 30
+end_recorded
+finish "$t7"; (( rc == 0 )) || fail "a local editor that the watchdog had to kill came home as $rc: $(tail -n 5 "$tmp/t7.out")"
+ok 'local hang: one that ignores TERM is killed, and its complete results are still judged by the file'
 
 # --- 4. The private display ---------------------------------------------------------------------------------------
 : > "$SIM_XVFB"; : > "$SIM_DISPLAY"

@@ -17,7 +17,7 @@ setup_repo() {
     local base=$1
     local main=$base/main progress=$base/progress
     mkdir -p "$main/tools" "$main/docs/lanes" "$main/.scratch" "$progress"
-    cp "$repo/tools/release.sh" "$repo/tools/shared.sh" "$main/tools/"
+    cp "$repo/tools/release.sh" "$repo/tools/shared.sh" "$repo/tools/mem-guard.sh" "$main/tools/"
     printf '1. **First open check**\n\n## Done\n' > "$main/docs/lanes/OWNER-CHECKS.md"
     git -C "$main" init -q -b ffxu-dev
     git -C "$main" add tools docs

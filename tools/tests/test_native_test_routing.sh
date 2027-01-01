@@ -8,6 +8,7 @@ repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 
+export FFXU_MIN_AVAIL_MB=0   # stubs need no memory: never wait for this machine's
 fake="$tmp/repo"
 bin="$tmp/bin"
 game="$tmp/game"
@@ -35,7 +36,7 @@ mkdir -p \
 : > "$fake/native/ffx-state-cs/tests/state_gen.rs"
 : > "$fake/native/ffxu-cli/tests/cli_only.rs"
 
-cp "$repo/tools/native.sh" "$fake/tools/native.sh"
+cp "$repo/tools/native.sh" "$repo/tools/mem-guard.sh" "$fake/tools/"
 chmod +x "$fake/tools/native.sh"
 cp "$repo/native/test_runner.py" "$fake/native/test_runner.py"
 
@@ -355,7 +356,7 @@ FFX_GAME_DIR="" STUB_FIND_GAME="$game" STUB_WRITE_SKIPS="t::trap\n" STUB_CARGO_E
 [[ ! -e "$(cat "$STUB_SKIPS_PATH")" ]] || { echo "case 10: EXIT trap did not clean up skips file"; exit 1; }
 
 # 11. clippy lints the same default crates (--all-targets -- -D warnings) in one call under the build lock.
-cp "$repo/tools/native.sh" "$fake/tools/native.sh"
+cp "$repo/tools/native.sh" "$repo/tools/mem-guard.sh" "$fake/tools/"
 chmod +x "$fake/tools/native.sh"
 STUB_CARGO_EXIT=0 run_native clippy
 [[ $status -eq 0 ]] || { echo "case 11: status=$status err=$err"; exit 1; }

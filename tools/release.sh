@@ -4,20 +4,20 @@
 #   tools/release.sh [--dry-run] [--full] NNN SLUG   build and check this checkout's HEAD
 #   tools/release.sh --publish [--dry-run] NNN SLUG  copy the checked build to the progress folder
 #
-# The build: native (Linux build, install, clippy, tests), the EditMode tests and the Linux player from HEAD
-# (FFXU_UNITY_SOURCE=head), then the smoke checks on the test boxes through tools/xleft.sh.
-# What is already proven is reused (--full runs everything), keyed by content (tools/shared.sh):
-# - native: skipped when a passing native build of the same sources (native/, the carried patches, the ffx-rust pin,
-#   the native tools) is stamped and the installed plug-in is the one it built; built and installed again (no clippy
-#   or tests) when only the plug-in differs.
-# - EditMode: skipped when tools/unity.sh test passed on the same Unity project tree with the same plug-in.
-# - The player build and the smoke checks always run. (No separate compile check: EditMode or the player build
-#   compiles every assembly.) A check fails when its player log has an exception or error repeated more than 10
-#   times (tools/log-scan.py, lane B130), even if the self-test passed. Each step is logged in
-# .scratch/release-NNN.log ("== HH:MM:SS step"), and a table of step times ends it. The player is built into
-# .build/release-NNN/linux64; the commit goes to .scratch/release-NNN-commit, and a passing build leaves
-# .scratch/release-NNN.ok, which --publish requires. Each smoke check's output and player log are kept in
-# .scratch/release-NNN/.
+# The build comes first, so that it can be played while the tests run:
+#   1. native (Linux build and install; skipped when the installed plug-in is already these sources' build) and the
+#      Linux player from HEAD (FFXU_UNITY_SOURCE=head), into .build/release-NNN/linux64;
+#   2. an early copy, PROGRESS/preview-NNN-SLUG/ (linux64/, ffx.sh and a README that says it is not verified). Its path
+#      is printed as "PLAYABLE NOW". It is no published build: nothing counts it as build NNN, and --publish removes it;
+#   3. the tests, in buckets: clippy, EditMode core and cloth, the native tests, EditMode multiplayer;
+#   4. the smoke checks on the test boxes through tools/xleft.sh.
+# A bucket that already passed on the same file contents, in any checkout, is not run again (tools/test-buckets.py;
+# docs/dev-tools.md, "Test buckets"). --full (or --no-cache) builds and runs everything whatever is proven. The player
+# build and the smoke checks always run. A check fails when its player log has an exception or error repeated more than
+# 10 times (tools/log-scan.py, lane B130), even if the self-test passed. Each step is logged in
+# .scratch/release-NNN.log ("== HH:MM:SS step"), and a table of step times ends it. The commit goes to
+# .scratch/release-NNN-commit, and a passing build leaves .scratch/release-NNN.ok, which --publish requires. Each smoke
+# check's output and player log are kept in .scratch/release-NNN/.
 #
 # --publish writes PROGRESS/NNN-SLUG/ (PROGRESS: FFXU_PROGRESS_ROOT, default /data/progress/ffxu):
 #   README.md   .scratch/release-NNN-README.md (the lead's text) with COMMIT, CHECKED_BLOCK (from
@@ -27,9 +27,11 @@
 #   ffx.sh      the newest previous build's launcher in PROGRESS (or FFXU_RELEASE_FFX_SH)
 #   linux64/    the player, without *_BurstDebugInformation_DoNotShip and .scratch (unchanged files reflinked from
 #               the newest previous build in PROGRESS when the filesystem supports FICLONE)
+# and then removes the early copies of this and earlier numbers, except one that is being played.
 #
 # Environment: FFXU_RELEASE_BOX_DIR is the run folder on the boxes (default /data/shared/ffxu-runs/release-NNN).
 #   FFXU_RELEASE_SKIP=name[,name] leaves checks out (an owner-accepted break for one build); logged and listed.
+#   FFXU_MIN_AVAIL_MB, FFXU_UNITY_TEST_MEM_MAX, ...: the memory limits (tools/mem-guard.sh).
 #   FFXU_UNITY_HOST (lane B556) runs the EditMode tests and the Linux player build on that editor host (x-left)
 #     instead of here; the env var is passed through to tools/unity.sh, which does the rest. Native stays here.
 set -euo pipefail
@@ -37,6 +39,8 @@ root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 FFXU_LOCK_COMMAND="$0 $*"
 # shellcheck source=tools/shared.sh
 . "$root/tools/shared.sh"
+# shellcheck source=tools/mem-guard.sh
+. "$root/tools/mem-guard.sh"
 usage() { sed -n '2,/^set -/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//' >&2; exit 2; }
 
 mode=build dry=0 full=0
@@ -45,7 +49,7 @@ while [[ $# -gt 0 ]]; do
     case $1 in
         --publish) mode=publish ;;
         --dry-run) dry=1 ;;
-        --full) full=1 ;;
+        --full|--no-cache) full=1 ;;
         -h|--help) usage ;;
         --*) printf 'Unknown option: %s\n' "$1" >&2; usage ;;
         *) args+=("$1") ;;
@@ -63,41 +67,40 @@ log=$scratch/release-$n.log
 keep=$scratch/release-$n                      # each smoke check's output and player log
 player=$root/.build/release-$n
 box=${FFXU_RELEASE_BOX_DIR:-/data/shared/ffxu-runs/release-$n}
-progress=${FFXU_PROGRESS_ROOT:-/data/progress/ffxu}
+progress=$(realpath -m -- "${FFXU_PROGRESS_ROOT:-/data/progress/ffxu}")   # /proc names resolved paths, and find follows no link
 dest=$progress/$n-$slug
 
-# ---------------------------------------------------------------------------------------------------------- publish
-if [[ $mode == publish ]]; then
-    commit=$(cat "$scratch/release-$n-commit" 2>/dev/null || true)
-    ok=$(cat "$scratch/release-$n.ok" 2>/dev/null || true)
-    ffx_sh=${FFXU_RELEASE_FFX_SH:-}
-    if [[ -z $ffx_sh ]]; then
-        ffx_sh=$(find "$progress" -mindepth 2 -maxdepth 2 -name ffx.sh -not -path "$dest/*" -not -path "$progress/.*" 2>/dev/null | sort | tail -1)
-    fi
-    prev_linux64=$(find "$progress" -mindepth 2 -maxdepth 2 -type d -name linux64 -path "$progress/[0-9][0-9][0-9]-*/*" -not -path "$dest/*" 2>/dev/null | sort | tail -1 || true)
-    missing=()
-    [[ -n $commit ]] || missing+=("$scratch/release-$n-commit (run the build first)")
-    [[ -n $ok && $ok == "$commit" ]] || missing+=("$scratch/release-$n.ok for commit ${commit:-?} (the build didn't pass)")
-    [[ -x $player/linux64/FFXUnity.x86_64 ]] || missing+=("$player/linux64/FFXUnity.x86_64")
-    for f in "$scratch/release-$n-README.md" "$scratch/release-$n-checked.md" "$scratch/progress-CHANGES.md"; do
-        [[ -f $f ]] || missing+=("$f")
+# Published builds are PROGRESS/NNN-SLUG and nothing else: an early copy (preview-NNN-SLUG) sorts after them and has an
+# ffx.sh and a linux64 too, so every search here names the three digits.
+newest_published() {   # <f|d> <name>: that file or folder in the newest numbered build, leaving out this build's own
+    find "$progress" -mindepth 2 -maxdepth 2 -type "$1" -name "$2" -path "$progress/[0-9][0-9][0-9]-*/*" \
+        -not -path "$dest/*" 2>/dev/null | sort | tail -1 || true
+}
+launcher() { if [[ -n ${FFXU_RELEASE_FFX_SH:-} ]]; then printf '%s\n' "$FFXU_RELEASE_FFX_SH"; else newest_published f ffx.sh; fi; }
+in_use() {   # <folder>: whether a running process has its program or its working folder in it
+    local at dir
+    dir=$(realpath -m -- "$1") || return 0   # not to be resolved: leave it alone
+    # one find for all of them: a readlink each took 14 s here, and one readlink for all stops at the first it can't read
+    while IFS= read -r at; do
+        if [[ $at == "$dir" || $at == "$dir"/* ]]; then return 0; fi
+    done < <(find /proc/[0-9]*/exe /proc/[0-9]*/cwd -maxdepth 0 -printf '%l\n' 2>/dev/null || true)
+    return 1
+}
+# the early copies that publishing this build makes out of date: its own and those of earlier numbers
+old_previews() {
+    local d m
+    for d in "$progress"/preview-[0-9][0-9][0-9]-*/; do
+        [[ -d $d ]] || continue
+        d=${d%/} m=${d##*/preview-}; m=${m%%-*}
+        if (( 10#$m <= 10#$n )); then printf '%s\n' "$d"; fi
     done
-    [[ -n $ffx_sh && -f $ffx_sh ]] || missing+=("ffx.sh (no earlier build in $progress has one; set FFXU_RELEASE_FFX_SH)")
-    [[ -e $dest ]] && missing+=("$dest must not exist yet")
-    if [[ $dry == 1 ]]; then
-        printf 'publish %s from commit %s\n  to      %s\n  player  %s/linux64 (no *DoNotShip, no .scratch)\n  reflink %s\n  ffx.sh  %s\n' \
-            "$n-$slug" "${commit:-?}" "$dest" "$player" "${prev_linux64:-(none)}" "${ffx_sh:-?}"
-        for m in "${missing[@]}"; do printf '  missing: %s\n' "$m"; done
-        exit 0
-    fi
-    if [[ ${#missing[@]} -gt 0 ]]; then
-        for m in "${missing[@]}"; do printf 'publish: missing %s\n' "$m" >&2; done
-        exit 1
-    fi
-    # built in a hidden staging folder and renamed when complete: a failed publish leaves no half-made build behind
-    final=$dest dest=$progress/.$n-$slug.partial
-    rm -rf -- "$dest"; mkdir -p "$dest"
-    python3 -I - "$player/linux64" "$dest/linux64" "$prev_linux64" <<'PY'
+    return 0
+}
+
+# A player folder without *_BurstDebugInformation_DoNotShip and .scratch; files that an earlier build has too are
+# reflinked from it, the others from the source (copied where the filesystem has no reflinks).
+copy_player() {   # <from> <to> <an earlier build's linux64, or empty>
+    python3 -I - "$1" "$2" "$3" <<'PY'
 import errno, fcntl, fnmatch, os, shutil, stat, sys
 
 FICLONE = 0x40049409  # _IOW(0x94, 9, int) from <linux/fs.h>
@@ -206,6 +209,38 @@ if counts['copy']:
     parts.append(f"{counts['copy']} copied ({sizes['copy']/1048576:.1f} MiB)")
 print(f"linux64: {sum(counts.values())} files — {', '.join(parts) or 'empty'}")
 PY
+}
+
+# ---------------------------------------------------------------------------------------------------------- publish
+if [[ $mode == publish ]]; then
+    commit=$(cat "$scratch/release-$n-commit" 2>/dev/null || true)
+    ok=$(cat "$scratch/release-$n.ok" 2>/dev/null || true)
+    ffx_sh=$(launcher)
+    prev_linux64=$(newest_published d linux64)
+    missing=()
+    [[ -n $commit ]] || missing+=("$scratch/release-$n-commit (run the build first)")
+    [[ -n $ok && $ok == "$commit" ]] || missing+=("$scratch/release-$n.ok for commit ${commit:-?} (the build didn't pass)")
+    [[ -x $player/linux64/FFXUnity.x86_64 ]] || missing+=("$player/linux64/FFXUnity.x86_64")
+    for f in "$scratch/release-$n-README.md" "$scratch/release-$n-checked.md" "$scratch/progress-CHANGES.md"; do
+        [[ -f $f ]] || missing+=("$f")
+    done
+    [[ -n $ffx_sh && -f $ffx_sh ]] || missing+=("ffx.sh (no earlier build in $progress has one; set FFXU_RELEASE_FFX_SH)")
+    [[ -e $dest ]] && missing+=("$dest must not exist yet")
+    if [[ $dry == 1 ]]; then
+        printf 'publish %s from commit %s\n  to      %s\n  player  %s/linux64 (no *DoNotShip, no .scratch)\n  reflink %s\n  ffx.sh  %s\n' \
+            "$n-$slug" "${commit:-?}" "$dest" "$player" "${prev_linux64:-(none)}" "${ffx_sh:-?}"
+        old_previews | sed 's/^/  remove  /'
+        for m in "${missing[@]}"; do printf '  missing: %s\n' "$m"; done
+        exit 0
+    fi
+    if [[ ${#missing[@]} -gt 0 ]]; then
+        for m in "${missing[@]}"; do printf 'publish: missing %s\n' "$m" >&2; done
+        exit 1
+    fi
+    # built in a hidden staging folder and renamed when complete: a failed publish leaves no half-made build behind
+    final=$dest dest=$progress/.$n-$slug.partial
+    rm -rf -- "$dest"; mkdir -p "$dest"
+    copy_player "$player/linux64" "$dest/linux64" "$prev_linux64"
     cp --reflink=auto -- "$ffx_sh" "$dest/ffx.sh"
     python3 -I - "$n" "$commit" "$dest" "$scratch" <<'PY'
 import pathlib, re, subprocess, sys
@@ -230,6 +265,14 @@ PY
         printf 'publish: %s has DoNotShip or .scratch files\n' "$dest" >&2; exit 1
     fi
     mv -T -- "$dest" "$final"
+    while IFS= read -r d; do
+        [[ -n $d ]] || continue
+        if in_use "$d"; then
+            printf 'publish: %s is being played: kept (the next publish removes it)\n' "$d"
+        else
+            rm -rf -- "$d"; printf 'publish: removed the early copy %s\n' "$d"
+        fi
+    done <<< "$(old_previews)"
     ls -la "$final"; du -sh "$final"
     exit 0
 fi
@@ -285,53 +328,46 @@ if [[ -n ${FFXU_RELEASE_SKIP:-} ]]; then
     done
 fi
 
-# what can be reused: native_plan is run, install or skip; editmode_plan is run or skip
-native_plan=run editmode_plan=run why_native="" why_editmode=""
-nkey=$(native_key)
-if [[ $full == 1 ]]; then
-    why_native="--full" why_editmode="--full"
-elif [[ -f $proven/native-$nkey ]]; then
-    read -r ncommit nsha _ < "$proven/native-$nkey"
-    if [[ $(plugin_sha) == "$nsha" ]]; then
-        native_plan=skip why_native="native unchanged since $ncommit (the installed plug-in is its build)"
-    else
-        native_plan=install why_native="native unchanged since $ncommit, but the installed plug-in isn't its build: build and install, no clippy or tests"
-    fi
-else
-    why_native="native changed (no passing build of key $nkey)"
-fi
-# EditMode's key includes the plug-in, so it is known now only when native is skipped; otherwise decided after install
-editmode_decide() {
-    local stamp
-    [[ $full == 1 ]] && return 0
-    stamp=$proven/editmode-$(editmode_key)
-    if [[ -f $stamp ]]; then
-        editmode_plan=skip why_editmode="EditMode passed on these sources: $(cut -d' ' -f1,3- "$stamp")"
-    else
-        editmode_plan=run why_editmode="no passing EditMode run on these sources and plug-in"
-    fi
+# What is proven already, by content (tools/test-buckets.py): a bucket that passed on HEAD's contents is not run again.
+buckets_where=()   # an editor on another host is given none of this machine's variables (FFX_GAME_DIR): keys of its own
+if [[ -n ${FFXU_UNITY_HOST:-} ]]; then buckets_where=(--remote); fi
+buckets() {
+    python3 -I tools/test-buckets.py --proven "$proven" --project head --above head --plugin-as-built "${buckets_where[@]}" "$@"
 }
+native_run=() editmode_run=() plan=()
+read_plan() {   # <suite>: fills ${suite}_run and adds to the plan's lines
+    local out name state text
+    local -n run=$1_run
+    out=$(buckets status "$1") || { printf 'release: tools/test-buckets.py could not read the %s buckets\n' "$1" >&2; exit 1; }
+    while read -r name state text; do
+        if [[ $full == 1 ]]; then state=run text="--full"; fi
+        if [[ $state == run ]]; then run+=("$name"); fi
+        plan+=("$(printf '%-6s %-28s %s' "$state" "$1 $name" "$text")")
+    done <<< "$out"
+}
+read_plan native
+read_plan editmode
+plugin_plan=build why_plugin="the installed plug-in isn't a recorded build of these sources"
+if [[ $full == 1 ]]; then
+    why_plugin="--full"
+elif buckets plugin-current; then
+    plugin_plan=skip why_plugin="the installed plug-in is these sources' build"
+fi
+has() { local w=$1 x; shift; for x in "$@"; do if [[ $x == "$w" ]]; then return 0; fi; done; return 1; }
 
-# a native build must build HEAD's sources (a skip reuses the plug-in the stamp names, whatever the working tree holds)
+# a native build or test uses the working tree: it must be HEAD's (a skip reuses what the stamps name, whatever the tree holds)
 dirty=$(native_dirty)
-if [[ $native_plan != skip && -n $dirty ]]; then
-    printf 'release: native would be built, but its inputs differ from HEAD (commit or revert them first):\n%s\n' "$dirty" >&2
+if [[ -n $dirty && ( $plugin_plan != skip || ${#native_run[@]} -gt 0 ) ]]; then
+    printf 'release: native would be built or tested, but its inputs differ from HEAD (commit or revert them first):\n%s\n' "$dirty" >&2
     [[ $dry == 1 ]] || exit 1
 fi
 if [[ $dry == 1 ]]; then
     printf 'release %s-%s from %s (HEAD %s)\n' "$n" "$slug" "$root" "$commit"
-    case $native_plan in
-        run) printf '  native:   build linux, install, clippy, tests (%s)\n' "$why_native" ;;
-        install) printf '  native:   build linux, install (%s)\n' "$why_native" ;;
-        skip) printf '  native:   skip (%s)\n' "$why_native" ;;
-    esac
-    if [[ $native_plan == skip ]]; then editmode_decide; fi
-    if [[ $native_plan != skip && $full == 0 ]]; then
-        printf '  EditMode: decided after the plug-in is installed (now: '; editmode_decide; printf '%s)\n' "$editmode_plan"
-    else
-        printf '  EditMode: %s (%s)\n' "$editmode_plan" "$why_editmode"
-    fi
+    printf '  native:   %s (%s)\n' "$plugin_plan" "$why_plugin"
     printf '  player:   %s/linux64 (FFXU_UNITY_SOURCE=head)\n' "$player"
+    printf '  early copy, playable before the tests: %s/preview-%s-%s\n' "$progress" "$n" "$slug"
+    printf '  then the tests:\n'
+    printf '    %s\n' "${plan[@]}"
     [[ -n ${FFXU_UNITY_HOST:-} ]] && printf '  editor:   remote host %s (FFXU_UNITY_HOST; EditMode and linux64 there, player fetched home)\n' "$FFXU_UNITY_HOST"
     for c in "${checks[@]}"; do
         IFS='|' read -r name host pargs <<<"$c"
@@ -356,9 +392,47 @@ summary() {
     printf '== step times\n' | tee -a "$log"
     printf '   %s\n' "${times[@]}" | tee -a "$log"
 }
-fail() { step "FAIL $*"; summary; exit 1; }
-# the machine is shared: start a heavy step only with 8 GB available
-waitmem() { while [[ $(free -g | awk '/^Mem:/{print $7}') -lt 8 ]]; do sleep 30; done; }
+fail() { step "FAIL $*"; preview_note "FAILED: $*"; summary; exit 1; }
+# the machine is shared: each heavy step waits for free memory (tools/mem-guard.sh), and says so here as well as in the log
+waitmem() { mem_wait "$tname" 2>&1 | tee -a "$log"; }
+
+# The early copy. It never stands in the release's way: where it can't be made, the release says so and goes on.
+preview="" preview_open=0
+preview_note() {   # <what is known of this build>
+    [[ -n $preview && -d $preview ]] || return 0
+    preview_open=0
+    {
+        printf '# Preview of build %s (%s): NOT a published build\n\n' "$n" "$slug"
+        printf 'Commit %s. Start it from this folder: ./ffx.sh\n\nState at %s: %s\n' "$commit" "$(date '+%F %H:%M')" "$1"
+        printf '\nThe checked build will be %s. Publishing it removes this folder.\n' "$dest"
+    } > "$preview/README.md" || true
+}
+make_preview() {
+    local name=preview-$n-$slug part k=1 ffx_sh start=./linux64/FFXUnity.x86_64
+    part=$progress/.$name.partial preview=$progress/$name
+    # an earlier try's copy is replaced, unless it is being played: then this one gets a name of its own
+    while [[ -e $preview ]] && in_use "$preview"; do k=$((k + 1)); preview=$progress/$name-$k; done
+    ffx_sh=$(launcher)
+    if [[ -d $progress ]] && rm -rf -- "$part" && mkdir -- "$part" \
+        && copy_player "$player/linux64" "$part/linux64" "$(newest_published d linux64)" \
+        && { [[ ! -f $ffx_sh ]] || cp --reflink=auto -- "$ffx_sh" "$part/ffx.sh"; } \
+        && rm -rf -- "$preview" && mv -T -- "$part" "$preview"; then
+        preview_note 'the automated tests and the live checks are still running.'
+        preview_open=1
+        if [[ -f $preview/ffx.sh ]]; then start=./ffx.sh; fi
+        step "PLAYABLE NOW: cd $preview && $start   (not verified yet: the tests and checks run from here on)"
+    else
+        rm -rf -- "$part" 2>/dev/null || true
+        preview=""
+        step "PLAYABLE NOW: $player/linux64/FFXUnity.x86_64   (no early copy could be made in $progress; not verified yet)"
+    fi
+    step "  While EditMode tests run, playing on the default data folder can fail RealDataIsolation: set FFXU_DATA_DIR to a scratch folder"
+}
+release_exit() {
+    if (( preview_open )); then preview_note 'the release was stopped before its tests and checks ended.'; fi
+    build_lock_exit
+    rm -f -- "$pidfile"
+}
 export CARGO_BUILD_JOBS=4
 
 # .scratch/release-NNN.pid marks a running build for the land batch (.scratch/land-batch.sh waits while one is live):
@@ -367,86 +441,135 @@ pidfile=$scratch/release-$n.pid
 printf '%s\n' "$$" > "$pidfile"
 # The build lock once for every build step (the nested tools inherit it), first in line (tools/shared.sh); given back
 # before the smoke checks, which don't build. A release that ends early drops its place in line too.
-trap 'build_lock_exit; rm -f "$pidfile"' EXIT
+trap release_exit EXIT
 begin build lock
 take_build_lock --priority 2>> "$log"; end   # not in a pipe: the lock (fd 8) and its export stay in this shell
-step "native: $native_plan: $why_native"
-if [[ $native_plan != skip ]]; then
+step "native plug-in: $plugin_plan: $why_plugin"
+if [[ $plugin_plan != skip ]]; then
     begin native build; waitmem
     tools/native.sh build linux >> "$log" 2>&1 || fail native build
     tools/native.sh install-unity linux >> "$log" 2>&1 || fail native install; end
-fi
-if [[ $native_plan == run ]]; then
-    begin native clippy; waitmem
-    tools/native.sh clippy >> "$log" 2>&1 || fail native clippy; end
-    begin native test; waitmem
-    ntest=$(mktemp "${TMPDIR:-/tmp}/ffxu-native-test.XXXXXX")
-    if ! tools/native.sh test > "$ntest" 2>&1; then
-        cat "$ntest" >> "$log"
-        # As for EditMode below (owner, 2026-12-16: flaky tests never block a progress build): rerun only the failed
-        # tests, each alone, once. Up to 5; a rerun that passes is logged as a flake and the build goes on.
-        mapfile -t failed_native < <(awk '/^failures:$/ {f=1; next} f && /^    [A-Za-z_][A-Za-z0-9_:]*$/ {print $1}
-            /^test result:/ {f=0}' "$ntest" | sort -u)
-        rm -f "$ntest"
-        (( ${#failed_native[@]} >= 1 && ${#failed_native[@]} <= 5 )) || fail native test
-        step "native test: ${#failed_native[@]} failed (${failed_native[*]}); rerunning each alone once"
-        for t in "${failed_native[@]}"; do
-            tools/native.sh test linux "$t" -- --exact >> "$log" 2>&1 || fail "native test (failed again on rerun: $t)"
-        done
-        mkdir -p "$keep"
-        printf '%s native flake (failed in the full run, passed alone): %s\n' "$(date -Is)" "${failed_native[@]}" \
-            >> "$keep/flakes.txt"
-        step "native test: rerun passed; flake logged in $keep/flakes.txt"
-    else
-        cat "$ntest" >> "$log"; rm -f "$ntest"
-    fi; end
-    same_head
     [[ -z $(native_dirty) ]] || fail "the native inputs changed during the build"
-    mkdir -p "$proven"
-    printf '%s %s %s\n' "$commit" "$(plugin_sha)" "$(date -Is)" > "$proven/native-$nkey"
+    buckets plugin-current || fail "native.sh recorded no build of these sources (is FFX_RUST_DIR set? see $log)"
 fi
-
 same_head
 export FFXU_UNITY_SOURCE=head FFXU_PLAYER_DIR=$player
-# Lane B556: FFXU_UNITY_HOST is inherited by the tools/unity.sh calls below (EditMode and the Linux player run
+# Lane B556: FFXU_UNITY_HOST is inherited by the tools/unity.sh calls below (the Linux player and EditMode run
 # on that host; the player is fetched back into $player). Say so in the plan and the log, and when the host is
 # x-left the fetched player is already there for the smoke syncs.
 if [[ -n ${FFXU_UNITY_HOST:-} ]]; then
     step "remote editor host: $FFXU_UNITY_HOST (EditMode and linux64 there; native stays here)"
 fi
-editmode_decide
-step "EditMode: $editmode_plan: $why_editmode"
-if [[ $editmode_plan == run ]]; then
-    begin unity EditMode; waitmem
-    if ! tools/unity.sh test >> "$log" 2>&1; then
-        # A flaky test must not hold up a progress build (owner, 2026-12-16): rerun only the failed tests, once.
-        # Up to 5 failures; a rerun that passes is logged as a flake in the run folder and the build goes on.
-        xml=$(grep -a -oE 'EditMode results: [^ ]+\.xml' "$log" | tail -1 | cut -d' ' -f3)
-        [[ -n $xml && -f $xml ]] || fail unity EditMode
-        mapfile -t failed_tests < <(python3 -I - "$xml" <<'PY'
-import sys, xml.etree.ElementTree as ET
-for c in ET.parse(sys.argv[1]).iter("test-case"):
-    if c.get("result") == "Failed":
-        print(c.get("fullname"))
-PY
-        )
-        (( ${#failed_tests[@]} >= 1 && ${#failed_tests[@]} <= 5 )) || fail unity EditMode
-        filter=$(printf '%s\n' "${failed_tests[@]}" | sed 's/[][\.*^$()+?{}|]/\\&/g; s/^/^/; s/$/$/' | paste -sd'|')
-        step "EditMode: ${#failed_tests[@]} failed (${failed_tests[*]}); rerunning only those once"
-        tools/unity.sh test EditMode "$filter" >> "$log" 2>&1 || fail "unity EditMode (failed again on rerun)"
-        mkdir -p "$keep"
-        printf '%s flake (failed in the full run, passed alone): %s\n' "$(date -Is)" "${failed_tests[@]}" \
-            >> "$keep/flakes.txt"
-        step "EditMode: rerun passed; flake logged in $keep/flakes.txt"
-    fi
-    grep -a -E '^EditMode passed at HEAD' "$log" | tail -1 || true; end
-fi
 begin unity linux64; waitmem
 if ! tools/unity.sh build linux64 >> "$log" 2>&1; then
     # Unity's build tool sometimes fails once (2026-12-04)
-    step "unity linux64 failed once; retrying"; sleep 20
+    step "unity linux64 failed once; retrying"; sleep "${FFXU_RELEASE_RETRY_WAIT:-20}"
     tools/unity.sh build linux64 >> "$log" 2>&1 || fail unity linux64
 fi; end
+same_head
+begin early copy; make_preview; end
+
+# The tests. A flaky test never blocks a progress build (the owner, 2026-12-16): up to 5 failed tests are run again, only
+# those, once; a rerun that passes is logged as a flake and the release goes on. Such a bucket gets no stamp: its run
+# did fail, so the next release runs it again.
+flake() {   # <which run> <test names...>
+    local which=$1 name
+    shift
+    mkdir -p "$keep"
+    for name in "$@"; do
+        printf '%s %s flake (failed in the full run, passed alone): %s\n' "$(date -Is)" "$which" "$name" >> "$keep/flakes.txt"
+    done
+    step "$which: rerun passed; flake logged in $keep/flakes.txt"
+}
+# What failed in a native test run's output: "test NAME" for each failed test, "whole WHAT" for each failure that no test
+# accounts for (a program that crashed or named none, the doc tests). With --no-fail-fast the other programs run on, so the
+# names that one program gives say nothing about another.
+native_failures() {   # <output>
+    awk '{ gsub(/\033\[[0-9;]*[A-Za-z]/, "") }
+        /^ +(Running|Doc-tests) / { listing = named = 0 }
+        /^failures:$/ { listing = 1; next }
+        /^test result:/ { listing = 0 }
+        listing && /^    [A-Za-z_][A-Za-z0-9_:]*$/ { print "test", $1; named++ }
+        /^error: test program ended with exit status / { sub(/^error: test program /, ""); print "whole", $0; said++; named++ }
+        /^error: test failed, to rerun pass / {
+            said++
+            if (!named) { sub(/^error: test failed, to rerun pass /, ""); print "whole", $0 }
+            listing = named = 0
+        }
+        /^error: (doctest failed|the doc tests failed)/ { print "whole the doc tests"; said++ }
+        END { if (!said) print "whole a run that names no failed program" }' "$1" | sort -u
+}
+native_tests() {   # <buckets...>
+    local out line name what rc
+    local -a lines args failed whole
+    mapfile -t lines < <(buckets native-args "$@")
+    (( ${#lines[@]} > 0 )) || fail "native test (no arguments for $*)"
+    for line in "${lines[@]}"; do
+        read -r -a args <<< "$line"
+        out=$(mktemp "${TMPDIR:-/tmp}/ffxu-native-test.XXXXXX")
+        rc=0; tools/native.sh test linux "${args[@]}" > "$out" 2>&1 || rc=$?
+        cat "$out" >> "$log"
+        if (( rc == 0 )); then rm -f -- "$out"; continue; fi
+        failed=() whole=()
+        while read -r what name; do
+            if [[ $what == test ]]; then failed+=("$name"); else whole+=("$name"); fi
+        done < <(native_failures "$out")
+        if grep -qE '^FAIL: (native-test reached its memory limit|the kernel ended)' "$out"; then whole+=("out of memory"); fi
+        # 101 is "tests failed". With any other status the run itself was ended (137: its whole scope was killed), and the
+        # programs after that never ran: an earlier program's flake must not stand for them
+        (( rc == 101 )) || whole+=("the run ended with exit status $rc")
+        rm -f -- "$out"
+        # none of these is ever a flake: there is no test to run again alone
+        (( ${#whole[@]} == 0 )) || fail "native test (no failed test accounts for: $(printf '%s; ' "${whole[@]}" | sed 's/; $//'))"
+        (( ${#failed[@]} >= 1 && ${#failed[@]} <= 5 )) || fail native test
+        step "native test: ${#failed[@]} failed (${failed[*]}); rerunning each alone once"
+        for name in "${failed[@]}"; do
+            tools/native.sh test linux "$name" -- --exact >> "$log" 2>&1 || fail "native test (failed again on rerun: $name)"
+        done
+        flake native "${failed[@]}"
+    done
+}
+editmode_tests() {   # <bucket>: an editor of its own, so its memory is given back before the next bucket
+    local filter xml names rc=0
+    local -a failed=()
+    filter=$(buckets filter "$1")
+    tools/unity.sh test EditMode "$filter" >> "$log" 2>&1 || rc=$?
+    if (( rc == 0 )); then return 0; fi
+    (( rc != 137 )) || fail "unity EditMode $1 (cut into from outside: out of memory?)"
+    xml=$(grep -a -oE 'EditMode results: [^ ]+\.xml' "$log" | tail -1 | cut -d' ' -f3)
+    [[ -n $xml && -f $xml ]] || fail "unity EditMode $1"
+    # a fixture that failed by itself (the run changed the real data folder) has no test to run again: never a flake
+    names=$(buckets failed-tests "$xml" 2>> "$log") \
+        || fail "unity EditMode $1 ($(tail -n 1 "$log" | sed 's/^FAIL: //' | cut -c1-400))"
+    if [[ -n $names ]]; then mapfile -t failed <<< "$names"; fi
+    (( ${#failed[@]} >= 1 && ${#failed[@]} <= 5 )) || fail "unity EditMode $1"
+    filter=$(printf '%s\n' "${failed[@]}" | sed 's/[][\.*^$()+?{}|]/\\&/g; s/^/^/; s/$/$/' | paste -sd'|')
+    step "EditMode $1: ${#failed[@]} failed (${failed[*]}); rerunning only those once"
+    tools/unity.sh test EditMode "$filter" >> "$log" 2>&1 || fail "unity EditMode $1 (failed again on rerun)"
+    flake "EditMode $1" "${failed[@]}"
+}
+for line in "${plan[@]}"; do step "tests: $line"; done
+if has clippy "${native_run[@]}"; then
+    begin native clippy; waitmem
+    tools/native.sh clippy >> "$log" 2>&1 || fail native clippy; end
+fi
+# quick buckets first: a break shows early
+for bucket in core cloth native multiplayer; do
+    if [[ $bucket == native ]]; then
+        programs=()
+        for b in "${native_run[@]}"; do if [[ $b != clippy ]]; then programs+=("$b"); fi; done
+        (( ${#programs[@]} > 0 )) || continue
+        begin native test; waitmem; native_tests "${programs[@]}"; end
+    else
+        has "$bucket" "${editmode_run[@]}" || continue
+        begin "EditMode $bucket"; waitmem; editmode_tests "$bucket"; end
+    fi
+    same_head
+done
+if [[ $plugin_plan != skip || ${#native_run[@]} -gt 0 ]]; then
+    [[ -z $(native_dirty) ]] || fail "the native inputs changed during the tests"
+fi
+buckets plugin-current || fail "the installed plug-in is no longer this release's"
 same_head   # the player was built from the HEAD that native and EditMode were proven for
 
 export FFXU_XLEFT_DIR=$box
@@ -723,4 +846,5 @@ print_check_table
 for host in "${hosts[@]}"; do tools/xleft.sh --host "$host" clean --all >> "$log" 2>&1 || true; done
 printf '%s\n' "$commit" > "$scratch/release-$n.ok"
 step "PASS $n-$slug from $commit"
+preview_note "every test and live check passed; not published yet."
 summary

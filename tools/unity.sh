@@ -6,6 +6,8 @@ scratch="$root/.scratch"
 FFXU_LOCK_COMMAND="$0 $*"
 # shellcheck source=tools/shared.sh
 . "$root/tools/shared.sh"   # $shared: the main tree (the machine-wide Unity lock lives there)
+# shellcheck source=tools/mem-guard.sh
+. "$root/tools/mem-guard.sh"   # mem_capped: a memory limit for each editor, and a wait for free memory before it
 usage() {
     printf 'Usage: %s check|build win64|build linux64|test [EditMode|PlayMode [filter]]|csproj|quickbuild|settings|' "$0" >&2
     printf 'configure-splash|open\n' >&2
@@ -20,7 +22,37 @@ mirror_excludes=('--exclude' '/Library/' '--exclude' '/Temp/' '--exclude' '/Logs
     '--exclude' '/obj/' '--exclude' '*.csproj' '--exclude' '*.sln' '--exclude' '*.slnx')
 editor() {
     # the script holds .scratch/unity.lock (fd 9) from before the mirror sync to the end
-    "$root/tools/capped.sh" nice -n 15 unity "$@"
+    local kind=unity-build
+    if [[ ${1:-} == test ]]; then
+        kind=unity-test
+        # The editor asks X11 for its monitors. In a shell with a Wayland display and no X11 one (an agent's),
+        # DisplayServerTests takes that for a display and the editor crashes in GetDisplayLayout (2027-01-01).
+        if [[ -z ${DISPLAY:-} ]]; then unset WAYLAND_DISPLAY; fi
+    fi
+    mem_capped "$kind" unity "$@"
+}
+# The stamps of passing EditMode runs (tools/test-buckets.py; docs/dev-tools.md, "Test buckets"). The keys are taken
+# from the files' contents before they are copied or read and again after the run: an edit, a landing or another plug-in
+# in between leaves no stamp. A problem here is said and costs the stamp, never the run.
+editmode_before=""
+editmode_buckets() {   # <command> <its arguments...>
+    local project_is=tree above_is=tree where=()
+    if [[ ${FFXU_UNITY_SOURCE:-tree} == head ]]; then project_is=head; fi
+    # a remote run sends the files above the project from HEAD too; here they are the checkout's own
+    if [[ -n $remote_host ]]; then above_is=$project_is where=(--remote); fi
+    python3 -I "$root/tools/test-buckets.py" --root "$root" --proven "$proven" --project "$project_is" --above "$above_is" \
+        "${where[@]}" "$@"
+}
+editmode_begin() {   # <mode> <filter>
+    editmode_before=""
+    [[ $1 == EditMode ]] || return 0
+    editmode_before=$(editmode_buckets begin-editmode --filter="$2") \
+        || { printf 'EditMode: no stamps for this run (tools/test-buckets.py failed)\n' >&2; editmode_before=""; }
+}
+editmode_prove() {   # <filter> <results>
+    [[ -n $editmode_before ]] || return 0
+    editmode_buckets prove-editmode --filter="$1" --results="$2" --before="$editmode_before" \
+        || printf 'EditMode: no stamps for this run (tools/test-buckets.py failed)\n' >&2
 }
 # With the Linux IL2CPP module installed (lane B78), the editor adds com.unity.toolchain.linux-x86_64-linux and
 # com.unity.sdk.linux-x86_64 to Packages/manifest.json whenever it opens on the Linux target (its "automatic toolchain
@@ -488,6 +520,7 @@ remote_prepare() {
     local kind=$1
     remote_wait_lock "$(remote_lock_file)" || return $?
     remote_take_slots
+    if [[ $kind == test ]]; then editmode_begin "${mode:-}" "${filter:-}"; fi
     remote_sync "$remote_host" "$(remote_dir)" || return $?
     case $kind in
         build)
@@ -1274,8 +1307,8 @@ try_scripts_only_build() {
 }
 
 main() {
-    local cmd=${1:-} mode filter_args results watchdog status stamp_key pre_csproj_inputs="" pre_editor_inputs=""
-    local build_mode pre_player_full pre_player_scripts rdir rresults
+    local cmd=${1:-} mode filter_args results watchdog status pre_csproj_inputs="" pre_editor_inputs=""
+    local build_mode pre_player_full pre_player_scripts rdir rresults editor_status cut
     local check_mode=${FFXU_UNITY_CHECK_MODE:-auto}
     [[ $check_mode =~ ^(auto|quick|editor)$ ]] || { printf 'FFXU_UNITY_CHECK_MODE: auto, quick or editor\n' >&2; exit 2; }
     mkdir -p "$scratch" "$shared/.scratch"
@@ -1502,20 +1535,14 @@ main() {
                 take_build_lock "${remote_slot_options[@]}"
                 take_unity_lock
                 take_light_lock
+                editmode_begin "$mode" "$filter"
                 if use_mirror; then
                     sync_mirror
                     pre_editor_inputs=$(project_inputs_hash)
                 fi
             fi
-            # A passing EditMode run at HEAD leaves a stamp that a progress build may reuse. Its key is taken before the
-            # sources are copied, and only when they are HEAD's: the committed project or a working tree without changes.
-            stamp_key=""
-            if [[ $mode == EditMode ]] \
-                && { [[ ${FFXU_UNITY_SOURCE:-tree} == head ]] || [[ -z $(git -C "$root" status --porcelain -- unity/FFXUnity) ]]; }; then
-                stamp_key=$(editmode_key)
-            fi
             filter_args=()
-            if [[ -n $filter ]]; then filter_args=(--filter "$filter"); stamp_key=""; fi
+            if [[ -n $filter ]]; then filter_args=(--filter "$filter"); fi
             results=$(mktemp --suffix=.xml "$scratch/unity-$mode.XXXXXXXX")
             printf '%s results: %s\n' "$mode" "$results"
             # Unity sometimes writes its results and then hangs in shutdown, holding the machine-wide lock (2026-12-04:
@@ -1560,6 +1587,9 @@ main() {
                         if [[ $still -ge $grace ]]; then
                             printf 'tools/unity.sh: the editor wrote %s but has not exited after %ss; ending it (PID %s)\n' \
                                 "$results" "$grace" "$pids" >&2
+                            : > "$results.hung"   # from here on the editor's exit status says nothing about the run
+                            # mem-guard.sh is ended with it, and can't say this any more
+                            if mem_oom_killed $pids; then : > "$results.oom"; fi
                             kill $pids 2>/dev/null || true; pause
                             pids=$(ours)
                             [[ -n $pids ]] && kill -9 $pids 2>/dev/null || true
@@ -1587,17 +1617,26 @@ main() {
                 remote_fetch_results "$remote_host" "$rdir" "$results"
                 remote_cleanup_head
             else
-                editor test "$project" --mode "$mode" "${filter_args[@]}" --output "$results" -- -nographics "${jobs_args[@]}" \
+                FFXU_MEM_OOM_FILE="$results.oom" \
+                    editor test "$project" --mode "$mode" "${filter_args[@]}" --output "$results" -- -nographics "${jobs_args[@]}" \
                     || status=$?
             fi
             if [[ -n $watchdog ]]; then
                 kill "$watchdog" 2>/dev/null || true
                 wait "$watchdog" 2>/dev/null || true
             fi
-            # A finished run whose editor had to be ended still has its results: judge by the file.
-            if [[ $status -ne 0 ]] && grep -q '</test-run>' -- "$results" 2>/dev/null; then
-                failed=$(grep -o '<test-run [^>]*' -- "$results" | grep -o 'failed="[0-9]*"' | grep -o '[0-9]*' || echo 1)
-                if [[ ${failed:-1} == 0 ]]; then status=0; fi
+            # Did the kernel (out of memory) or somebody else cut into the run? tools/mem-guard.sh leaves a file when it
+            # saw that; where it can't see (no scope, a remote host) it is an exit 137 that the watchdog didn't cause.
+            cut=0 editor_status=1
+            if [[ -e $results.oom || ( $status == 137 && ! -e $results.hung ) ]]; then cut=1; fi
+            rm -f -- "$results.oom" "$results.hung"
+            if (( cut )); then
+                status=137
+                printf 'FAIL: %s was cut into from outside (exit 137: out of memory, or ended by hand): its results do not count\n' "$what" >&2
+                results_verdict "$results" "$what" "$verdict_log" || true
+            # A finished run whose editor had to be ended still has its results: judge by the file (below).
+            elif [[ $status -ne 0 ]] && grep -q '</test-run>' -- "$results" 2>/dev/null; then
+                editor_status=$status status=0
             elif [[ $status -ne 0 ]]; then
                 # No complete results and the editor's own end: one FAIL line says so whatever its status (review of
                 # B566: a compile error came home as its status alone). A crash keeps its own line, and a run that
@@ -1613,18 +1652,11 @@ main() {
                 # The editor said all is well: its results XML must say so too. One that is missing, 0 bytes or
                 # unfinished is no pass (lane B566: a crashed editor came home as exit 0 with nothing to judge).
                 results_verdict "$results" "$what" "$verdict_log" || exit 1
+                # And neither a test nor a suite in it failed. Not by the `failed` count alone: that is of tests, and a
+                # fixture whose OneTimeTearDown fails (RealDataIsolation) leaves it at 0.
+                python3 -I "$root/tools/test-buckets.py" judge "$results" || status=$editor_status
             fi
-            if [[ $status == 0 && -n $stamp_key ]] && grep -q '</test-run>' -- "$results" 2>/dev/null; then
-                counts=$(grep -o '<test-run [^>]*' -- "$results" | grep -oE '(total|passed|failed|skipped)="[0-9]+"' | tr '\n' ' ')
-                # The same inputs after the run as before it: HEAD didn't move, the plug-in wasn't replaced and, for a
-                # working-tree run, nothing under unity/FFXUnity changed meanwhile.
-                if [[ $counts == *'failed="0"'* && $counts != *'total="0"'* && $(editmode_key) == "$stamp_key" ]] \
-                    && { [[ ${FFXU_UNITY_SOURCE:-tree} == head ]] || [[ -z $(git -C "$root" status --porcelain -- unity/FFXUnity) ]]; }; then
-                    mkdir -p "$proven"
-                    printf '%s %s %s\n' "$(git -C "$root" rev-parse --short HEAD)" "$results" "$counts" > "$proven/editmode-$stamp_key"
-                    printf 'EditMode passed at HEAD: stamp %s\n' "$proven/editmode-$stamp_key"
-                fi
-            fi
+            if [[ $status == 0 ]]; then editmode_prove "$filter" "$results"; fi
             if (( status == 0 )); then stamp_project_files "$pre_editor_inputs"; fi
             exit "$status"
             ;;
