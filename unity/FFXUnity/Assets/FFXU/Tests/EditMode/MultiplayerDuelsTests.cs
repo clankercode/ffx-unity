@@ -177,12 +177,13 @@ namespace FFXU.Tests
                         Refused(new[] { (byte)kind }.Concat(Enumerable.Repeat((byte)1, size - 1)).ToArray(), "kind " + kind);
             for (int v = 0; v < 256; v++)
             {
-                if (v <= 8) Read_(Decline(reason: (byte)v), "reason " + v); else Refused(Decline(reason: (byte)v), "reason " + v);
-                if (v <= 6 || v == 0xFF) Read_(Pick(chr: (byte)v), "character " + v); else Refused(Pick(chr: (byte)v), "character " + v);
+                // the desktop mod reads these, so a later version's do not stop a duel at the codec: who acts on one looks at it
+                Read_(Decline(reason: (byte)v), "reason " + v);
+                Read_(Pick(chr: (byte)v), "character " + v);
                 if (v >= 1 && v <= 3) Read_(Records(new byte[700], n: (byte)v), v + " records"); else Refused(Records(new byte[700], n: (byte)v), v + " records");
             }
             foreach (byte[] nobody in new[] { Challenge(0), Accept(0), Decline(0), Pick(0), Records(new byte[700], 0), Rematch(0), Ready(0) })
-                Refused(nobody, "duel 0 is no duel");
+                Read_(nobody, "duel 0 reads, and is nobody's");
         }
 
         /// <summary>A deflate stream of this many bytes that holds little: empty stored blocks, then one with the rest.</summary>
@@ -242,8 +243,8 @@ namespace FFXU.Tests
             var lua = Libraries();
             foreach (string bad in new[]
                      {
-                         "{ kind = 0, id = 1 }", "{ kind = 8, id = 1 }", "{ id = 1 }", "{ kind = 7 }", "{ kind = 7, id = 0 }", "{ kind = 7, id = -1 }", "{ kind = 7, id = 1.5 }",
-                         "{ kind = 7, id = 0x100000000 }", "{ kind = 7, id = 'x' }", "{ kind = 3, id = 1, reason = 9 }", "{ kind = 3, id = 1 }", "{ kind = 4, id = 1, seq = 0, chr = 7 }",
+                         "{ kind = 0, id = 1 }", "{ kind = 8, id = 1 }", "{ id = 1 }", "{ kind = 7 }", "{ kind = 7, id = -1 }", "{ kind = 7, id = 1.5 }",
+                         "{ kind = 7, id = 0x100000000 }", "{ kind = 7, id = 'x' }", "{ kind = 3, id = 1, reason = 256 }", "{ kind = 3, id = 1 }", "{ kind = 4, id = 1, seq = 0, chr = 256 }",
                          "{ kind = 4, id = 1, seq = 256, chr = 0 }", "{ kind = 1, id = 1, to = 2, mode = 0, bracket = 50, flags = 1, starter = 0, recipe = 65536 }",
                          "{ kind = 5, id = 1, n = 0, team = 'x' }", "{ kind = 5, id = 1, n = 4, team = 'x' }", "{ kind = 5, id = 1, n = 1 }", "{ kind = 5, id = 1, n = 1, team = ('x'):rep(3212) }",
                      })
@@ -536,7 +537,7 @@ namespace FFXU.Tests
               relay = function(channel, target, flags, payload)
                 if REFUSE then return false, 'too fast' end
                 OUT[#OUT + 1] = { channel, target, flags, payload } return true end,
-              busy = function() return BUSY end, shared_save = function() return SHARED end,
+              busy = function() return BUSY end, shared_save = function() return SHARED end, shared_battle = function() return BATTLE end,
               party = function() return { pool = POOL, front = FRONT } end, team = function(chars, bracket) BRACKET = bracket return TEAM(chars) end,
               start = function(start) if NO_START then return nil, 'no stage' end STARTS[#STARTS + 1] = start return true end,
               drop = function(a, b) if REFUSE then return false end DROPS[#DROPS + 1] = b == 0 and a or a .. '/' .. tostring(b) return true end,
@@ -1027,7 +1028,10 @@ namespace FFXU.Tests
         [TestCase("CAPS[9] = 0x40", "our own game without the parity rules")]
         [TestCase("CAPS[9] = nil", "our own Pose not out yet")]
         [TestCase("CAPS[7] = 0xC2", "one who takes none")]
-        [TestCase("room.mode = 1", "a room of shared battles")]
+        [TestCase("room.mode = 1 room.host = 8", "Co-op, where neither of the two hosts")]
+        [TestCase("room.mode = 5", "Hunt")]
+        [TestCase("room.mode = 6", "a kind of room of a later version")]
+        [TestCase("room.mode = 2 BATTLE = true", "Fiend Master while its battle runs")]
         [TestCase("BUSY = true", "a battle of ours")]
         [TestCase("SHARED = true", "the host's save")]
         [TestCase("room.members[7].spectator = true", "one who watches")]
@@ -1048,7 +1052,11 @@ namespace FFXU.Tests
         }
 
         [TestCase("", "0", 50, 1, -1)]
-        [TestCase("room.mode = 1", "0", 50, 1, 4)]
+        [TestCase("room.mode = 1", "0", 50, 1, -1)] // we host
+        [TestCase("room.mode = 1 room.host = 9", "0", 50, 1, -1)]
+        [TestCase("room.mode = 1 room.host = 8", "0", 50, 1, 4)]
+        [TestCase("room.mode = 2 room.host = 8", "0", 50, 1, -1)]
+        [TestCase("room.mode = 5", "0", 50, 1, 4)]
         [TestCase("room.members[9].spectator = true", "0", 50, 1, 4)]
         [TestCase("room.members[7].spectator = true", "0", 50, 1, 4)]
         [TestCase("", "1", 50, 1, 4)]
@@ -1057,7 +1065,7 @@ namespace FFXU.Tests
         [TestCase("SHARED = true", "0", 50, 1, 7)]
         [TestCase("BUSY = true", "0", 50, 1, 2)]
         [TestCase("duels.duels_off = true BUSY = true", "0", 50, 1, 0)]
-        [TestCase("duels.duels_off = true room.mode = 2", "0", 50, 1, 4)]
+        [TestCase("duels.duels_off = true room.mode = 5", "0", 50, 1, 4)]
         [TestCase("", "0", 51, 1, 4)]
         [TestCase("", "0", 0, 1, -1)]
         public void AnIncomingChallengeIsAskedOrDeclinedWith(string change, string mode, int bracket, int flags, int reason)
@@ -1069,6 +1077,36 @@ namespace FFXU.Tests
             var sent = d[7].Sent();
             if (reason < 0) Assert.That((d[7].Phase, sent.Count), Is.EqualTo(("asked", 0)));
             else Assert.That((d[7].Phase, Hex(sent.Single())), Is.EqualTo(("nil", Hex(Decline(0x00090005, (byte)reason)))));
+        }
+
+        [Test]
+        public void AChallengeWithoutANumberIsNobodys()
+        {
+            var d = new Duelists(_dir, ids: new uint[] { 7, 0x10000 }); // (whose number leaves nothing in an id's upper half)
+            d[7].Do("room.members[0x10000].spectator = false");
+            d[7].Give(0x10000, Challenge(0, 7));
+            d[7].Frame();
+            Assert.That((d[7].Phase, d[7].Sent().Count), Is.EqualTo(("nil", 0)), "neither asked nor answered");
+            d[7].Give(0x10000, Challenge(1, 7));
+            d[7].Frame();
+            Assert.That(d[7].Phase, Is.EqualTo("asked"));
+        }
+
+        /// <summary>In Co-op the host duels a guest, whichever of them asks; in Fiend Master any two, while no battle of the room
+        /// runs.</summary>
+        [TestCase(1, 7u, 9u, true)]
+        [TestCase(1, 9u, 7u, true)]
+        [TestCase(1, 9u, 8u, false)]
+        [TestCase(2, 9u, 8u, true)]
+        [TestCase(4, 9u, 8u, true)]
+        [TestCase(5, 7u, 9u, false)]
+        public void WhoMayDuelInAKindOfRoom(int mode, uint from, uint to, bool may)
+        {
+            var d = new Duelists(_dir, ids: new uint[] { 7, 8, 9 }, mode: (byte)mode);
+            string said = d[from].Say("duels:challenge(" + to + ")");
+            d.Carry();
+            d.Frame();
+            Assert.That((said.StartsWith("no: "), d[to].Phase), Is.EqualTo((!may, may ? "asked" : "nil")), said);
         }
 
         [Test]
@@ -1270,14 +1308,44 @@ namespace FFXU.Tests
             Assert.That((d[7].Closed, d[9].Closed), Is.EqualTo(("5 by 7 winner nil", "5 by 7 winner nil")));
         }
 
+        /// <summary>As the desktop mod has it: the records stand in the order of the picks, and any other order is no team.</summary>
         [Test]
-        public void TheirRecordsMayComeInAnyOrder()
+        public void TheirRecordsComeInTheOrderOfTheirPicks([Values(true, false)] bool ordered)
         {
             var d = new Duelists(_dir);
             uint id = WaitingForRecords(d);
-            d[9].Give(7, Records(Of(5, 1, 2), id));
+            d[9].Give(7, Records(ordered ? Of(1, 2, 5) : Of(5, 1, 2), id));
             d.Frames(6);
-            Assert.That(d[9].Phase, Is.EqualTo("preview"));
+            Assert.That((d[9].Phase, d[9].Closed), Is.EqualTo(ordered ? ("preview", "nil") : ("nil", "6 by 9 winner nil")));
+        }
+
+        /// <summary>The game looks at every piece of their gear, with the bytes as they came; a team it could not load is refused
+        /// before anybody sees it.</summary>
+        [Test]
+        public void TheGameItselfLooksAtTheirTeam([Values(true, false)] bool plays)
+        {
+            var d = new Duelists(_dir);
+            d[9].Do("deps.playable = function(raw) PLAYED = raw return " + (plays ? "true" : "false, 'weapon 0: hidden'") + " end");
+            uint id = WaitingForRecords(d);
+            byte[] team = Of(1, 2, 5);
+            d[9].Give(7, Records(team, id));
+            d.Frames(6);
+            Assert.That(Hex(d[9].Lua.Globals.Get("PLAYED").String.Select(c => (byte)c).ToArray()), Is.EqualTo(Hex(team)));
+            Assert.That((d[9].Phase, d[9].Closed), Is.EqualTo(plays ? ("preview", "nil") : ("nil", "6 by 9 winner nil")));
+            if (plays) Assert.That(d[9].Say("duels.duel.raws.b == PLAYED and duels.duel.raws.a == duels.duel.raw"), Is.EqualTo("true"), "both teams' bytes stay, for the Start");
+        }
+
+        [Test]
+        public void AGameMayGiveItsTeamAsBytes()
+        {
+            var d = new Duelists(_dir);
+            foreach (var c in d.All) c.Do("local make = TEAM TEAM = function(chars) return require('lib.duels').encode_team(make(chars)) end");
+            d.Agree();
+            d.Draft();
+            d.Phase("preview");
+            foreach (string side in new[] { "a", "b" })
+                Assert.That(d[9].Lua.DoString("return duels.duel.raws." + side).String, Is.EqualTo(d[7].Lua.DoString("return duels.duel.raws." + side).String), side);
+            d.Both("duels.duel.teams.a.records[2].chr", "3");
         }
 
         /// <summary>Both are to send their records, and Yuna's game (7) stands still.</summary>
@@ -1399,10 +1467,14 @@ namespace FFXU.Tests
         [TestCase("0x46", "0x46", "35")]
         [TestCase("0x46", "0x42", "33")]
         [TestCase("0x42", "0x46", "33")]
-        public void TheStartHasTheParityRulesThatBothAdvertise(string challenger, string accepter, string rules)
+        [TestCase("0x46", "0x46", "163", "true")]
+        [TestCase("0x42", "0x46", "161", "true")]
+        [TestCase("0x46", "0x46", "35", "false")]
+        public void TheStartHasTheParityRulesThatBothAdvertise(string challenger, string accepter, string rules, string quiet = null)
         {
             var d = new Duelists(_dir);
             foreach (var c in d.All) c.Do("CAPS[9], CAPS[7] = " + challenger + ", " + accepter);
+            if (quiet != null) d[9].Do("deps.no_cues = function() return " + quiet + " end");
             d.Arm();
             d.Frame(3000);
             Assert.That(d[9].Say("STARTS[1].rules"), Is.EqualTo(rules));

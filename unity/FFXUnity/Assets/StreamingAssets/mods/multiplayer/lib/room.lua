@@ -15,9 +15,9 @@ room.CLOSED = { [0] = "You left the room.", [2] = "The host removed you from the
 
 -- FFXU's own channel: one sticky announce a member (lib/ffxu_announce.lua).
 room.ANNOUNCE = 0xF0
--- The channels dropped unread for as long as nobody listens (room:listen): battles, which lib/battle.lua hears in a room of
--- shared ones, whatever the others play; and duels and blitzball duels, which nobody hears yet (a desktop player's challenge
--- then times out).
+-- The channels dropped unread unless somebody asks for them (room:listen, room:route): battles, which lib/battle.lua hears in a
+-- room of shared ones, whatever the others play, and lib/duel_fight.lua for a duel of ours; duels, while this game can fight
+-- one; and blitzball duels, which nobody hears yet. A desktop player's challenge to what this game cannot play then times out.
 room.DROPPED = { [3] = true, [9] = true, [10] = true }
 -- The longest relay on that channel that is read, header and all: an announce takes some twenty bytes.
 room.ANNOUNCE_MOST = 512
@@ -112,9 +112,12 @@ end
 -- way out (`ending`: it is of their next stay), and the replay may not be over. Nothing comes while a RoomJoined waits: a body
 -- is never another room's than that of the last RoomJoined that was read.
 -- A channel is opened, listened to or routed, never two of these. Again: another `most`. take nil: it is closed.
-function room:route(channel, most, take)
+-- ids: only what these say is handed over, and take may answer false for what it does not want: that, and what the others say,
+-- goes on as if there were no route. So a duel's battle has the battle channel beside a room's shared ones (room:listen).
+-- (Anything else that take answers says that it took longer.)
+function room:route(channel, most, take, ids)
   self.opened[channel] = nil
-  self.routed[channel] = take and { most = most, take = take } or nil
+  self.routed[channel] = take and { most = most, take = take, ids = ids } or nil
   self.limits[channel] = take and most or nil
   self.longest = 0
   for _, limit in pairs(self.limits) do self.longest = math.max(self.longest, limit) end
@@ -347,9 +350,10 @@ function room:skim(body, kind, a, b, c, d, channel)
     local open = self.opened[channel]
     if open then return true, kind, self:keep(open, body, a, b, c, d) and KEPT or nil end
     local route = self.routed[channel]
-    if route then
-      if #body <= route.most then route.take(id, body) else self.ignored = self.ignored + 1 end
-      return true, kind, ROUTED
+    if route and (not route.ids or route.ids[id]) then
+      local took
+      if #body <= route.most then took = route.take(id, body) else self.ignored = self.ignored + 1 end
+      if took ~= false then return true, kind, ROUTED, took end
     end
     if DROPPED[channel] then
       -- (only these are ever listened to, so that no other channel's flood pays for the question)

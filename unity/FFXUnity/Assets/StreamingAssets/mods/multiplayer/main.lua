@@ -1,7 +1,8 @@
--- FFXU's own Lua mod (API 72): multiplayer over an ffx-multiplayer relay: the lobby, presence, pings and waypoints, and chat.
+-- FFXU's own Lua mod (API 73): multiplayer over an ffx-multiplayer relay: the lobby, presence, pings and waypoints, and chat.
 -- This file joins the parts: the link (ffxu.net), the messages (lib/proto), the room (lib/room, lib/handover,
 -- lib/ffxu_announce), where the players are (lib/pose), their figures (lib/avatars), the names of their places (lib/place),
--- the marks on the map (lib/marks), the shared battles (lib/battle and what it asks for) and the window (lib/lobby). Nothing connects before the player presses Connect.
+-- the marks on the map (lib/marks), the shared battles (lib/battle and what it asks for), what stands beside those (lib/extras:
+-- visible fiends, duels, scenes) and the window (lib/lobby). Nothing connects before the player presses Connect.
 local proto = require("lib.proto")
 local Room = require("lib.room")
 local Handover = require("lib.handover")
@@ -349,7 +350,14 @@ extras = Extras.new{ room = room, send = send, avatars = avatars, quiet = quiet,
     give_back = function() lender.give_back() end,
     can = function() return battle.open or lender.can() end,
     refused = function() return not battle.open and lender.refused() or nil end,
-  } }
+  },
+  fights = { sync = ffxu.battle_sync, overdrives = ffxu.overdrive_sync, battle = battle, lender = lender,
+    shown = function() return lobby.open end,
+    say = function(text)
+      say(text)
+      ffxu.log(text)
+      ffxu.ui.toast(text)
+    end } }
 -- (while no fiends walk about, a room that asks for them takes nobody's random battles away)
 follow = Follow.new(room, { encounters = quiet:share("follow"), fiends_active = function() return extras:fiends_walk() end,
   changed = function() offer_changed = true end })
@@ -605,11 +613,13 @@ local ANNOUNCED = 316
 local ASIDE, FIGHTING, WEIGHING, UNHEARD = 1150, 415, 338, 220
 -- (and long ones, besides the looks at them: one that is weighed, and one of somebody who has no say)
 local WEIGHING_LONG, UNHEARD_LONG = 370, 165
+-- (and one of a duel's battle that is put away for lib/duel_fight.lua)
+local DUELLING_LONG = 480
 -- (and to ask anew who is heard: at a Start, a Go, when somebody is too loud, when another host or a Co-op room is on the way)
 local ASKING = 450
 -- (a word on who hosts; and to tell lib/battle.lua of a change to a mode of shared battles, when it has nobody to ask for anew)
 local HOSTING, EXPECTING = 320, 60
-local LOOKS = { [Room.KEPT] = 190, [Room.HEARD] = UNHEARD, [Room.WEIGHED] = WEIGHING, [Room.ROUTED] = 330 }
+local LOOKS = { [Room.KEPT] = 190, [Room.HEARD] = UNHEARD, [Room.WEIGHED] = WEIGHING, [Room.ROUTED] = 350 }
 local NONE = {}
 -- To draw the battle's window, in a frame that does not draw another one: of eight players, and of eight of whom seven play
 -- the fiends, each named with theirs; and what the lobby's takes more in a room of shared battles.
@@ -653,6 +663,10 @@ local function enqueue_line(body)
   return cost
 end
 
+-- Is a battle heard on the battle channel, the room's or a duel of ours? Asked once a poll, for a flood of long ones is counted to
+-- the step, and again when lib/battle.lua is told of another mode: the first Start may come right behind that.
+local fought = false
+
 -- The room's settings say all there is to say, and a host may send 4 KiB of them hundreds of times a second: only the newest
 -- wait, in the place of those that did, and nobody reads the others. Answers what it cost. (take_messages does the same by
 -- itself with long ones, when some wait.) A host may change the mode with each of them: only a change to a mode of shared
@@ -665,7 +679,9 @@ local function newest_settings(body, mode)
   end
   newest, newest_mode = body, mode
   if battle.modes[mode] and not battle.ahead and not battle.modes[room.mode] then
-    return cost + (battle:expect(mode) and ASKING or EXPECTING)
+    cost = cost + (battle:expect(mode) and ASKING or EXPECTING)
+    fought = fought or battle.ear
+    return cost
   end
   return cost
 end
@@ -722,6 +738,8 @@ local function take_messages(work, most_work)
   if room:joined() then most, limits = math.max(ROOM_BODY, room.longest), room.limits end
   -- (the modes that are news to lib/battle.lua, for the long settings: nothing is read in here, so one look is enough)
   local news = not battle.modes[room.mode] and not battle.ahead and battle.modes or NONE
+  local duelling = extras:duelling()
+  fought = duelling or battle.ear
   while left > 0 and not stop do
     if not polled[next_polled] then
       polled, next_polled = link:poll(left), 1
@@ -762,11 +780,18 @@ local function take_messages(work, most_work)
           if newest then
             newest, newest_mode = body, a
             work = work + REPLACING
-            if news[a] then work, news = work + (battle:expect(a) and ASKING or EXPECTING), NONE end
+            if news[a] then work, news, fought = work + (battle:expect(a) and ASKING or EXPECTING), NONE, fought or battle.ear end
           else work = work + LOOKING_LONG + newest_settings(body, a) end
-        elseif channel == Battle.CHANNEL and kind == RELAYED and battle.ear then
+        elseif channel == Battle.CHANNEL and kind == RELAYED and fought then
           local from = a + b * 0x100 + c * 0x10000 + d * 0x1000000
-          if battle:hears(from) then -- (a second look, which has to fit as well)
+          if duelling and extras:due(from, size) then
+            -- (of a duel of ours, with a second look too. Another battle's is for lib/battle.lua, with a third)
+            if work + 2 * look > most_work then stop = at break end
+            work = work + look + UNHEARD_LONG
+            if extras:take_long(from, body) then work = work + DUELLING_LONG
+            elseif battle.ear and battle:hears(from) then work = work + look + take_start(body, from)
+            else room.dropped = room.dropped + 1 end
+          elseif battle.ear and battle:hears(from) then -- (a second look, which has to fit as well)
             if work + look > most_work then stop = at break end
             work = work + look + take_start(body, from)
           else

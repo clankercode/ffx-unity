@@ -348,14 +348,11 @@ OURS = {
         // ---- the rules that differ -----------------------------------------------------------------------------------
 
         /// <summary>
-        /// Where the two clients are known to decide differently (.scratch: the interoperability report's P4): FFXU refuses a
-        /// Start with an empty party seat, and the web client takes it. No host makes one, but for a duel. A lane that makes it the same takes it out of this list; a rule that is not in it has to be the same, as
-        /// R1, R2 and R7 are since lane mp-coop-rules-parity.
+        /// Where the two clients are known to decide differently: nowhere. R1, R2 and R7 are the same since lane
+        /// mp-coop-rules-parity, and P4 (the empty seats of a duel) since lane mp-duel-flow-and-open. A rule that is not in this list
+        /// has to be the same.
         /// </summary>
-        private static readonly HashSet<string> Known = new HashSet<string>
-        {
-            "P4 a party seat that is nobody's",
-        };
+        private static readonly HashSet<string> Known = new HashSet<string>();
 
         /// <summary>A Reel's payload with these twelve symbols, byte by byte. No writer of FFXU's makes it: one that refuses
         /// what the reader is asked about would end the test before the question.</summary>
@@ -396,12 +393,12 @@ OURS = {
             });
 
             string Lua1(string code) => Lua.DoString(code).CastToString();
-            string Seats(uint[] seats, bool turns) => "local o = {} for i, id in ipairs{" + string.Join(",", seats) + "} do o[i - 1] = id end " +
-                "local s, why = require('lib.seats').new(o, " + (turns ? "true" : "false") + ", true) ";
+            string Seats(uint[] seats, bool turns, bool pvp = false) => "local o = {} for i, id in ipairs{" + string.Join(",", seats) + "} do o[i - 1] = id end " +
+                "local s, why = require('lib.seats').new(o, " + (turns ? "true" : "false") + ", true, " + (pvp ? "true" : "false") + ") ";
             string May(uint[] seats, bool turns, (int Actor, uint From) a) =>
                 Lua1(Seats(seats, turns) + $"return tostring(s:may({a.From}, {a.Actor}, 7))");
-            string Points(uint[] seats, bool turns, (int, int)[] points) =>
-                Lua1(Seats(seats, turns) + "local t = {} " + string.Concat(points.Select(p => $"t[#t + 1] = s:point({p.Item1}, {p.Item2}) ")) + "return table.concat(t, ' ')");
+            string Points(uint[] seats, bool turns, (int, int)[] points, bool pvp = false) =>
+                Lua1(Seats(seats, turns, pvp) + "if not s then return why end " + "local t = {} " + string.Concat(points.Select(p => $"t[#t + 1] = s:point({p.Item1}, {p.Item2}) ")) + "return table.concat(t, ' ')");
             string WebMay(int rules, int ask) => (bool)answer["rules"][rules]["may"][ask] ? "true" : "false";
             string Takes(byte[] payload) => Read("reel", payload, out _).IsNil() ? "dropped" : "read";
             string WebTakes(int at) => answer["read"][at]["fields"].Type == JTokenType.Object ? "read" : "dropped";
@@ -427,7 +424,7 @@ OURS = {
                 ("R7 reels whose first spin did not run", Takes(unspun), WebTakes(1)),
                 // (their turns are the owners' of the four seats that are asked for)
                 ("the parity rules of a room, by what the others know", string.Join(" ", rooms.Select(Common)), string.Join(" ", answer["rooms"].Select(v => (string)v))),
-                ("P4 a party seat that is nobody's", Lua1(Seats(duel, false) + "return s and 'taken' or why"), WebPoints(3) == "9 7 7 9" ? "taken" : WebPoints(3)),
+                ("P4 a party seat that is nobody's", Points(duel, false, plain, true), WebPoints(3)),
             };
             foreach (var (name, ours, web) in asked) TestContext.Out.WriteLine($"{(ours == web ? "same" : "DIFFERENT")}: {name}: FFXU {ours}, web {web}");
             Assert.That(Known, Is.SubsetOf(asked.Select(a => a.Name)), "a name in Known that no question has");

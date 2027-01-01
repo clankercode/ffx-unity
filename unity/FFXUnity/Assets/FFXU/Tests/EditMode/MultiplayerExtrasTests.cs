@@ -333,11 +333,11 @@ end
         public void EachPartHasAFrameHandlerOfItsOwnAndLoadsInItsFirstCall()
         {
             using var p = new Player(_dir, sides: true, connect: false);
-            Assert.That(p.Mod.Handlers[(int)ModEvent.Frame].Count, Is.EqualTo(5), "the core's, the fiends', both duels' and the scenes'");
+            Assert.That(p.Mod.Handlers[(int)ModEvent.Frame].Count, Is.EqualTo(6), "the core's, the fiends', both duels', the scenes' and the duels' windows'");
             Assert.That(p.Lua("X.fiends == nil and X.duels == nil and X.blitz == nil and X.mirror == nil"), Is.EqualTo("true"), "nothing is loaded with the mod");
             p.Frame();
             Assert.That(p.Lua("X.fiends and X.hunt and X.duels and X.blitz and X.mirror and X.possess and true"), Is.EqualTo("true"));
-            TestContext.Out.WriteLine("the first calls, core first: " + string.Join(", ", p.Worst.Take(5)) + " steps");
+            TestContext.Out.WriteLine("the first calls, core first: " + string.Join(", ", p.Worst.Take(6)) + " steps");
             Assert.That(p.Worst.Max(), Is.LessThan(Most));
             Assert.That(p.Game.Bound, Is.Empty, "and out of a room no key is taken");
         }
@@ -363,6 +363,7 @@ end
         {
             using var p = new Player(_dir);
             p.Join();
+            string longest = p.Lua("ROOM.longest");
             p.Do("GOT = {} ROOM:route(77, 9000, function(from, body) GOT[#GOT + 1] = from .. ' ' .. #body end)");
             Assert.That(p.Lua("ROOM.longest"), Is.EqualTo("9000"));
             double ignored = double.Parse(p.Lua("ROOM.ignored"));
@@ -372,7 +373,7 @@ end
             Assert.That(double.Parse(p.Lua("ROOM.ignored")), Is.EqualTo(ignored + 4), "what is too long for its channel stays so, however long another's may be");
             Assert.That(p.Lua("ROOM:relay(77, 0, 0, 'x') ~= nil"), Is.EqualTo("true"));
             p.Do("ROOM:route(77, 9000, nil)");
-            Assert.That(p.Lua("ROOM.longest .. ' ' .. tostring(ROOM:relay(77, 0, 0, 'x'))"), Is.EqualTo("1908 nil"), "closed again: the scenes are the longest now");
+            Assert.That(p.Lua("ROOM.longest .. ' ' .. tostring(ROOM:relay(77, 0, 0, 'x'))"), Is.EqualTo(longest + " nil"), "closed again: a duel's records are the longest now");
             p.Do("ROOM:open(78, 1, 40) ROOM:route(78, 50, function() end)");
             Assert.That(p.Lua("tostring(ROOM.opened[78]) .. ' ' .. ROOM.limits[78]"), Is.EqualTo("nil 50"), "a channel is one of the two");
         }
@@ -574,7 +575,7 @@ end
         {
             foreach (var (what, before, claim) in new (string, Action<Game>, int)[]
                      {
-                         ("all is there", g => { }, 0x60), ("no game runs", g => g.Valid = false, 0x40),
+                         ("all is there", g => { }, 0x60), ("no game runs", g => { g.Valid = false; g.Battle.NoDuels = true; }, 0x40),
                          ("something changes battles", g => g.Changer = "Supercharge is on", 0x40),
                      })
             {
@@ -584,9 +585,10 @@ end
                 p.Frames(5);
                 p.Stand(9);
                 p.Frames(5);
-                // (beside the rules of shared battles, which this FFXU knows whatever its game does now)
-                Assert.That(Claims(p.SentOn(1).Last()), Is.EqualTo((6, 0xFF, 0, claim)), what);
-                Assert.That(p.Lua("X:fiends_able()"), Is.EqualTo((claim & 0x20) != 0 ? "true" : "false"), what + ": may we host such a room?");
+                // (beside the rules of shared battles, which this FFXU knows whatever its game does now; and then a duel can be fought as well)
+                bool able = (claim & 0x20) != 0;
+                Assert.That(Claims(p.SentOn(1).Last()), Is.EqualTo((able ? 0x46 : 0x06, 0xFF, 0, claim)), what);
+                Assert.That(p.Lua("X:fiends_able()"), Is.EqualTo(able ? "true" : "false"), what + ": may we host such a room?");
             }
         }
 
@@ -603,11 +605,11 @@ end
             Assert.That(said, Does.Contain(0x40), "we stand still, and nobody waits for the next second's Pose");
         }
 
-        /// <summary>FFXU can neither fight a duel nor hold the script machine: nothing is claimed, read, sent or answered.</summary>
+        /// <summary>This game can neither fight a duel nor hold the script machine: nothing is claimed, read, sent or answered.</summary>
         [Test]
         public void WithoutTheGamesSideDuelsAreDroppedAsBefore()
         {
-            using var p = new Player(_dir);
+            using var p = new Player(_dir, before: g => g.Battle.NoDuels = true);
             p.Join();
             p.Say(p.From(7, 1, Pose(30, caps: 0x42, caps2: 0x31), 1));
             p.Sent();
@@ -617,7 +619,7 @@ end
             Assert.That(double.Parse(p.Lua("ROOM.dropped")), Is.EqualTo(dropped + 2));
             Assert.That(p.Sent().Where(s => s.StartsWith("9:", StringComparison.Ordinal) || s.StartsWith("10:", StringComparison.Ordinal)), Is.Empty, "a desktop player's challenge times out");
             Assert.That(p.Lua("ROOM:relay(9, 0, 0, 'x') == nil and ROOM:relay(10, 0, 0, 'x') == nil"), Is.EqualTo("true"));
-            Assert.That(p.Lua("X.duels == nil and X.blitz == nil"), Is.EqualTo("true"));
+            Assert.That(p.Lua("X.duels:caps() == 0 and X.blitz == nil"), Is.EqualTo("true"));
         }
 
         [Test]
@@ -696,7 +698,7 @@ end
             p.Frames(6);
             Assert.That(p.Lua("LOADED .. ' ' .. X.blitz.match.phase"), Is.EqualTo(0x68C0 + " loading"));
             Assert.That(p.Lua("ROOM.limits[10]"), Is.EqualTo("97"), "and nothing so long is looked at any more");
-            TestContext.Out.WriteLine($"a Start of {start.Length} bytes; each handler's worst: " + string.Join(", ", p.Worst.Take(5)));
+            TestContext.Out.WriteLine($"a Start of {start.Length} bytes; each handler's worst: " + string.Join(", ", p.Worst.Take(6)));
             Assert.That(p.Worst.Max(), Is.LessThan(Most));
         }
 
@@ -753,13 +755,13 @@ end
             Assert.That(p.Lua("X.duels.duel.phase"), Is.EqualTo("asked"));
             string put = "for i = 1, 400 do X.duel_box:put({0}, ('x'):rep(40)) end";
             p.Do(put.Replace("{0}", "12"));
-            Assert.That(p.Lua("X.duel_box.last - X.duel_box.first + 1 .. ' ' .. tostring(X.duel_box.burst)"), Is.EqualTo("8 false"), "of a third player eight wait");
+            Assert.That(p.Lua("X.duel_box.last - X.duel_box.first + 1 .. ' ' .. tostring(X.duel_box.burst ~= false)"), Is.EqualTo("8 false"), "of a third player eight wait");
             p.Do("for id = 100, 200 do X.duel_box:put(id, ('x'):rep(40)) end");
             Assert.That(p.Lua("X.duel_box.senders"), Is.EqualTo("16"));
             p.Frames(4);
             Assert.That(p.Lua("X.duels.duel.phase"), Is.EqualTo("asked"), "and the duel goes on");
             p.Do(put.Replace("{0}", "7"));
-            Assert.That(p.Lua("X.duel_box.last - X.duel_box.first + 1 .. ' ' .. tostring(X.duel_box.burst)"), Is.EqualTo("256 true"));
+            Assert.That(p.Lua("X.duel_box.last - X.duel_box.first + 1 .. ' ' .. tostring(X.duel_box.burst ~= false)"), Is.EqualTo("256 true"));
             p.Frame();
             Assert.That(p.Lua("X.duels.duel"), Is.EqualTo("nil"));
         }
@@ -837,7 +839,7 @@ end
             Assert.That((p.Game.Lent.Keys.Single(), p.Game.Hidden), Is.EqualTo((3, true)));
             p.Frames(5);
             Assert.That(p.Game.Poses.Last().X, Is.EqualTo(12f), "they stand where we do");
-            Assert.That(Claims(p.SentOn(1).First()), Is.EqualTo((6, 3, 0x2017, 0x60)), "and the others hear it at once");
+            Assert.That(Claims(p.SentOn(1).First()), Is.EqualTo((0x46, 3, 0x2017, 0x60)), "and the others hear it at once");
             p.Host.Fire(ModEvent.Key, "walk_as");
             p.Frames(5);
             Assert.That((p.Game.Lent.Count, p.Game.Hidden, Claims(p.SentOn(1).Last()).Slot), Is.EqualTo((0, false, 0xFF)));
@@ -1080,7 +1082,7 @@ end
                 }
             });
             TestContext.Out.WriteLine($"{flood}, {n} messages: core {p.Worst[0]}, fiends {p.Worst[1]}, blitz {p.Worst[2]}, duels {p.Worst[3]}, scenes {p.Worst[4]} steps");
-            Assert.That(p.Worst.Max(), Is.LessThan(Most), string.Join(", ", p.Worst.Take(5)));
+            Assert.That(p.Worst.Max(), Is.LessThan(Most), string.Join(", ", p.Worst.Take(6)));
             Assert.That(p.Link.State, Is.EqualTo(NetState.Up));
             p.Frames(120, 16);
             Assert.That(p.Lua("X.fiends.broken"), Is.EqualTo("nil"));

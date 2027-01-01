@@ -5,6 +5,13 @@
 #   FFXU_MP_BIN=DIR tools/mp-pair.sh --two [options]    two players: the first makes a Wander room, the second joins it
 #   FFXU_MP_BIN=DIR tools/mp-pair.sh --coop [options]   two players in a Co-op room, and one shared battle to its end
 #   FFXU_MP_BIN=DIR tools/mp-pair.sh --fiends [options] the same in a Fiend Master room: the second player has the fiends
+#   ... --bot --duel, --two --duel                      and then two duels, three against three (see below)
+#
+# With --duel PairA challenges the other, and after that duel the other challenges PairA, who gives that one up after a few
+# turns. Both are fought on the Calm Lands duel ground with synced stats. It passes when both games said the same of how each
+# ended, every hash they compared was equal, and each player's characters, gear and items were as before. The other of --bot
+# has to be the web client (tools/tests/mp_cross_smoke.sh --with-ffxu --duel): it checks the Start and sends one, but plays no
+# battle, so it gives the first one up. Take a --devsave with the whole party (109). --shot takes a picture in every part.
 #
 # A shared battle is begun by the first player's mod (ffxu.battle_sync.begin): a random battle of the nearest room that has
 # any. Confirm is pressed in both games every 2 s, which picks the first command there is and ends the screens after the
@@ -21,7 +28,7 @@
 #   --mod DIR                   the mod to copy (default: this checkout's bundled mods/multiplayer)
 #   --devsave N                 the developer save both start on (default 7)
 #   --relay URL                 a relay that runs already: ws://127.0.0.1:PORT/ffxmp or tcp://127.0.0.1:PORT only
-#   --timeout S                 the whole wait, boots included (default 900)
+#   --timeout S                 the whole wait, boots included (default 900, with --duel 2400)
 #   --shot                      a picture of each player's window at the end, into the run folder
 #
 # FFXU_MP_BIN is the folder with ffx-multiplayer-server and ffxmp-bot (or FFXU_TEST_RELAY_BIN names the server, and the
@@ -34,7 +41,7 @@ set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 xleft=${MP_PAIR_XLEFT:-$root/tools/xleft.sh} # another program in the tests only
 quit_wait=${MP_PAIR_QUIT_WAIT:-30} term_wait=15 # seconds a player gets to quit when asked, and to go after a TERM
-usage() { sed -n '2,31p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '2,38p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 die() { printf 'mp-pair: %s\n' "$*" >&2; exit 2; }
 # Goes to 3, the output main began with: a signal's trap runs with the redirection of what it broke into (the verdict's).
 note() { printf '[%4ds] %s\n' "$SECONDS" "$*" | tee -a "$dir/steps.log" >&3; }
@@ -71,9 +78,9 @@ end_pid() { # PID of a child of this script: TERM, then KILL after 5 s
 
 kind_of() { case $1 in coop) echo 1 ;; fiends) echo 2 ;; *) echo 4 ;; esac; } # the protocol's number of a room's mode
 
-# Copies the mod to DST, switched on, with the watch on figures and the driver: SRC DST NAME create|join CODE [MODE]
+# Copies the mod to DST, switched on, with the watch on figures and the driver: SRC DST NAME create|join CODE [MODE [yes: duels]]
 prepare_mod() {
-    local src=$1 dst=$2 name=$3 role=$4 code=$5 kind=${6:-4} f
+    local src=$1 dst=$2 name=$3 role=$4 code=$5 kind=${6:-4} duels=${7:-no} f
     [[ -f $src/mod.toml && -f $src/main.lua ]] || { echo "no mod at $src" >&2; return 1; }
     rm -rf -- "$dst"; mkdir -p "$(dirname -- "$dst")"; cp -r -- "$src" "$dst"
     find "$dst" -name '*.meta' -delete
@@ -189,6 +196,70 @@ ffxu.on("frame", function()
 end)
 end
 LUA
+    [[ $duels == yes ]] || return 0
+    { printf '\ndo local FIRST = %s\n' "$([[ $role == create ]] && echo true || echo false)"; cat <<'LUA'; } >> "$dst/main.lua"
+-- and its driver of two duels: what the buttons of lib/duel_ui.lua call, slowly enough to be seen. Who challenges picks 0 3 4 and the
+-- other 1 2 5, if they can; the second duel is challenged by the other player, and FIRST gives it up.
+local home, part, since, seq, tried, own, away, gave = 0, nil, 0, -1, 0, nil, false, false
+local function say(text) ffxu.log("PAIR duel " .. text) end
+-- our save, as far as a duel touches it: everybody's figures, abilities and gear, and the items
+local function holdings(fight)
+  local side, all = fight:side(), {}
+  local pool = side.party().pool
+  for from = 0, 6, 3 do
+    local some = {}
+    for chr = from, math.min(from + 2, 6) do if pool[chr] then some[#some + 1] = chr end end
+    if some[1] then all[#all + 1] = side.team(some, 0) or "none" end
+  end
+  return table.concat(all) .. " gil " .. ffxu.state.gil
+end
+ffxu.on("frame", function()
+  local now, flow, fight = ffxu.clock.ms(), extras.duels, extras.duel_fight
+  if not (flow and fight and room:joined()) or #room:list() < 2 then return end
+  if not lobby.open then lobby:toggle() end -- (the window of the duels is beside it)
+  local b, duel = fight.on, flow.duel
+  local is = b and (b.decided and "decided" or b.go and "fighting" or "loading") or duel and duel.phase or "free"
+  if is ~= part then
+    if is == "free" and away then
+      away, home = false, home + 1
+      local after = holdings(fight)
+      fight:let_go()
+      say("home " .. home .. " save " .. (after == own and "intact" or "differs") .. " (" .. #own .. " bytes looked at)")
+    end
+    part, since = is, now
+    say("is " .. is)
+  end
+  if b then away = true end
+  local waited = now - since
+  if is == "free" and home < 2 and (home == 0) == FIRST and waited > 8000 and now - tried > 5000 then
+    tried = now
+    for _, id in ipairs(room.order) do
+      if id ~= room.me then
+        local bar = flow:bar(id)
+        local ok, why = false, bar
+        if not bar then ok, why = flow:challenge(id, { bracket = 50 }) end
+        if not ok then say("no challenge yet: " .. tostring(why)) end
+      end
+    end
+  elseif is == "asked" and waited > 5000 and not duel.accepted then flow:accept(duel.id)
+  elseif is == "draft" then
+    if duel.draft.seq ~= seq then seq, since = duel.draft.seq, now return end
+    if waited > 3500 and flow.ORDER[seq + 1] == duel.mine and duel.picked ~= seq then
+      local pool = fight:party().pool
+      for _, chr in ipairs(duel.mine == "a" and { 0, 3, 4, 1, 2, 5, 6 } or { 1, 2, 5, 0, 3, 4, 6 }) do
+        if pool[chr] and not duel.draft.taken[chr] then flow:pick(chr) say("picks " .. chr) break end
+      end
+    end
+  elseif is == "preview" and waited > 9000 and not duel.said_ready then
+    own = holdings(fight)
+    flow:ready(duel.id)
+  elseif is == "fighting" and FIRST and home == 1 and not gave and b.turn >= 4 and waited > 20000 then
+    gave = fight:give_up() == true
+    say("gives up on turn " .. b.turn)
+  end
+end)
+end
+LUA
 }
 
 bot_refused() { # the relay's refusal of the bot, from a run folder
@@ -207,17 +278,18 @@ mod_stopped() {
 
 draws_figures() { grep -rqE 'field[.]figure' --include='*.lua' "$1"; } # does this mod show others at all?
 
-# What the logs of a run folder show: MODE bot|bot-coop|bot-fiends|two|coop|fiends, DIR, yes|no (does the mod draw figures). Prints a
-# line per step that is met, then PASS or FAIL and the first step that is not; exits 0 or 1.
+# What the logs of a run folder show: MODE bot|bot-coop|bot-fiends|two|coop|fiends, DIR, yes|no (does the mod draw figures), yes|no (are
+# there duels). Prints a line per step that is met, then PASS or FAIL and the first step that is not; exits 0 or 1.
 verdict() {
     python3 -I - "$@" <<'PY'
 import json, os, re, struct, sys
 mode, folder, figures = sys.argv[1:4]
+duels = sys.argv[4:5] == ["yes"]
 A, B, BOT = "PairA", "PairB", "PairBot"
 shared = mode.removeprefix("bot-") in ("coop", "fiends")
-# What a Pose claims: caps the two parity rules; caps2 the hash without cues, fiend seats in a room of shared battles, and
-# visible fiends where they can walk. Never duels or blitzball duels: no FFXU can play those.
-CAPS, CAPS2, FIENDS = 0x06, 0x50 if shared else 0x40, 0x20
+# What a Pose claims, in every room: caps duels and the two parity rules; caps2 the hash without cues, fiend seats in a room of shared
+# battles, and visible fiends where they can walk. Never blitzball duels: no FFXU can play those.
+CAPS, CAPS2, FIENDS = 0x40 | 0x02 | 0x04, 0x50 if shared else 0x40, 0x20
 KIND, ROOM = {"coop": ("1", "Co-op"), "fiends": ("2", "Fiend Master")}.get(mode.removeprefix("bot-"), ("4", "Wander"))
 
 def text(name):
@@ -284,6 +356,34 @@ def fought(log, who):
          apart.group(1) if apart else "%d hashes compared, %d equal" % (compared, equal)),
     ]
 
+def duelled(log, who):
+    """The two duels in a player's log: of each its numbers and how it ended, and the steps it met. hashes: does the other play too?"""
+    steps, ends = [], []
+    fights = re.findall(r"\[mod multiplayer\] duel ([0-9a-f]{8}): we fight (\S+) for duel ([0-9a-f]{8}), rules (0x[0-9a-f]+), bracket (\d+)", log)
+    for n in (0, 1):
+        name = "%s's %s duel " % (who, ("first", "second")[n])
+        if n >= len(fights):
+            return steps + [(name + "has its battle", False, "")], ends
+        battle, _, duel, rules, bracket = fights[n]
+        line = r"\[mod multiplayer\] duel " + battle + ": "
+        go, end = re.search(line + "Go$", log, re.M), re.search(line + r"decided on turn (\d+): (\w+)", log)
+        over = re.search(line + r"over \((\w+)\) after (\d+) turns, (\d+) hashes compared, (\d+) equal", log)
+        apart = re.search(line + "(DESYNC.*)", log)
+        save = said(log, r"duel home %d save (\w+)" % (n + 1))
+        turns, compared, equal = map(int, over.groups()[1:]) if over else (0, 0, 0)
+        steps += [
+            (name + "has its battle", True, "battle %s, rules %s, S.Lv %s" % (battle, rules, bracket)),
+            (name + "began with one Go", bool(go), ""),
+            (name + "is decided", bool(end), "%s on turn %s" % (end.group(2), end.group(1)) if end else ""),
+            (name + "was played to its end", bool(over), "%s after %d turns" % (over.group(1), turns) if over else ""),
+        ]
+        if mode == "two":
+            steps.append((name + "was the other's at every turn", compared > 0 and compared >= turns - 1 and equal == compared and not apart,
+                          apart.group(1) if apart else "%d hashes compared, %d equal" % (compared, equal)))
+        steps.append((name + "left the own save as it was", bool(save) and save.group(1) == "intact", save.group(0).split("PAIR ")[1] if save else ""))
+        ends.append((battle, duel, end and end.group(2)))
+    return steps, ends
+
 def shows(log, who, other):
     shown = said(log, "figure shown name=" + other + r" (.*)")
     refused = said(log, "(figure refused: .*)")
@@ -316,9 +416,14 @@ if not mode.startswith("bot"):
         (one, met), (other, theirs) = fought(a, A), fought(b, B)
         steps += met + theirs
         steps.append(("both played the same battle", bool(one) and one == other, one or ""))
+    if duels:
+        (met, one), (theirs, other) = duelled(a, A), duelled(b, B)
+        steps += met + theirs
+        steps.append(("both say the same of both duels", len(one) == 2 and one == other, ", ".join(str(end) for _, _, end in one)))
+        steps.append((A + " gave the second one up", len(one) == 2 and one[1][2] == "b_forfeits", ""))
     sys.exit(finish(steps))
 
-joined, ids, poses, short, capped, clock, events, gone = None, set(), [], 0, [], [], {}, []
+joined, ids, poses, short, capped, judged, clock, events, gone = None, set(), [], 0, [], [], [], {}, []
 for line in text("bot.jsonl").splitlines():
     try:
         m = json.loads(line)
@@ -327,6 +432,8 @@ for line in text("bot.jsonl").splitlines():
     if not isinstance(m, dict):
         continue
     kind = m.get("type")
+    if m.get("event") == "start":
+        judged.append(m) # (with duels: each Start, and what the web client says of it)
     if m.get("event"):
         events.setdefault(m["event"], m) # (the bot's own words on the battle: the first of each)
     if kind == "RoomLeft" or kind == "MemberLeft" and m.get("id") in ids:
@@ -358,6 +465,14 @@ steps += [
 ]
 if figures == "yes":
     steps += sees(a, A, BOT)
+if duels:
+    met, ends = duelled(a, A)
+    steps += met
+    for n, whose in enumerate((A, BOT)):
+        m = judged[n] if n < len(judged) else {}
+        steps.append(("the web client agrees with the %s duel's Start, %s's" % (("first", "second")[n], whose), bool(m) and not m.get("problem"),
+                      str(m.get("problem")) if m.get("problem") else "%s bytes, rules 0x%x, battle %08x" % (m["bytes"], m["rules"], m["battle"]) if m else ""))
+    steps.append(("both ended as the players left them", [end for _, _, end in ends] == ["b_forfeits", "b_forfeits"], ", ".join(str(end) for _, _, end in ends)))
 if shared:
     # One game only is here: the bot has the other client's messages and rules, and no battle of its own to compare
     rules = re.search(r"battles are shared by rules (0x[0-9a-f]{2})", a)
@@ -443,7 +558,8 @@ start_player() { # A|B HOST create|join CODE
         note "player synced to $h"
     fi
     reach "$h" || { why="no tunnel to $h ($dir/tunnel-$h.log)"; return 1; }
-    prepare_mod "$mod" "$dir/$who.mods/multiplayer" "Pair$who" "$role" "$code" "$(kind_of "$([[ $mode == bot ]] && echo "$room" || echo "$mode")")" || { why="the mod did not copy"; return 1; }
+    prepare_mod "$mod" "$dir/$who.mods/multiplayer" "Pair$who" "$role" "$code" "$(kind_of "$([[ $mode == bot ]] && echo "$room" || echo "$mode")")" "$duel" \
+        || { why="the mod did not copy"; return 1; }
     mods=${remote_of[$h]}/.scratch/pair-$(basename -- "$dir")/$who
     on "$h" "mkdir -p '$mods'"
     rsync -a "$dir/$who.mods/" "$h:$mods/" || { why="the mod did not reach $h"; return 1; }
@@ -605,23 +721,46 @@ gone() { # what of ours has ended although the run goes on
 }
 
 start_bot() { # beside PairA, round the place it stands. A room FFXU makes lets in only who asks for handover.
-    local at code
+    local at code more=()
+    [[ $duel != yes ]] || more=(--duel both)
     at=$(sed -n 's/.*PAIR at room=\([0-9]*\) x=\(\S*\) y=\(\S*\) z=\(\S*\).*/\1 \2,\3,\4/p' "$dir/A.mod.log" | head -n 1)
     code=$1
     printf '{"op":"join","code":"%s"}\n' "$code" > "$dir/bot.in"
     "$bin/ffxmp-bot" --server "127.0.0.1:$port" --name PairBot --color 0xffb74dff --presence-sim --room "${at%% *}" --features handover \
         --handover-answer decline $([[ $room == wander ]] || echo "--battle=$room") \
-        "--center=${at#* }" --radius 25 --lap 10 --linger never --hide Pong,PingTable,LinkTable,Ack \
+        "${more[@]}" "--center=${at#* }" --radius 25 --lap 10 --linger never --hide Pong,PingTable,LinkTable,Ack \
         < "$dir/bot.in" > "$dir/bot.jsonl" 2> "$dir/bot.log" 3>&- &
     bot=$!
     echo "bot $!" >> "$dir/pids"
     note "PairBot joins $code and walks round ${at#* } in room ${at%% *} (pid $bot)"
 }
 
+# The part of a duel a player is in, as its driver says it: free, draft, fighting...
+part_of() { # nothing while there is no log yet
+    [[ ! -f $dir/$1.mod.log ]] || sed -n 's/.*PAIR duel is //p' "$dir/$1.mod.log" | tail -n 1
+}
+
+declare -A pictured=() pictures=() pictured_at=()
+picture() { # A|B NAME: of its window, into the run folder
+    [[ -n ${run_of[$1]:-} ]] || return 0
+    "$xleft" --host "${host_of[$1]}" shot "$(basename -- "${run_of[$1]}")" "$dir/$2.png" > "$dir/$2.shot.log" 2>&1 \
+        || note "no picture of Pair$1 ($dir/$2.shot.log)"
+}
+# One in every part of a duel, and while it is fought another each 15 s.
+picture_duel() {
+    local now; now=$(part_of "$1")
+    [[ -n $now ]] || return 0
+    if [[ $now == "${pictured[$1]:-}" ]]; then
+        [[ $now == fighting && ${pictures[$1]:-0} -lt 60 ]] && (( SECONDS - ${pictured_at[$1]} >= 15 )) || return 0
+    fi
+    pictured[$1]=$now pictured_at[$1]=$SECONDS pictures[$1]=$(( ${pictures[$1]:-0} + 1 ))
+    picture "$1" "$(printf '%s-%02d-%s' "$1" "${pictures[$1]}" "$now")"
+}
+
 main() {
     exec 3>&1 # (note's; what runs in the background does not get it, or it would keep a reader of ours waiting)
     # not local: the EXIT trap (stop_all) reads them once main is gone
-    mode='' room=wander host=auto player=$root/.build/player/linux64 sync=1 mod='' devsave=7 url='' timeout=900 shot=0 bin=''
+    duel=no mode='' room=wander host=auto player=$root/.build/player/linux64 sync=1 mod='' devsave=7 url='' timeout='' shot=0 bin=''
     dir='' why='' figures=no second=0 code='' lines=0 met=0 status=1
     local first who
     mod=$root/unity/FFXUnity/Assets/StreamingAssets/mods/multiplayer
@@ -629,6 +768,7 @@ main() {
         case $1 in
             --bot|--two|--coop|--fiends) [[ -z $mode ]] || die "one of --bot, --two, --coop and --fiends"; mode=${1#--}; shift; continue ;;
             --no-sync) sync=0; shift; continue ;;
+            --duel) duel=yes; shift; continue ;;
             --shot) shot=1; shift; continue ;;
             --room|--host|--player|--mod|--devsave|--relay|--timeout) (( $# > 1 )) || die "$1 needs a value" ;;
             *) usage ;;
@@ -642,6 +782,9 @@ main() {
     [[ -n $mode ]] || usage
     [[ $room =~ ^(wander|coop|fiends)$ ]] || die "--room is wander, coop or fiends"
     [[ $mode == bot || $room == wander ]] || die "--room goes with --bot: --coop and --fiends are two players"
+    [[ $duel == no || $mode == bot || $mode == two ]] || die "--duel goes with --two, and with --bot for the web client"
+    [[ $duel == no || $room == wander ]] || die "--duel and --room $room are two runs: the duels are fought in a Wander room"
+    [[ -n $timeout ]] || { timeout=900; [[ $duel == no ]] || timeout=2400; }
     [[ $host =~ ^(auto|x-left|x-boss)$ ]] || die "--host is auto, x-left or x-boss"
     [[ $devsave =~ ^[1-9][0-9]*$ ]] || die "--devsave is a developer save's number, 1 or more"
     [[ $timeout =~ ^[1-9][0-9]*$ ]] || die "--timeout is in seconds"
@@ -678,7 +821,7 @@ main() {
     while :; do
         for who in "${!launcher[@]}"; do pull_log "$who"; note_waits "$who"; done
         status=0
-        verdict "$mode$([[ $room == wander ]] || echo "-$room")" "$dir" "$figures" > "$dir/verdict.txt" || status=$?
+        verdict "$mode$([[ $room == wander ]] || echo "-$room")" "$dir" "$figures" "$duel" > "$dir/verdict.txt" || status=$?
         met=$(grep -c '^ok: ' "$dir/verdict.txt" || true)
         if (( met > lines )); then
             while IFS= read -r first; do note "$first"; done < <(sed -n "$((lines + 1)),${met}p" "$dir/verdict.txt")
@@ -696,6 +839,12 @@ main() {
         if [[ $mode == coop || $mode == fiends || $room != wander ]] && grep -qs 'PAIR begins' "$dir/A.mod.log"; then
             confirm A; [[ $mode == bot ]] || confirm B
         fi
+        if [[ $duel == yes ]]; then
+            for who in "${!launcher[@]}"; do
+                [[ $(part_of "$who") != @(fighting|decided) ]] || confirm "$who"
+                (( ! shot )) || picture_duel "$who"
+            done
+        fi
         why=$(gone) && break
         (( SECONDS < timeout )) || { why="$timeout s are over"
             for who in "${!waited[@]}"; do [[ -z ${waited[$who]} ]] || why+="; Pair$who still waits on ${host_of[$who]}: ${waited[$who]}"; done
@@ -704,9 +853,7 @@ main() {
     done
     if (( shot )); then
         for who in "${!launcher[@]}"; do
-            [[ -n ${run_of[$who]:-} ]] || continue
-            "$xleft" --host "${host_of[$who]}" shot "$(basename -- "${run_of[$who]}")" "$dir/$who.png" > "$dir/$who.shot.log" 2>&1 \
-                || note "no picture of Pair$who ($dir/$who.shot.log)"
+            picture "$who" "$who"
         done
     fi
     stop_all

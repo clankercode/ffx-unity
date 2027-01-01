@@ -1,7 +1,7 @@
 -- The parts of the mod that stand beside the core, each with a frame handler (and so a budget) of its own: visible fiends and
--- Hunt (lib/fiends.lua, lib/hunt.lua), blitzball duels (lib/blitz.lua), duels (lib/duels.lua), and the scene mirror with
--- Possess (lib/scene_mirror.lua, lib/possess.lua). This file joins them to the room and to FFXU's calls. main.lua makes it,
--- tells it the room's events and asks it before a LeaveRoom.
+-- Hunt (lib/fiends.lua, lib/hunt.lua), blitzball duels (lib/blitz.lua), duels (lib/duels.lua, their battle lib/duel_fight.lua,
+-- their windows lib/duel_ui.lua), and the scene mirror with Possess (lib/scene_mirror.lua, lib/possess.lua). This file joins
+-- them to the room and to FFXU's calls. main.lua makes it, tells it the room's events and asks it before a LeaveRoom.
 --
 -- A handler loads its library in its first call, long before a room can be joined: loading the mod is one call with one
 -- budget too. What the core tells is only noted here and done in the handler, which comes after the core's in the same frame.
@@ -12,13 +12,14 @@ extras.PRICES = {} -- (for the tests, which hold each to what it really takes; R
 
 -- Steps. What Hunt may take beside the fiends; what the two kinds of duels may, their reading included; the scenes.
 local HUNT, DUELS, BLITZ, SCENES = 6000, 16500, 17000, 17000
--- What a duels' tick is given of that; to hand over a message (every 8 bytes of it are one more), and to say who left.
-local DUELS_TICK, HANDING, PARTING = 6000, 230, 400
+-- What a duels' tick is given of that, and while their battle is on; to hand over a message (every 8 bytes of it are one more),
+-- and to say who left.
+local DUELS_TICK, FIGHT_TICK, HANDING, PARTING = 6000, 1500, 230, 400
 -- To pass on a member's pose; to move somebody a little on, that when they have somewhere else to go, and to pass over
 -- somebody who stands; to look who is drawn as somebody else, and that a member.
 local HEARING, GLIDING, TURNING, PASSING, SIFTING, SIFTING_EACH = 95, 325, 175, 85, 250, 85
 for name, steps in pairs{ HANDING = HANDING, PARTING = PARTING, HEARING = HEARING, GLIDING = GLIDING, TURNING = TURNING,
-  PASSING = PASSING, SIFTING = SIFTING, SIFTING_EACH = SIFTING_EACH, ROUTED = 330 } do extras.PRICES[name] = steps end
+  PASSING = PASSING, SIFTING = SIFTING, SIFTING_EACH = SIFTING_EACH, ROUTED = 350 } do extras.PRICES[name] = steps end
 -- Can battles be begun here? Looked at this often (ms). Who was refused the battle does not say so for BARRED_MS.
 local LOOK_MS, BARRED_MS = 1000, 30000
 -- How long somebody takes from one pose to the next at least and at most (ms), and what is a jump (units).
@@ -41,11 +42,14 @@ local KEYS = {
 -- ours.
 -- can(): was it not refused just now? refused(): why the game did not begin a battle after all, once, or nil.
 -- hand_over(): another part of this mod holds it from now on, and gives it back itself.
+-- stand_aside(on): a duel has it now (lib/duel_fight.lua), or no more. It gives it back too, unless holds() says that it is
+-- still lent.
 function extras.lender(sync)
-  local held, barred_ms = false, 0
+  local held, barred_ms, aside = false, 0, false
   return {
     lend = function()
       if not (sync and sync.acquire) then return false, "this FFXU has no shared battles" end
+      if aside then return held, "a duel is on" end
       if held then
         local now = sync.status()
         if now.owner == ffxu.id and now.role then return true end
@@ -61,14 +65,16 @@ function extras.lender(sync)
       return true
     end,
     give_back = function()
-      if held then sync.release() end
+      if held and not aside then sync.release() end
       held = false
     end,
     can = function() return ffxu.clock.ms() >= barred_ms end,
     refused = function()
-      for _, e in ipairs(held and sync.poll(4) or {}) do if e.kind == "refused" then return e.why end end
+      for _, e in ipairs(held and not aside and sync.poll(4) or {}) do if e.kind == "refused" then return e.why end end
     end,
     hand_over = function() held = false end,
+    stand_aside = function(on) aside = on end,
+    holds = function() return held end,
   }
 end
 
@@ -91,22 +97,25 @@ function box.new(host, short, two)
 end
 
 function box:clear()
-  self.from, self.body, self.at, self.first, self.last = {}, {}, {}, 1, 0
+  self.from, self.body, self.at, self.whose, self.first, self.last = {}, {}, {}, {}, 1, 0
   self.waits, self.senders, self.left, self.burst, self.live = {}, 0, {}, false, math.huge
 end
 
 -- (room:route's take: nothing but this is done with it while messages are taken)
-function box:put(from, body)
+-- whose: the part it is for, when that is not the one read() is given: { on_wire, JUDGING: what one takes it }.
+-- must: it is kept even when too many of its sender wait. (One a duel: lib/duel_fight.lua.)
+function box:put(from, body, whose, must)
   if not self.room.code then return end
   local n, two = self.waits[from] or 0, self.two(from)
-  if two and n >= OURS or not two and (n >= THEIRS or #body > self.short or n == 0 and self.senders >= SENDERS) then
-    self.lost, self.burst = self.lost + 1, self.burst or two
+  if two and n >= OURS and not must or not two and (n >= THEIRS or #body > self.short or n == 0 and self.senders >= SENDERS) then
+    self.lost, self.burst = self.lost + 1, self.burst or two and from
     return
   end
   if n == 0 then self.senders = self.senders + 1 end
   local i = self.last + 1
   self.last, self.waits[from] = i, n + 1
   self.from[i], self.body[i], self.at[i] = from, body, self.came()
+  if whose then self.whose[i] = whose end
 end
 
 -- The core reads a member's MemberLeft now: what they sent before it goes first. And the ReplayDone: what came before it is
@@ -114,7 +123,7 @@ end
 function box:leaves(id) self.left[#self.left + 1] = { id = id, at = self.done() } end
 function box:ready() self.live = self.done() end
 
--- Hands over what can be, for `work` steps at most. part: the library's object.
+-- Hands over what can be, for `work` steps at most. part: the library's object. (leaver: who hears of those who left, for it.)
 function box:read(part, work)
   local done = self.done()
   for _ = 1, A_FRAME do
@@ -124,16 +133,18 @@ function box:read(part, work)
       if work < PARTING then return end
       work = work - PARTING
       table.remove(self.left, 1)
-      part:on_left(left.id)
+      local who = self.leaver or part
+      who:on_left(left.id)
     elseif at <= done then
-      local from, body = self.from[i], self.body[i]
-      local price = HANDING + #body / 8
+      local from, body, to = self.from[i], self.body[i], self.whose[i] or part
+      local price = HANDING + (to.JUDGING or 0) + #body / 8
       if work < price then return end
       work = work - price
-      self.from[i], self.body[i], self.at[i], self.first = nil, nil, nil, i + 1
+      self.from[i], self.body[i], self.at[i], self.whose[i], self.first = nil, nil, nil, nil, i + 1
       local n = self.waits[from] - 1
       if n == 0 then self.waits[from], self.senders = nil, self.senders - 1 else self.waits[from] = n end
-      if at >= self.live then part:on_wire(from, body:sub(28)) end -- (past the 27 bytes a Relayed has before its payload)
+      -- (what is for another part may ask that nothing more is read now)
+      if at >= self.live and to:on_wire(from, body:sub(28)) and to ~= part then return end -- (past the 27 bytes a Relayed has before its payload)
     else return end
   end
 end
@@ -216,7 +227,8 @@ end
 
 -- Each: make (its handler's first call), reset (another room, or none), leave (before the LeaveRoom), back (we stay after all),
 -- tick (a frame in a room we stay in), idle (any other frame) and holds: is there something to say or give back before we go?
-local fiends, blitz, duels, scenes = {}, {}, {}, {}
+-- And lingers: has our leaving to wait, while all goes on as before?
+local fiends, blitz, duels, scenes, cards = {}, {}, {}, {}, {}
 
 -- Takes one of KEYS, once; when others have them all it is tried again in the next room.
 local function bind(self, name)
@@ -347,9 +359,9 @@ function fiends.tick(self)
   if hunt.hunter == room.me and hunt.hunter then bind(self, "carry") end
 end
 
--- Duels and blitzball duels wait for FFXU: without the game's side (deps.duels, deps.blitz) nothing is loaded, their channels
--- stay among those the room drops, and nothing is claimed. So nobody is offered one, and who asks all the same sees their
--- challenge time out, as before there was any of this.
+-- Blitzball duels wait for FFXU: without the game's side (deps.blitz) nothing is loaded, their channel stays among those the
+-- room drops, and nothing is claimed. So nobody is offered one, and who asks all the same sees their challenge time out, as
+-- before there was any of this. So it is with duels for as long as this game can fight none (no game runs, say).
 local function member_caps(self, id, which)
   if id == self.room.me then
     local caps, caps2 = self:claims()
@@ -360,17 +372,48 @@ local function member_caps(self, id, which)
 end
 
 function duels.make(self)
-  local game = self.deps.duels
-  if not game then return end
+  local game, side, fight = self.deps.duels, self.deps.fights, nil
+  if not game then
+    if not (side and side.sync and side.sync.duel_supported) then return end
+    fight = require("lib.duel_fight").new(self, side)
+    game = fight:side()
+  end
   local Duels, room = require("lib.duels"), self.room
-  self.duels = Duels.new(setmetatable({ room = room, clock = ffxu.clock.ms, duels_supported = true,
+  self.duels = Duels.new(setmetatable({ room = room, clock = ffxu.clock.ms, duels_supported = false,
     relay = function(...) return self.say(room:relay(...)) end, caps = function(id) return member_caps(self, id, "caps") end,
+    state = function(id) local p = self.avatars.last[id] return p and p.state end,
   }, { __index = game }))
   self.duel_box = box.new(self, 27 + Duels.SHORT, function(id)
-    local duel = self.duels.duel
+    local duel = self.duels.duel or fight and fight.on and fight.on.duel
     return duel ~= nil and (id == duel.other or id == duel.me)
   end)
-  room:route(Duels.CHANNEL, 27 + Duels.LONGEST, function(from, body) self.duel_box:put(from, body) end)
+  self.duel_channel, self.duel_long = Duels.CHANNEL, 27 + Duels.LONGEST
+  self.duel_take = function(from, body) self.duel_box:put(from, body) end
+  if fight then
+    self.duel_fight, self.duel_box.leaver = fight, fight
+    fight.flow, fight.box, fight.taker = self.duels, self.duel_box, function(from, body) return fight:take(from, body) end
+    self.duels.duels_off = ffxu.store.duels_off == true
+  end
+  duels.look(self, ffxu.clock.ms())
+  duels.claim(self)
+end
+
+-- What our Pose claims of duels. One is fought by both parity rules (0x02, 0x04), which our game knows: the other player's asks
+-- whether we do.
+function duels.claim(self)
+  local own = self.duels:caps()
+  self.duel_caps = own ~= 0 and self.duel_fight and bor(own, 6) or own
+end
+
+-- Can this game fight a duel now? Only then is the channel heard, and our Pose says so.
+function duels.look(self, now)
+  if now < (self.duel_look_ms or 0) then return end
+  self.duel_look_ms = now + LOOK_MS
+  local fight, part = self.duel_fight, self.duels
+  local able = not fight or part.duel ~= nil or fight.on ~= nil or fight:supported()
+  if able == part.deps.duels_supported then return end
+  part.deps.duels_supported = able
+  self.room:route(self.duel_channel, able and self.duel_long or 0, able and self.duel_take or nil)
 end
 
 function blitz.make(self)
@@ -399,17 +442,42 @@ local function burst(b, part)
 end
 
 function duels.tick(self)
-  local part, b = self.duels, self.duel_box
+  local part, b, fight = self.duels, self.duel_box, self.duel_fight
   if not part then return end
-  if b.burst then burst(b, part) end
-  if not self.room.replaying then b:read(part, DUELS - DUELS_TICK) end
+  duels.look(self, ffxu.clock.ms())
+  duels.claim(self)
+  if b.burst then
+    if fight and fight:burst(b.burst) then b.burst = false else burst(b, part) end
+  end
+  local needs = fight and fight:needs() or 0
+  if not self.room.replaying and not (fight and fight:reading()) then
+    b:read(part, DUELS - (fight and fight.on and FIGHT_TICK or DUELS_TICK) - needs)
+  end
   -- (whatever comes of the other player says that they are there: their poses do all the time)
   local duel = part.duel
   local p = duel and self.avatars.last[duel.other]
   if p and p ~= self.duel_pose then part:heard(duel.other) end
   self.duel_pose = p
   part:tick()
+  if fight then fight:tick() end
 end
+
+-- (a battle we are out of goes on to its end, whatever room we are in)
+function duels.idle(self) if self.duel_fight then self.duel_fight:tick() end end
+function duels.lingers(self) return self.duel_fight ~= nil and self.duel_fight:lingers() end
+
+-- Something of the duel is another now, for its windows; event and what: lib/duels.lua's, and "home" when all is over.
+function extras:duel_changed(event, what) if self.duel_ui then self.duel_ui:changed(event, what) end end
+
+-- The windows of the duels have a handler, and so a budget, of their own.
+function cards.make(self)
+  if self.duel_fight then self.duel_ui = require("lib.duel_ui").new(self, self.deps.fights) end
+end
+function cards.tick(self) if self.duel_ui then self.duel_ui:tick(ffxu.clock.ms()) end end
+cards.idle = cards.tick
+function cards.reset() end
+function cards.leave() end
+function cards.holds() return false end
 
 -- A Start is longer than anything else a room says, up to 32 KiB, and to see on which channel something so long is costs by its
 -- length. So the channel takes long ones only while the one of our match is still to come.
@@ -429,11 +497,17 @@ function blitz.tick(self)
   end
 end
 
-function duels.reset(self) if self.duels then self.duels:reset() end end
+function duels.reset(self)
+  if self.duels then self.duels:reset() end
+  if self.duel_fight then self.duel_fight:room_gone() end
+end
 function blitz.reset(self) if self.blitz then self.blitz:reset() end end
-function duels.leave(self) if self.duels then self.duels:leave() end end
+function duels.leave(self)
+  if self.duels then self.duels:leave() end
+  if self.duel_fight then self.duel_fight:leave() end
+end
 function blitz.leave(self) if self.blitz then self.blitz:leave() end end
-function duels.holds(self) return self.duels ~= nil and self.duels.duel ~= nil end
+function duels.holds(self) return self.duels ~= nil and self.duels.duel ~= nil or duels.lingers(self) end
 function blitz.holds(self) return self.blitz ~= nil and self.blitz.match ~= nil end
 
 -- Makes a row of a scene one that API 69 takes. Another client may send any numbers, and a refusal looks as if they were not
@@ -550,8 +624,10 @@ end
 --     false while it is known that lend() would be refused; then we do not tell the others that we can. refused(): why the
 --     game did not begin the battle after all, or nil, asked each frame until it begins; whoever polls the battle's events
 --     itself calls extras:refused(why) instead. Without `battle` it is extras.lender(ffxu.battle_sync).
+--   fights: what lib/duel_fight.lua and lib/duel_ui.lua need for duels: sync (ffxu.battle_sync), overdrives, battle
+--     (lib/battle.lua's), lender (extras.lender's), say(text) to the player, shown(): is the room's window open?
 --   duels, blitz: the game's side of the two, as duels.new and blitz.new list it (all but room, the clock, what is sent, the
---     capabilities and `supported`). No FFXU has it yet.
+--     capabilities and `supported`). That of blitz no FFXU has yet; `duels` is for tests, in place of `fights`.
 function extras.new(deps)
   local self = setmetatable({ deps = deps, room = deps.room, avatars = deps.avatars, bound = {}, sees = 0,
     -- what the core told since a handler looked: that the room is another, that somebody came, and who left
@@ -560,7 +636,7 @@ function extras.new(deps)
     if not message or not deps.up() then return false end
     return deps.send(message)
   end
-  self.parts = { { of = fiends }, { of = blitz }, { of = duels }, { of = scenes } }
+  self.parts = { { of = fiends }, { of = blitz }, { of = duels }, { of = scenes }, { of = cards } }
   return self
 end
 
@@ -575,6 +651,7 @@ local function run(self, part)
     of.reset(self)
   end
   if not self.room:joined() or not self.deps.stays() then
+    if self.room:joined() and not part.parted and of.lingers and of.lingers(self) then return of.tick(self) end
     if self.room:joined() and not part.parted then
       part.parted = true
       of.leave(self)
@@ -644,11 +721,17 @@ end
 function extras:claims()
   local caps, caps2 = 0, 0
   if self.deps.claims then caps, caps2 = self.deps.claims() end
-  if self.duels then caps = bor(caps, self.duels:caps()) end
+  if self.duel_caps then caps = bor(caps, self.duel_caps) end
   if self.blitz then caps2 = bor(caps2, self.blitz:caps2()) end
   if self.possess then return caps, bor(caps2, self.sees), self.possess:fields() end
   return caps, bor(caps2, self.sees), Pose.NOBODY, 0
 end
+
+-- Is the battle channel heard for a duel of ours? Then a long message of it may be the duel's, its Start or a Reel: due(). And
+-- that, as it comes: true when it was (main.lua counts a second look at it).
+function extras:duelling() return self.duel_fight ~= nil and self.duel_fight.open == true end
+function extras:due(from, size) return self.duel_fight:due(from, size) end
+function extras:take_long(from, body) return self.duel_fight:take_long(from, body) end
 
 -- Could this game run the fiends of a room that asks for them? (lib/handover.lua: may we host it?)
 function extras:fiends_able() return self.sees ~= 0 end

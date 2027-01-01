@@ -212,12 +212,30 @@ end
 function battle:close()
   self.room:listen(Proto.CHANNEL, nil)
   if self.od then self.od:reset() end
-  if self.held then
+  if self.held and not self.aside_for_duel then -- (the duel's battle runs on in it, and lib/duel_fight.lua gives it back)
     if self.armed then self.sync.arm(nil) end
     self.sync.release()
   end
   self.held = false
   self:reset()
+end
+
+-- A duel of our player's has FFXU's shared battle and Overdrives for itself (lib/duel_fight.lua), until its save is back: then
+-- FFXU is armed as it was. What the room says meanwhile is heard as ever.
+function battle:stand_aside()
+  self.aside_for_duel = true
+  if self.od then self.od:standby(false) end
+end
+-- (events: what FFXU has told since then, from the one at `at` on)
+function battle:stand_back(events, at)
+  self.aside_for_duel, self.look_ms = false, 0
+  if self.held and events and events[at] then self.events, self.event_at = events, at end
+end
+
+-- The number of the next battle that our game starts, a shared one or a duel's: no two have the same.
+function battle:number()
+  self.counter = self.counter % 0xFFFF + 1
+  return self.room.me % 0x10000 * 0x10000 + self.counter
 end
 
 -- The room is gone, and all that was to be said in it.
@@ -280,7 +298,7 @@ end
 -- FFXU ends the sharing by itself when what it hangs on is gone: the player's switch, the link, the game. An event tells of
 -- it only while a battle is shared and we still hold it.
 function battle:still_armed()
-  if not self.armed or self.events[self.event_at] then return end
+  if not self.armed or self.events[self.event_at] or self.aside_for_duel then return end
   local status = self.sync.status()
   if status.role == self.armed then return end
   self.armed, self.held = nil, status.owner == ffxu.id
@@ -306,7 +324,7 @@ function battle:look_around()
       if pulse ~= self.pulses[id] then self.pulses[id], self.alive[id] = pulse, self.ms end
     end
   end
-  if self.now or self.next or self.events[self.event_at] then return end
+  if self.now or self.next or self.events[self.event_at] or self.aside_for_duel then return end
   if self.can and not self.can.data_hash then -- (connected at the title, say: the game had not read its data)
     local can = Proto.able(self.sync)
     if can and can.data_hash then
@@ -707,10 +725,9 @@ function battle:begins()
     local owners, take_turns = nil, room:known().values.take_turns
     owners, why = Seats.plan(players, room.me, room.mode == battle.FIENDS and Fiends.masters(room, players) or nil)
     if owners then
-      self.counter = self.counter % 0xFFFF + 1
       -- (counted anew, as the others do when they have our Start: listen() below goes by it)
       self.said, self.deaf, self.fighting = {}, {}, false
-      id = room.me % 0x10000 * 0x10000 + self.counter
+      id = self:number()
       seats = assert(Seats.new(owners, take_turns, true))
       body, why = self.sync.start_message{ battle = id, seats = owners, flags = take_turns and Proto.TAKE_TURNS or 0 }
     end
@@ -768,7 +785,7 @@ function battle:invited(from, m)
   if not self.open then return end
   if self.next then self:refuse(self.next, Proto.LATE) end -- the host is a battle further
   local b = new_battle(self, m.battle, from)
-  if not self.now and self.armed ~= "guest" then return self:refuse(b, Proto.REFUSED) end
+  if not self.now and (self.armed ~= "guest" or self.aside_for_duel) then return self:refuse(b, Proto.REFUSED) end
   b.whole, self.settled = m.whole, false
   if self.now then self.next = b else self.now = b end
   self:listen()
@@ -795,7 +812,7 @@ function battle:read_start(b)
   local body = r:bytes(r:left())
   b.whole, b.body, self.settled = nil, body, false
   local s, why = self.sync.read_start(body)
-  -- (a duel of two others: the desktop mod's players have them. An FFXU that reads none says so in `why`)
+  -- (a duel of two others, whatever game they play: ours goes to lib/duel_fight.lua. An FFXU that reads none says so in `why`)
   if s and bit32.band(s.rules or 0, Proto.DUEL) ~= 0 then return self:refuse(b, Proto.NO_DUEL) end
   local seats, plan
   if s then
@@ -1647,7 +1664,7 @@ end
 -- aside for an event that did not come.
 function battle:needs(now)
   if not self.open then return 0 end
-  if self.held and not self.events[self.event_at] then
+  if self.held and not self.events[self.event_at] and not self.aside_for_duel then
     self.events, self.event_at = self.sync.poll(8), 1
   end
   local b, first, said, done = self.now, self.out[1], self:first(), self.events[self.event_at]
