@@ -15,7 +15,8 @@ room.CLOSED = { [0] = "You left the room.", [2] = "The host removed you from the
 
 -- FFXU's own channel: one sticky announce a member (lib/ffxu_announce.lua).
 room.ANNOUNCE = 0xF0
--- The channels this version drops unread: battles, duels, blitzball duels. A desktop player's challenge then times out.
+-- The channels this version drops unread unless somebody asks for them (room:listen, room:route): battles, duels, blitzball
+-- duels. A desktop player's challenge to what this game cannot play then times out.
 room.DROPPED = { [3] = true, [9] = true, [10] = true }
 -- The longest relay on that channel that is read, header and all: an announce takes some twenty bytes.
 room.ANNOUNCE_MOST = 512
