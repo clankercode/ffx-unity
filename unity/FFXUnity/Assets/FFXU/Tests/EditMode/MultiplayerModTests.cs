@@ -1024,6 +1024,36 @@ function hear(id, payload) return announce:heard(room.members[id], payload) end
             Assert.That(Places(), Is.EqualTo(before), "a Co-op room's code");
         }
 
+        /// <summary>FFXU logs each field of a window that it does not know: the kinds of rooms had one (lane B621, the owner's log).</summary>
+        [Test]
+        public void TheWindowHasNoFieldThatFfxuDoesNotKnow()
+        {
+            using var l = new Lobby(_dir);
+            l.Open();
+            l.Connect();
+            l.Relay(FakeRelay.RoomList(SomeRooms));
+            foreach (string kind in new[] { "wander", "coop", "fiends" })
+            {
+                l.Pick("mode", kind);
+                l.Frame(2);
+                Assert.That(l.Item("mode").Tabs.Single(x => x.Active).Id, Is.EqualTo(kind));
+                if (kind == "wander") continue;
+                foreach (string turns in new[] { "turns", "own" })
+                {
+                    l.Pick("turns", turns);
+                    l.Frame(2);
+                    Assert.That(l.Item("turns").Tabs.Single(x => x.Active).Id, Is.EqualTo(turns));
+                }
+            }
+            foreach (byte mode in new byte[] { 4, 1, 2 })
+            {
+                l.Relay(FakeRelay.RoomJoined("BCDF", "Besaid", mode, 8, 7, 9, "{}",
+                    new[] { new FakeRelay.Member(7, "Yuna", 0xBA68C8FF), new FakeRelay.Member(9, "Tidus") }), FakeRelay.ReplayDone(0));
+                l.Frame(2);
+            }
+            Assert.That(l.Services.Logs.Where(x => x.Contains("unknown field")), Is.Empty);
+        }
+
         /// <summary>Lane B618: the avatars are three lines of buttons, whichever is picked, not connected and in a room; and with a
         /// full room of each kind the window shows all it has (review sizes: 1600 by 900 at 1280x720).</summary>
         [Test]
