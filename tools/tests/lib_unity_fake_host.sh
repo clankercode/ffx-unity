@@ -40,7 +40,8 @@ mkdir -p "$p/Assets/Sub" "$p/Assets/FFXU/Plugins/Linux/x86_64" "$p/Library" "$p/
     "$p/obj" "$p/Packages" "$p/ProjectSettings" "$p/sub"
 # The script under test is the worktree's; FAKE_HOST_UNITY_SH names another copy (an older revision, to show what a
 # test catches there).
-cp "$repo/tools/shared.sh" "$ut/"
+cp "$repo/tools/shared.sh" "$repo/tools/mem-guard.sh" "$repo/tools/test-buckets.py" "$repo/tools/check-test-filter.py" "$ut/"
+export FFXU_MIN_AVAIL_MB=0   # the simulated editor needs no memory: never wait for this machine's
 cp "${FAKE_HOST_UNITY_SH:-$repo/tools/unity.sh}" "$ut/unity.sh"
 export PATH="$bin:$PATH" REAL_RSYNC=$real_rsync SIM_HOSTROOT=$hostroot SIM_SHELL=$sim_shell SIM_UNITY_SH=$ut/unity.sh
 export SIM_CALLS=$tmp/calls SIM_RSYNC=$tmp/rsync-calls SIM_ARGV=$tmp/argv SIM_TIMES=$tmp/times FAKE_UNITY_SLEEP=0.4

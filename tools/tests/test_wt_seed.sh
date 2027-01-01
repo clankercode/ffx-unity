@@ -9,7 +9,7 @@ export GIT_AUTHOR_NAME=Test GIT_AUTHOR_EMAIL=test@localhost GIT_COMMITTER_NAME=T
 main=$tmp/main
 mkdir -p "$main/tools" "$main/unity/FFXUnity/Assets/FFXU/Runtime" "$main/unity/FFXUnity/Assets/FFXU/Plugins" \
     "$main/unity/FFXUnity/Packages" "$main/unity/FFXUnity/ProjectSettings" "$main/upstream/ffx-rust" "$main/upstream/gd-ffx"
-cp "$repo/tools/wt.sh" "$repo/tools/unity.sh" "$repo/tools/shared.sh" "$main/tools/"
+cp "$repo/tools/wt.sh" "$repo/tools/unity.sh" "$repo/tools/shared.sh" "$repo/tools/mem-guard.sh" "$main/tools/"
 printf '{"name":"FFXU.Runtime"}\n' > "$main/unity/FFXUnity/Assets/FFXU/Runtime/FFXU.Runtime.asmdef"
 printf 'class A {}\n' > "$main/unity/FFXUnity/Assets/FFXU/Runtime/A.cs"
 printf '{"dependencies":{}}\n' > "$main/unity/FFXUnity/Packages/manifest.json"

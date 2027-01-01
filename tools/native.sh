@@ -8,9 +8,23 @@ FFXU_LOCK_COMMAND="$0 $*"
 root=$repo
 # shellcheck source=tools/shared.sh
 . "$repo/tools/shared.sh"   # $shared and take_build_lock
+# shellcheck source=tools/mem-guard.sh
+. "$repo/tools/mem-guard.sh"   # mem_capped: a memory limit for each job, and a wait for free memory before it
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$shared/.build/cargo-target}"
 export FFX_NO_STEAM=1
-cap=("$repo/tools/capped.sh" nice -n 15)
+cap=(mem_capped native-build) cap_test=(mem_capped native-test)
+# The stamps of passing runs (tools/test-buckets.py; docs/dev-tools.md, "Test buckets"), keyed by the sources' contents
+# before and after the run. A caller's own ffx-rust (FFX_RUST_DIR) is not the pinned one: it leaves none. A problem here
+# is said and costs the stamp, never the run.
+own_ffx_rust=${FFX_RUST_DIR:-}
+native_buckets() { python3 -I "$repo/tools/test-buckets.py" --root "$repo" --proven "${proven:-}" "$@"; }
+native_before() {   # <plugin-key, or keys native ...>
+    [[ -z $own_ffx_rust && -n ${proven:-} ]] || return 0
+    native_buckets "$@" || printf 'native: no stamp for this run (tools/test-buckets.py failed)\n' >&2
+}
+native_prove() {
+    native_buckets "$@" || printf 'native: no stamp for this run (tools/test-buckets.py failed)\n' >&2
+}
 command="${1:-}"
 platform="${2:-linux}"
 if [[ "$command" == test ]]; then
@@ -198,6 +212,19 @@ parse_test_invocation() {
         esac
     done
 }
+# Whether the run is of whole test programs as the buckets have them: no test name, no features or profile of its own.
+whole_targets() {
+    local i
+    (( ${#libtest_args[@]} == test_quiet )) || return 1
+    for ((i = 0; i < ${#test_args[@]}; i++)); do
+        case ${test_args[i]} in
+            -p|--package|--test) (( ++i )) ;;
+            --test=*|--package=*|--lib|--bins|--doc|--no-fail-fast|-q|--quiet) ;;
+            *) return 1 ;;
+        esac
+    done
+    return 0
+}
 if [[ "$command" == test ]]; then
     parse_test_invocation "${test_args[@]}"
 fi
@@ -206,6 +233,7 @@ case "$command" in
         FFX_RUST_DIR="$("$repo/tools/ffx-rust-source.sh" --write-config)"
         export FFX_RUST_DIR
         take_build_lock
+        mem_wait "native $command"   # said here: a later wait would be hidden in the test's build log
         # Cargo locks the shared target only while it compiles; a test run then executes the built
         # files for minutes. Build and clippy hold the target throughout. Test holds it while the test
         # executables are compiled and copied out, then releases it while the private copies run (the
@@ -226,6 +254,8 @@ cd "$repo/native"
 remap="--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=cargo --remap-path-prefix=$shared=ffxu"
 case "$command" in
     build)
+        before=""
+        if [[ "$platform" == linux ]]; then before=$(native_before plugin-key); fi
         if [[ "$platform" == linux ]]; then
             "${cap[@]}" cargo build -j "${CARGO_BUILD_JOBS:-4}" --release -p ffx-unity-core
         elif [[ "$platform" == linux-portable ]]; then
@@ -283,6 +313,7 @@ case "$command" in
         # installed another lane's library and lost an x-left run).
         install -Dm755 -- "$artifact" "$own"
         git -C "$repo" rev-parse --short HEAD > "$own.rev"
+        if [[ -n $before ]]; then native_prove prove-plugin --before="$before" --plugin "$own"; fi
         printf 'Built %s (this checkout'"'"'s copy: %s)\n' "$artifact" "$own"
         ;;
     test)
@@ -298,9 +329,15 @@ case "$command" in
         trap _native_test_cleanup EXIT
         export FFXU_TEST_SKIPS="$skips"
         status=0
+        # What this run can prove: whole test programs, with the game (a game test without it returns early and passes).
+        before="" proof=()
+        if (( ! test_help && ! test_no_run )) && [[ $platform == linux && -n ${FFX_GAME_DIR:-} ]] && whole_targets; then
+            before=$(native_before keys native)
+        fi
         if (( test_help || test_no_run || test_doc_only )); then
             # Compile-only and documentation-only runs keep Cargo's own path (and lock) unchanged.
-            "${cap[@]}" cargo test -j "${CARGO_BUILD_JOBS:-4}" --release "${pkg_args[@]}" "${test_args[@]}" || status=$?
+            "${cap_test[@]}" cargo test -j "${CARGO_BUILD_JOBS:-4}" --release "${pkg_args[@]}" "${test_args[@]}" || status=$?
+            if (( test_doc_only && status == 0 && ! has_pkg )); then proof=(--doc); fi
         else
             work="$(mktemp -d "${TMPDIR:-/tmp}/ffxu-native-test.XXXXXX")"
             private="$work/bin"
@@ -375,8 +412,9 @@ case "$command" in
                                 doc_args+=("$arg")
                             done
                             (( separated )) || doc_args+=(--doc)
-                            "${cap[@]}" cargo test -j "${CARGO_BUILD_JOBS:-4}" --release \
+                            "${cap_test[@]}" cargo test -j "${CARGO_BUILD_JOBS:-4}" --release \
                                 "${pkg_args[@]}" "${doc_args[@]}" > "$work/doc.log" 2>&1 || doc_status=$?
+                            if (( doc_status == 0 && ! has_pkg )); then proof+=(--doc); fi
                         fi
                         # Compiling is done: another checkout may use the shared target while the copies run.
                         flock -u 8
@@ -385,8 +423,14 @@ case "$command" in
                         export FFXU_NATIVE_QUIET="$test_quiet"
                         export FFXU_NATIVE_FAILURES="$work/failed-targets"
                         : > "$FFXU_NATIVE_FAILURES"
-                        "${cap[@]}" python3 -I "$repo/native/test_runner.py" run \
+                        "${cap_test[@]}" python3 -I "$repo/native/test_runner.py" run \
                             "$work/manifest.json" -- "${libtest_args[@]}" || status=$?
+                        # A runner that was itself ended (a signal, out of memory) or failed without naming a program
+                        # proves nothing: the programs after that point never ran.
+                        if (( status == 0 )) || { (( status < 128 )) && [[ -s $work/failed-targets ]]; }; then
+                            proof+=(--manifest "$work/manifest.json" --failures "$work/failed-targets")
+                            if (( ! test_no_fail_fast )); then proof+=(--fail-fast); fi
+                        fi
                         unset FFXU_NATIVE_NO_FAIL_FAST FFXU_NATIVE_QUIET FFXU_NATIVE_FAILURES
                         if (( doc_wanted )) && (( status == 0 || test_no_fail_fast )); then
                             # One Cargo test run prints `Finished` once, before the unit tests; the
@@ -413,9 +457,14 @@ case "$command" in
             printf 'native test: 0 game-gated tests skipped: no game folder\n'
         fi
         rm -f -- "$skips"
+        if [[ -n $before && $skipped == 0 && ${#proof[@]} -gt 0 ]]; then native_prove prove-native --before="$before" "${proof[@]}"; fi
         exit "$status"
         ;;
-    clippy) "${cap[@]}" cargo clippy -j "${CARGO_BUILD_JOBS:-4}" "${default_pkg_args[@]}" --all-targets -- -D warnings ;;
+    clippy)
+        before=$(native_before keys native clippy)
+        "${cap[@]}" cargo clippy -j "${CARGO_BUILD_JOBS:-4}" "${default_pkg_args[@]}" --all-targets -- -D warnings
+        if [[ -n $before ]]; then native_prove prove-native --before="$before" --clippy; fi
+        ;;
     install-unity)
         if [[ ! -f "$own" ]]; then
             printf 'No plug-in built in this checkout (%s): run tools/native.sh build %s first.\n' "$own" "$platform" >&2

@@ -1962,23 +1962,21 @@ unity-host.lock` line per take and a `released` one per give-back and at the end
 NNN SLUG` then writes `/data/progress/ffxu/NNN-SLUG/` (`FFXU_PROGRESS_ROOT` moves it), reflinking unchanged `linux64/`
 files from the newest previous progress build (and changed files from `.build/release-NNN/linux64`) via `FICLONE` when
 the filesystem supports reflinks (falling back to regular copies otherwise). `--dry-run` prints the plan,
-with what will be skipped and why, without building; `--full` runs every step. The lead writes the README text
+with what will be skipped and why, without building; `--full` (or `--no-cache`) runs every step. The lead writes the README text
 (`.scratch/release-NNN-README.md`, with `COMMIT`, `CHECKED_BLOCK` and `CHECKS_OPEN` to fill), the checked block
 (`.scratch/release-NNN-checked.md`) and the new entry of `.scratch/progress-CHANGES.md` (with `commit \`COMMIT\``).
 
-- **Steps.** The build lock, then native (Linux build and install, clippy, tests), EditMode, the Linux player from
-  HEAD (`FFXU_UNITY_SOURCE=head`, into `.build/release-NNN/linux64`, retried once), then the smoke checks. Each step is
-  logged in `.scratch/release-NNN.log` (`== HH:MM:SS step`), and a table of step times ends it.
-- **Reused when proven** (stamps in the main tree's `.scratch/proven/`, keyed by content, so a later commit that
-  changed none of a step's inputs reuses them):
-  - native is skipped when a passing native build of the same `native/`, carried patches (`docs/upstream/`), ffx-rust
-    pin and native tools is stamped and the installed plug-in is that build ("native unchanged since COMMIT"). With
-    the same sources but another plug-in installed it builds and installs again, without clippy or tests.
-  - EditMode is skipped when `tools/unity.sh test` passed on the same Unity project tree with the same plug-in. The
-    stamp is written by any passing `tools/unity.sh test` on HEAD's sources (`FFXU_UNITY_SOURCE=head`, or no changes
-    under `unity/FFXUnity`), in any checkout: a lane's post-land check at the landed commit counts.
-  - No separate compile check: EditMode, or the player build when EditMode is reused, compiles every assembly.
-  - The player build and the smoke checks always run.
+- **Steps.** The build lock; the plug-in and the Linux player from HEAD (`FFXU_UNITY_SOURCE=head`, into
+  `.build/release-NNN/linux64`, retried once); the early copy; the tests that are not proven yet; the smoke checks. Each
+  step is logged in `.scratch/release-NNN.log` (`== HH:MM:SS step`), and a table of step times ends it.
+- **The early copy.** Before any test starts, the log and the terminal say `PLAYABLE NOW: cd PROGRESS/preview-NNN-SLUG &&
+  ./ffx.sh`. Its README says that it is not verified, and later how the tests ended. It is not build NNN: numbering, the
+  launcher and reflink source of `--publish`, and `tools/clean.sh` only look at `NNN-*` folders. `--publish` removes it and
+  those of earlier numbers, except one that a running player uses (the next publish takes that one).
+- **Reused when proven**: see "Test buckets" below. The plug-in is not built again when the installed one is a recorded
+  build of the same sources. The player build and the smoke checks always run.
+- **Flaky tests.** Up to five failed tests are run again once, alone; if they pass, the release goes on and logs them in
+  `.scratch/release-NNN/flakes.txt`. That bucket gets no stamp, so the next release runs it again.
 - **The build lock.** The release takes it once for all its build steps (the tools it runs inherit it) and gives it
   back before the smoke checks. Waiting, it goes first: its PID and start time are in `.scratch/build.lock.next`, and
   other takers (`tools/shared.sh`) hold back while that process lives (a dead release's entry, or its PID reused, blocks
@@ -2021,6 +2019,52 @@ with what will be skipped and why, without building; `--full` runs every step. T
 - **Publish** needs `.scratch/release-NNN.ok` for the built commit (a passing build), refuses an existing folder,
   copies `linux64/` without `*_BurstDebugInformation_DoNotShip` or `.scratch`, the newest earlier build's `ffx.sh`
   (or `FFXU_RELEASE_FFX_SH`), fills the README and CHANGES.md (in place too), and checks the result.
+
+### Test buckets (`tools/test-buckets.py`)
+
+The tests are split into buckets, and a bucket that passed is not run again while the files it depends on have the same
+contents. The stamps are in the main tree's `.scratch/proven/`, named by a hash of those contents and never by a commit, so
+a run in a lane's worktree, a post-land check and a release all count for each other.
+
+| Bucket | Tests | Runs again when one of these changes |
+|---|---|---|
+| EditMode `multiplayer` | `Multiplayer*`, `StartCodec*` | the bundled mods, `Runtime/Modding/`, MoonSharp, the battle sync and duel interop, `RemoteFigure*`, `MapMark*`, `BattleSides*`, `BattleHudView*`, the plug-in's sources, its tests and their helpers, and each file that declares a type those name |
+| EditMode `cloth` | `Cloth*` | `Runtime/Animation/Cloth*`, `Runtime/Effects/Cloth*`, `FloorTris*`, `WalkFloor*`, `WalkModel*`, its tests and their helpers, and each file that declares a type those name |
+| EditMode `core` | every other class | anything in the Unity project, the plug-in's sources, and the files above the project that its tests name |
+| native `unit`, `doc`, `clippy` | library, program and doc tests; the lint | any native source, the carried patches, the ffx-rust pin, the native tools |
+| native, one for each `ffx-unity-core/tests/NAME.rs` | that program | the same, without the other test programs and the library's own test modules |
+
+- **What a stamp needs.** A run that covers the whole bucket (a larger filter counts), no failed or inconclusive test, every
+  test of the bucket in the results, and the same contents after the run as before it. Files are hashed as they are on disk:
+  a run on uncommitted edits is proven for those edits only. Native stamps also need the game folder.
+- **The limit of the two named buckets.** Their inputs are followed one step from the tests, not through the runtime: a
+  change that reaches a multiplayer test only through a second runtime file does not run that bucket again. Following
+  everything would reach most of the project and reuse nothing. Use `--full` now and then, and after wide refactors.
+- **Commands.** `python3 -I tools/test-buckets.py filter multiplayer` prints the filter for `tools/unity.sh test EditMode`;
+  `inputs editmode cloth` lists what a bucket depends on; `coverage` checks that each test class is in exactly one bucket.
+- **Tests:** `bash tools/tests/release_pipeline_tests.sh` (stand-in editor and Cargo; no build slot, box or progress folder).
+
+### Memory limits (`tools/mem-guard.sh`)
+
+Each editor and Cargo run of `tools/unity.sh` and `tools/native.sh` (so a release's too) has a systemd scope of its own with
+a hard limit, inside the shared `ffxu.slice` (18 GB for all of them together).
+
+| Variable | Default | |
+|---|---|---|
+| `FFXU_UNITY_TEST_MEM_MAX` | `8G` | an EditMode or PlayMode run |
+| `FFXU_UNITY_BUILD_MEM_MAX` | `10G` | a player build, `check`, `csproj`, `settings` |
+| `FFXU_NATIVE_TEST_MEM_MAX` | `8G` | a native test run |
+| `FFXU_NATIVE_BUILD_MEM_MAX` | `10G` | a native build, clippy, compiling the tests |
+| `FFXU_MEM_HIGH` | the limit | `MemoryHigh`. Lower than the limit, a job between the two crawls for minutes instead of ending |
+| `FFXU_MEM_SWAP_MAX` | `1G` | the scope's swap. The slice allows none (`MemorySwapMax=0`), so this has no effect until that changes |
+| `FFXU_MIN_AVAIL_MB` | `6144` | no heavy job starts with less `MemAvailable`; it waits and says so. `0`: no check |
+| `FFXU_MEM_STAGGER` | `30` | seconds between two scripts' starts, so that both don't count the same free memory |
+
+Limits are sizes such as `8G` or `900M`, or `infinity`. At the limit the kernel ends the run's largest process, the run fails
+with `FAIL: unity-test reached its memory limit`, and the small processes beside it (`Unity.Licensing.Client`, which other
+editors share) live on. Each run ends with a line that says what it used; the number includes file cache, which the kernel
+takes back before it ends anything. Where `systemd-run --user` does not work, the command runs without the caps and says so.
+A remote editor (`FFXU_UNITY_HOST`) is not limited by this: its memory is the other host's.
 
 ## Application icon (lane B450 exe-icon)
 
