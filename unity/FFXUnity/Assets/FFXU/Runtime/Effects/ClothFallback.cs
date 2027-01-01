@@ -736,8 +736,11 @@ namespace FFXU.Runtime.Effects
         /// from their principal axis) takes a capsule: the vertices' principal axis between its 8th and 92nd percentiles
         /// (the caps a radius beyond), that median as the radius. Any other bone takes a box (<see cref="FitBox"/>):
         /// lane B551, a chest, a pelvis or a head with no capsule behind the cloth let it sink into the back.
+        /// Lane B620: with <paramref name="lines"/> (<see cref="BoneLines"/>), a tube's axis is the bone's own line where its
+        /// skin says so (<see cref="AlongBone"/>).
         /// </summary>
-        internal static Body FitBody(IReadOnlyList<Vector3> verts, BoneWeight[] weights, bool[] body, int boneCount, int minVerts = 24)
+        internal static Body FitBody(IReadOnlyList<Vector3> verts, BoneWeight[] weights, bool[] body, int boneCount, int minVerts = 24,
+            (Vector3 From, Vector3 To)[]? lines = null)
         {
             if (weights.Length != verts.Count || boneCount <= 0) return new Body(Array.Empty<Capsule>(), Array.Empty<Box>());
             var byBone = new List<int>?[boneCount];
@@ -806,10 +809,94 @@ namespace FFXU.Runtime.Effects
                 // Lane B534: the segment spans the vertices' 8th..92nd percentiles and the caps reach a radius past
                 // them, over the joint: a thigh's and a shin's capsules meet at the knee (shortened by the radius, the
                 // knee and the hip were bare and a skirt passed through the bent leg there)
+                float uneven = perp[(int)(0.85f * (perp.Count - 1))] / r;
+                if (lines != null && b < lines.Length && AlongBone(b, lines[b], c, axis, uneven, verts, list, perp) is { } along)
+                {
+                    result.Add(along);
+                    continue;
+                }
                 float half = 0.5f * (hi - lo), mid = 0.5f * (hi + lo);
                 result.Add(new Capsule(b, c + axis * (mid - half), c + axis * (mid + half), r));
             }
             return new Body(result.ToArray(), boxes.ToArray());
+        }
+
+        /// <summary>Lane B620: a skin's principal axis within this of its bone's line is the bone's line.</summary>
+        internal const float BoneLineDegrees = 10f;
+        /// <summary>Lane B620: a bone this many of its skin's radii long is a limb; a shorter one (a pelvis, a chest) has no line.</summary>
+        internal const float LimbRadii = 2.5f;
+
+        /// <summary>
+        /// Lane B620 (owner report 1725_omeg00: Auron's coat tails through his calves): the capsule of a limb along its bone,
+        /// from the joint to the next, or null to keep the one along the skin's principal axis. A bone that alone carries only
+        /// a ring or two of a leg (the rest is shared with the knee, the hip and the twist bones) has skin wider than it is
+        /// long, so the principal axis runs across the leg: the capsule lay crosswise (84 degrees off on HD Auron's thighs),
+        /// stuck out at both sides and left the front and the back of the leg bare. It reaches from joint to joint, not only
+        /// over its own skin: on that skin alone the lower half of a shin had none and the hem went in there. The bone's line
+        /// is taken when the bone is a limb (<see cref="LimbRadii"/>), the skin goes round it (its centre within half a radius
+        /// of the line) and lies more evenly about it than about its principal axis (<paramref name="uneven"/>).
+        /// </summary>
+        private static Capsule? AlongBone(int bone, (Vector3 From, Vector3 To) line, Vector3 c, Vector3 axis, float uneven,
+            IReadOnlyList<Vector3> verts, List<int> list, List<float> perp)
+        {
+            Vector3 along = line.To - line.From;
+            float length = along.magnitude;
+            if (!(length > 1e-2f) || !float.IsFinite(length)) return null;
+            along /= length;
+            if (Mathf.Abs(Vector3.Dot(along, axis)) >= Mathf.Cos(BoneLineDegrees * Mathf.Deg2Rad)) return null;
+            perp.Clear();
+            foreach (int v in list)
+            {
+                Vector3 d = verts[v] - line.From;
+                perp.Add((d - along * Vector3.Dot(d, along)).magnitude);
+            }
+            FloatSort.Sort(perp);
+            float r = perp[perp.Count / 2], cover = perp[(int)(0.85f * (perp.Count - 1))];
+            if (!(r > 1e-3f) || length < LimbRadii * r || cover >= uneven * r) return null;
+            Vector3 off = c - line.From;
+            if ((off - along * Vector3.Dot(off, along)).magnitude > 0.5f * r) return null;
+            // the radius covers the skin (its 85th percentile), not half of it: the cloth between two slots is a chord, which
+            // passes nearer the bone than the slots do. A surface modelled closer shrinks it (SurfaceRadii)
+            return new Capsule(bone, line.From, line.To, cover);
+        }
+
+        /// <summary>
+        /// Lane B620: each bone's line in bind space: from its joint to the farthest of the next joints down the skeleton that
+        /// carry skin (a shin's ankle, not the twist bone halfway). A bone with none has a line of no length. Joints without
+        /// skin (<paramref name="weights"/>) are looked through: the exporter leaves their bind pose at the identity, so
+        /// "their place" is the model's origin (Auron's ankle has such a joint above the one his foot is skinned to).
+        /// </summary>
+        internal static (Vector3 From, Vector3 To)[] BoneLines(Transform[] bones, Matrix4x4[] bind, IReadOnlyList<BoneWeight> weights)
+        {
+            int n = Math.Min(bones.Length, bind.Length);
+            var skinned = new bool[n];
+            for (int v = 0; v < weights.Count; v++)
+            {
+                var w = weights[v];
+                if (w.weight0 > 0f && (uint)w.boneIndex0 < (uint)n) skinned[w.boneIndex0] = true;
+                if (w.weight1 > 0f && (uint)w.boneIndex1 < (uint)n) skinned[w.boneIndex1] = true;
+                if (w.weight2 > 0f && (uint)w.boneIndex2 < (uint)n) skinned[w.boneIndex2] = true;
+                if (w.weight3 > 0f && (uint)w.boneIndex3 < (uint)n) skinned[w.boneIndex3] = true;
+            }
+            var lines = new (Vector3 From, Vector3 To)[n];
+            var index = new Dictionary<Transform, int>(n);
+            for (int b = 0; b < n; b++)
+            {
+                Vector3 at = skinned[b] ? bind[b].inverse.MultiplyPoint3x4(Vector3.zero) : Vector3.zero;
+                lines[b] = (at, at);
+                if (skinned[b] && bones[b] != null && !index.ContainsKey(bones[b])) index[bones[b]] = b;
+            }
+            for (int b = 0; b < n; b++)
+            {
+                if (!skinned[b] || bones[b] == null) continue;
+                for (var t = bones[b].parent; t != null; t = t.parent)
+                {
+                    if (!index.TryGetValue(t, out int p)) continue;
+                    if ((lines[b].From - lines[p].From).sqrMagnitude > (lines[p].To - lines[p].From).sqrMagnitude) lines[p].To = lines[b].From;
+                    break;
+                }
+            }
+            return lines;
         }
 
         /// <summary>
@@ -1223,7 +1310,7 @@ namespace FFXU.Runtime.Effects
             if (withParts && weights.Count == verts.Count)
                 AddOtherParts(renderer, mesh.bindposes, parts!, modelCloth, verts, weights, body);
             fitted = weights.Count == verts.Count
-                ? FitBody(verts, weights.ToArray(), body.ToArray(), mesh.bindposeCount)
+                ? FitBody(verts, weights.ToArray(), body.ToArray(), mesh.bindposeCount, lines: BoneLines(renderer.bones, mesh.bindposes, weights))
                 : new Body(Array.Empty<Capsule>(), Array.Empty<Box>());
             Bodies[(mesh, mask, withParts)] = fitted;
             return fitted;
@@ -1798,6 +1885,7 @@ namespace FFXU.Runtime.Effects
             Array.Copy(st.Skin, st.SkinPrev, t.Count);
             st.Running = true;
             // from the game's positions a few steps reconcile them; from the bind pose the cloth must fall first
+            if (!fromGame) OwnSide(st);
             int steps = fromGame ? 4 : SettleSteps;
             for (int s = 0; s < steps; s++) Integrate(st, 1f / 30f, true);
             // remove residual per-step gravity sag on the initial drawn frame while respecting capsules
@@ -1807,6 +1895,39 @@ namespace FFXU.Runtime.Effects
             if (BodyLast) Collide(st);
             for (int i = 0; i < t.Count; i++) { if (t.Rep[i] >= 0) st.X[i] = st.P[i]; st.V[i] = Vector3.zero; }
             if (!AllFinite(st)) { for (int i = 0; i < t.Count; i++) { st.X[i] = st.Skin[i]; st.V[i] = Vector3.zero; } }
+        }
+
+        /// <summary>
+        /// Lane B620: a start (a load, a cut, a warp) in mid-stride begins from the skin, and the skin of a coat hung from the
+        /// thigh goes through the bent shin. Out through the nearest face, as <see cref="Collide"/> pushes, some slots came out
+        /// in front of the leg and their neighbours behind it, and the tail stayed hooked round it for the rest of the walk. So
+        /// before the settle a free slot inside a limb leaves it on the side it is modelled on: its direction from the limb's
+        /// line in the bind pose, turned with the bone. The job's twin does the same.
+        /// </summary>
+        private static void OwnSide(State st)
+        {
+            var t = st.Topo!;
+            float margin = CollisionMargin * st.Scale;
+            int placed = 0;
+            for (int c = 0; c < st.Capsules.Length && placed < st.CapCount; c++)
+            {
+                if (st.CapsuleRadius[c] <= 0f) continue;
+                int k = placed++;
+                float r = st.CapR[k] + margin;
+                var m = st.SkinM[st.Capsules[c].Bone];
+                Vector3 a = st.CapA[k], ab = st.CapB[k] - a, a0 = st.Capsules[c].A, ab0 = st.Capsules[c].B - a0;
+                float ab2 = ab.sqrMagnitude, ab02 = ab0.sqrMagnitude;
+                if (ab2 <= 1e-10f || ab02 <= 1e-10f) continue;
+                for (int i = 0; i < t.Count; i++)
+                {
+                    if (t.Rep[i] < 0 || t.Pinned[i]) continue;
+                    Vector3 p = st.X[i], q = a + ab * Mathf.Clamp01(Vector3.Dot(p - a, ab) / ab2);
+                    if ((p - q).sqrMagnitude >= r * r) continue;
+                    Vector3 rest = t.Rest[i] - a0;
+                    Vector3 side = m.MultiplyVector(rest - ab0 * (Vector3.Dot(rest, ab0) / ab02)).normalized;
+                    if (side.sqrMagnitude > 0.5f) st.X[i] = q + side * r;
+                }
+            }
         }
 
         private static void Integrate(State st, float dt, bool settle)
