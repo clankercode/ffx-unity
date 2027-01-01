@@ -203,6 +203,33 @@ with the GPU held alone (1861×1024; others 2.5% of the GPU on average, 3.5% at 
 2.43 ms (means; the p95s alike too: 5.4-5.6, 1.2 and 2.5 ms). The game thread as well (`--selftest-host-cost`): its
 observers at the boundary took 0.45 ms with the setting off and with it on, at the game's 30 updates a second.
 
+## A duel's camera (lane B624)
+
+The game's battle has one idle shot for its party, and on the duel ground (`nagi00_a`) that shot stands behind team A. So
+both players of a duel saw it from team A's side, and the shot never moved: whoever ran to a target, was thrown or fell
+outside it was not seen until the next turn or at all. `Runtime/Cameras/DuelFraming.cs` draws a duel with a camera of its
+own instead.
+
+- **Behind the own team.** It stands behind the viewer's team (`BattleSides.ViewerTeam`; who only watches sees it as team A
+  does), 38 degrees to the side of the line between the teams (there nobody hides anybody), tilted 9 degrees down. The line is taken where the six stand
+  before the first turn and kept for the duel: the view glides, and never turns.
+- **Everybody in the picture.** Each frame it takes the place nearest to the field that has every fighter (feet, head, and
+  a leaping one's height) and every part of a ragdoll inside the part of the picture the panels leave free (`Comfort`), and
+  glides there: 0.22 s out, 0.8 s back in. Nobody is ever let out of `Limit`, however fast: then the camera is carried along
+  in the same frame. So an attack, a throw and a KO are followed while they happen.
+- **Limits.** Nobody is followed farther than 130 units from the middle of the field or higher than 70, so that one thrown
+  out of the battle does not take the camera along. The camera comes no nearer than 45 units to anybody.
+- **What goes before it:** the free camera (F), a camera picked on the toolbar, a check's close-up. The toolbar says
+  "Camera · auto" while it draws. The KO framing below rests in a duel. It also draws in place of the game's action cameras.
+- **Only a drawing.** It reads the snapshot and the ragdolls and sets the Unity camera; it calls nothing native. The other
+  own cameras switch the effects' cull bypass on (`vfx_cull.rs`), and this one must not: a culled effect program that runs
+  draws random numbers, and the two games of a duel, seen from two sides, would not run the same ones. So a field effect the
+  game culls for its own camera stays culled, and effects attached to the camera keep the game's.
+- **For a run:** `--duel-camera=off` leaves the game's camera; `--duel-camera-trace` logs, for each action and each wait
+  between, the least room anybody had to the picture's edge (`least room`, 1 the middle, 0 the edge);
+  `--duel-camera-shots=DIR` saves what is drawn four times a second (DIR in the data folder). With two players:
+  `tools/mp-pair.sh --two --duel --devsave 109`.
+
 ## Keeping a KO'd body in view (lane B425)
 
 When a KO'd fighter's ragdoll lies out of the picture, the drawn camera steps back along its own view, and then

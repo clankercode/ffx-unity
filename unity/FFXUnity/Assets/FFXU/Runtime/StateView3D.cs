@@ -176,7 +176,7 @@ namespace FFXU.Runtime
         internal static bool HasGameViewProjection { get; private set; }
         private static long _gameVpCurrentUpdate = -1, _gameVpPreviousUpdate = -1;
         private static Matrix4x4 _gameVpPrevious = Matrix4x4.identity;
-        internal static bool IsGameCameraActive => Instance != null && Instance.CloseUp == null && !Cameras.KoFraming.Adjusting
+        internal static bool IsGameCameraActive => Instance != null && Instance.CloseUp == null && !Cameras.KoFraming.Adjusting && !Cameras.DuelFraming.Active
             && (Cameras.CameraModes.Instance is not { } m || m.Drawn == Cameras.CameraMode.Game);
 
         internal static Matrix4x4 WorldToCameraOf(Vector3 origin, Quaternion rotation) =>
@@ -448,8 +448,10 @@ namespace FFXU.Runtime
                     _camera.ResetProjectionMatrix();
                 }
                 // lane B425: a KO'd body kept in frame by FFXU's own idle shot (never a game camera that moves)
-                Cameras.KoFraming.Apply(_camera, s, Time.unscaledDeltaTime,
-                    Cameras.CameraModes.Instance is not { } framed || framed.Drawn == Cameras.CameraMode.Game, CloseUp != null, view.Cut);
+                // lane B624: a duel is drawn from behind the viewer's own team instead, and then needs no KO framing
+                bool gameMode = Cameras.CameraModes.Instance is not { } framed || framed.Drawn == Cameras.CameraMode.Game;
+                bool duel = Cameras.DuelFraming.Apply(_camera, s, view.Cut ? null : view.Previous, view.Alpha, Time.unscaledDeltaTime, gameMode, CloseUp != null);
+                Cameras.KoFraming.Apply(_camera, s, Time.unscaledDeltaTime, gameMode && !duel, CloseUp != null, view.Cut);
             }
             else if (_camera != null)
             {
@@ -530,7 +532,8 @@ namespace FFXU.Runtime
 
         private void SyncClearGaps()
         {
-            var drawn = Cameras.CameraModes.Instance?.Drawn ?? Cameras.CameraMode.Game;
+            // lane B624: a duel's camera looks where the game's never does, as the free camera may
+            var drawn = Cameras.DuelFraming.Active ? Cameras.CameraMode.Free : Cameras.CameraModes.Instance?.Drawn ?? Cameras.CameraMode.Game;
             bool active = HorizonFillPass.ShouldBeActive(drawn, SkyToggle.Hidden, LayersOnly, _map != null, _noClearGaps);
             int state = active ? 1 : 0;
             if (state == _clearGapsApplied) return;
