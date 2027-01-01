@@ -46,6 +46,10 @@ refused "Runs the bundled multiplayer mod"
 refused "Runs the bundled multiplayer mod" --bot --what
 refused "one of --bot, --two, --coop and --fiends" --bot --two
 refused "one of --bot, --two, --coop and --fiends" --coop --fiends
+refused "--room is wander, coop or fiends" --bot --room hunt
+refused "--room goes with --bot" --coop --room fiends
+refused "--duel goes with --two, and with --bot" --coop --duel
+refused "--duel and --room coop are two runs" --bot --room coop --duel
 refused "needs a value" --bot --relay
 refused "developer save" --bot --devsave 0
 refused "--host is" --bot --host relay.example
@@ -97,11 +101,11 @@ canned() { # DIR: a good --bot run. ffxmp-bot's Poses name no model, so there is
         'seen name=PairBot model=0 poses=3' > "$1/A.mod.log"
     {
         echo '{"type":"RoomJoined","code":"ABCD","members":[{"id":1,"name":"PairA"},{"id":2,"name":"PairBot"}],"mode":4}'
-        for _ in 1 2 3; do echo '{"type":"Relayed","channel":1,"from":1,"payload_hex":"'"$(pose 133 0 0)"'"}'; done
+        for _ in 1 2 3; do echo '{"type":"Relayed","channel":1,"from":1,"payload_hex":"'"$(pose 133 70 64)"'"}'; done
         printf '{"type":"Rel' # the line being written
     } > "$1/bot.jsonl"
 }
-judged() { # EXIT, THE LAST LINE'S START, MODE DIR FIGURES
+judged() { # EXIT, THE LAST LINE'S START, MODE DIR FIGURES [DUELS]
     local want=$1 says=$2 status=0; shift 2
     verdict "$@" > "$t/out" || status=$?
     [[ $status == "$want" && $(tail -n 1 "$t/out") == "$says"* ]] || bad "wanted $want '$says', got $status: $(cat "$t/out")"
@@ -122,19 +126,64 @@ say 'figure refused: model not supported yet' >> "$d/A.mod.log"
 judged 1 "FAIL: first missing step: PairA shows PairBot's figure (figure refused: model not supported yet)" bot "$d" yes
 say 'figure shown name=PairBot model=2 poses=3' >> "$d/A.mod.log"; judged 0 PASS bot "$d" yes
 grep -qx "ok: PairA shows PairBot's figure (model=2 poses=3)" "$t/out" || bad "the figure is not in the verdict: $(cat "$t/out")"; ok
-canned "$d"; for caps in 70; do sed -i "s/$(pose 133 0 0)/$(pose 133 $caps 32)/" "$d/bot.jsonl"; judged 0 PASS bot "$d" yes; done # duels: 0x46
-canned "$d"; echo '{"type":"Relayed","channel":1,"from":1,"payload_hex":"'"$(pose 133 2 0)"'"}' >> "$d/bot.jsonl"
-sed -i 's/^{"type":"Rel{/{/' "$d/bot.jsonl"; judged 1 'FAIL: first missing step: the Poses claim duels and visible fiends at most (caps 2, caps2 0)' bot "$d" yes
-canned "$d"; sed -i "s/$(pose 133 0 0)/$(pose 133 0 32)/" "$d/bot.jsonl"; judged 0 PASS bot "$d" yes
-for caps2 in 1 2 16 33 64; do
-    canned "$d"; sed -i "s/$(pose 133 0 0)/$(pose 133 0 $caps2)/" "$d/bot.jsonl"; judged 1 'FAIL: first missing step: the Poses claim' bot "$d" yes
+canned "$d"; echo '{"type":"Relayed","channel":1,"from":1,"payload_hex":"'"$(pose 133 2 64)"'"}' >> "$d/bot.jsonl"
+sed -i 's/^{"type":"Rel{/{/' "$d/bot.jsonl"; judged 1 'FAIL: first missing step: the Poses claim what this FFXU can do (caps 0x02, caps2 0x40)' bot "$d" yes
+canned "$d"; sed -i "s/$(pose 133 70 64)/$(pose 133 70 96)/" "$d/bot.jsonl"; judged 0 PASS bot "$d" yes
+# too little, no duels, duels without the parity rules, duels switched off, blitzball duels, and in a Wander room fiend seats
+for claims in '0 0' '0 64' '6 64' '64 64' '70 0' '198 64' '70 65' '70 66' '70 80' '70 97'; do
+    canned "$d"; sed -i "s/$(pose 133 70 64)/$(pose 133 $claims)/" "$d/bot.jsonl"; judged 1 'FAIL: first missing step: the Poses claim' bot "$d" yes
 done
-canned "$d"; sed -i "s/$(pose 133 0 0)/$(pose 9 0 0)/" "$d/bot.jsonl"; judged 1 'FAIL: first missing step: the Poses name the room' bot "$d" yes
-canned "$d"; sed -i "s/$(pose 133 0 0)/0102/" "$d/bot.jsonl"; judged 1 "FAIL: first missing step: PairA's Poses reach PairBot (0 whole, 3 not)" bot "$d" yes
+canned "$d"; sed -i "s/$(pose 133 70 64)/$(pose 9 70 64)/" "$d/bot.jsonl"; judged 1 'FAIL: first missing step: the Poses name the room' bot "$d" yes
+canned "$d"; sed -i "s/$(pose 133 70 64)/0102/" "$d/bot.jsonl"; judged 1 "FAIL: first missing step: PairA's Poses reach PairBot (0 whole, 3 not)" bot "$d" yes
 canned "$d"; sed -i 's/"from":1/"from":2/' "$d/bot.jsonl"; judged 1 "FAIL: first missing step: PairA's Poses reach" bot "$d" yes
 canned "$d"; rm "$d/bot.jsonl"; judged 1 'FAIL: first missing step: PairBot joined' bot "$d" yes
 canned "$d"; sed -i 's/mode=4/mode=1/' "$d/A.mod.log"; judged 1 'FAIL: first missing step: PairA is in a Wander room' bot "$d" yes
 rm -r "$d"; mkdir "$d"; judged 1 'FAIL: first missing step: PairA is in the field' bot "$d" yes
+mixed() { # KIND: one player, and a bot of another client that plays its part of the shared battle
+    canned "$d"
+    sed -i "s/mode=4/mode=$1/; s/model=0/model=2/" "$d/A.mod.log"
+    say 'figure shown name=PairBot model=2 poses=3' 'armed host' 'begins 00080000' "played PairBot's command turn=2 actor=1" >> "$d/A.mod.log"
+    {
+        echo '[mod smart-autobattle] loaded Smarter Autobattle 1.5.0 (mod API 55)'
+        echo '[mod smart-autobattle] paused: battles are shared with other players'
+        echo "[mod multiplayer] this game's battles are shared by rules 0x83"
+        echo '[mod multiplayer] battle 00010001: over (1) after 9 turns, 0 hashes compared, 0 equal, save 0000beef'
+    } >> "$d/A.mod.log"
+    {
+        echo '{"type":"RoomJoined","code":"ABCD","members":[{"id":1,"name":"PairA"},{"id":2,"name":"PairBot"}],"mode":'"$1"'}'
+        for at in 1000 2000 13000; do echo '{"type":"Relayed","channel":1,"from":1,"server_ms":'$at',"payload_hex":"'"$(pose 133 70 80)"'"}'; done
+        echo '{"event":"start","battle":65537,"label":524288,"rules":131,"flags":0,"mine":[1,3,5]}'
+        echo '{"event":"go","battle":65537}'
+        echo '{"event":"end","battle":65537,"result":1,"hash":48879,"hashes":9,"commands":4,"untaken":0,"seats":0,"dropped":0}'
+    } > "$d/bot.jsonl"
+}
+mixed 1; judged 0 PASS bot-coop "$d" yes
+judged 1 'FAIL: first missing step: PairA is in a Fiend Master room' bot-fiends "$d" yes
+mixed 2; judged 0 PASS bot-fiends "$d" yes
+missing() { # THE STEP, FILE, SED: a good mixed run with that changed
+    mixed 1; sed -i "$3" "$d/$2"; judged 1 "FAIL: first missing step: $1" bot-coop "$d" yes
+}
+missing 'the Poses claim what this FFXU can do (caps 0x46, caps2 0x40)' bot.jsonl "s/$(pose 133 70 80)/$(pose 133 70 64)/"
+missing 'PairA may share battles' A.mod.log /armed/d
+missing 'by the rules that both know (0x03)' A.mod.log 's/rules 0x83/rules 0x03/'
+missing "PairA's Smarter Autobattle stepped aside" A.mod.log /paused:/d
+missing 'PairA began a battle' A.mod.log /begins/d
+missing 'PairBot read its Start' bot.jsonl '/"start"/d'
+missing 'PairBot read its Start' bot.jsonl 's/"mine":\[1,3,5\]/"mine":[]/'
+missing 'PairBot was ready and heard Go' bot.jsonl '/"go"/d'
+missing "PairA's game played PairBot's commands (0 turns" A.mod.log "/ played PairBot/d"
+missing "PairA's game played PairBot's commands (1 turns, 1 of" A.mod.log \
+    '$a [mod multiplayer] the command for turn 2 could not be played: the actor does not have it now'
+missing 'PairA played the shared battle to its end' A.mod.log 's/over (1)/over (4)/'
+missing "PairBot heard every turn's hash and the End" bot.jsonl '/"end"/d'
+missing "PairBot heard every turn's hash and the End (8 hashes" bot.jsonl 's/"hashes":9/"hashes":8/'
+missing "PairBot heard every turn's hash and the End" bot.jsonl 's/48879/48880/'
+missing 'nobody was played for or dropped out (1, 0)' bot.jsonl 's/"seats":0/"seats":1/'
+missing "PairBot's own rules took every command of PairA's (1 of 4 not)" bot.jsonl 's/"untaken":0/"untaken":1/'
+missing 'both were in the room for over 10 s and are there still (2 s)' bot.jsonl 's/13000/3000/'
+mixed 1; echo '{"type":"MemberLeft","id":1,"reason":0}' >> "$d/bot.jsonl"
+judged 1 'FAIL: first missing step: both were in the room for over 10 s and are there still (12 s, MemberLeft)' bot-coop "$d" yes
+
 canned "$d"; if mod_stopped "$d"; then bad "a good log reads as a stopped mod"; fi; ok
 echo '[mod multiplayer] frame: multiplayer/lib/pose.lua:(78,2-73): attempt to index a nil value' >> "$d/A.mod.log"
 [[ $(mod_stopped "$d") == 'the mod stopped: frame: multiplayer/lib/pose.lua:(78'* ]] || bad "a Lua error is not seen"; ok
@@ -197,6 +246,65 @@ done
 shared 1; echo '[mod smart-autobattle] on again: battles are not shared any more' >> "$d/A.mod.log"; judged 0 PASS coop "$d" yes
 [[ $(tail -n 1 "$t/out") == PASS ]] || bad "a line after the step aside reads as a stop: $(cat "$t/out")"; ok
 shared 1; sed -i 's/battle 00010001/battle 00010002/' "$d/B.mod.log"; judged 1 'FAIL: first missing step: both played the same battle' coop "$d" yes
+
+# ---- the verdict on duels --------------------------------------------------------------------------------------------
+fights() { # OTHER RULES TURNS HASHES RESULT: two duels in a player's log; of the second the rules, and of the first the rest
+    local n=0 battle rules turns hashes result
+    while read -r battle rules turns hashes result; do
+        n=$((n + 1))
+        printf '[mod multiplayer] duel %s: %s\n' "$battle" "we fight $1 for duel 0${battle:1:3}0c0d, rules $rules, bracket 50" "$battle" loaded "$battle" Go \
+            "$battle" "decided on turn $((turns - 1)): $result" "$battle" "over (victory) after $turns turns, $hashes hashes compared, $hashes equal" \
+            "$battle" 'our own save is back (win)'
+        say "duel home $n save intact (3900 bytes looked at)"
+    done <<< "00010001 0xa3 $3 $4 $5
+00020002 $2 5 $(( $4 ? 5 : 0 )) b_forfeits"
+}
+duelling() { # two players, and both their duels
+    two; fights PairB 0xa3 37 37 a_wins >> "$d/A.mod.log"; fights PairA 0xa3 37 37 a_wins >> "$d/B.mod.log"
+}
+duel_lacks() { # THE STEP, FILE, SED: both good duels with that changed
+    duelling; sed -i "$3" "$d/$2"; judged 1 "FAIL: first missing step: $1" two "$d" yes yes
+}
+duelling; judged 0 PASS two "$d" yes yes
+grep -qx "ok: PairB's first duel was the other's at every turn (37 hashes compared, 37 equal)" "$t/out" || bad "the hashes are not in the verdict: $(cat "$t/out")"; ok
+grep -qx 'ok: both say the same of both duels (a_wins, b_forfeits)' "$t/out" || bad "the results are not in the verdict: $(cat "$t/out")"; ok
+two; judged 0 PASS two "$d" yes no # (no duels were asked for, and none is missing)
+judged 1 "FAIL: first missing step: PairA's first duel has its battle" two "$d" yes yes
+duel_lacks "PairA's second duel has its battle" A.mod.log '/duel 00020002: we fight/d'
+duel_lacks "PairB's first duel has its battle" B.mod.log '/: we fight/d'
+duel_lacks "PairA's first duel began with one Go" A.mod.log '/duel 00010001: Go$/d'
+duel_lacks "PairB's second duel began with one Go" B.mod.log 's/duel 00020002: Go$/duel 00020002: Go, but no battle waits/'
+duel_lacks "PairA's first duel is decided" A.mod.log '/duel 00010001: decided/d'
+duel_lacks "PairB's first duel was played to its end" B.mod.log '/duel 00010001: over/d'
+duel_lacks "PairA's first duel was the other's at every turn (37 hashes compared, 36 equal)" A.mod.log 's/37 equal/36 equal/'
+duel_lacks "PairA's first duel was the other's at every turn (20 hashes compared, 20 equal)" A.mod.log 's/37 hashes compared, 37 equal/20 hashes compared, 20 equal/'
+duel_lacks "PairB's second duel was the other's at every turn (0 hashes compared, 0 equal)" B.mod.log 's/5 hashes compared, 5 equal/0 hashes compared, 0 equal/'
+duel_lacks "PairB's first duel was the other's at every turn (DESYNC at turn 3 with PairA)" B.mod.log '$a [mod multiplayer] duel 00010001: DESYNC at turn 3 with PairA'
+duel_lacks "PairA's first duel left the own save as it was (duel home 1 save differs)" A.mod.log 's/home 1 save intact/home 1 save differs/'
+duel_lacks "PairB's second duel left the own save as it was" B.mod.log '/home 2 save/d'
+duel_lacks 'both say the same of both duels (a_wins, b_forfeits)' B.mod.log 's/: a_wins/: b_wins/'
+duel_lacks 'both say the same of both duels' B.mod.log 's/duel 00020002/duel 00020003/'
+duelling; sed -i 's/: b_forfeits/: a_wins/' "$d/A.mod.log" "$d/B.mod.log"
+judged 1 'FAIL: first missing step: PairA gave the second one up' two "$d" yes yes
+web_duels() { # one player, and the web client's bot: it judges each Start, and has no game, so there are no hashes
+    canned "$d"; fights PairBot 0x23 7 0 b_forfeits >> "$d/A.mod.log"
+    {
+        echo '{"event":"start","whose":"theirs","battle":65537,"rules":163,"bytes":7703,"problem":null}'
+        echo '{"event":"start","whose":"ours","battle":131074,"rules":35,"bytes":7974,"problem":null}'
+    } >> "$d/bot.jsonl"
+    sed -i 's/^{"type":"Rel{/{/' "$d/bot.jsonl"
+}
+web_lacks() { # THE STEP, FILE, SED
+    web_duels; sed -i "$3" "$d/$2"; judged 1 "FAIL: first missing step: $1" bot "$d" yes yes
+}
+web_duels; judged 0 PASS bot "$d" yes yes
+grep -qx "ok: the web client agrees with the second duel's Start, PairBot's (7974 bytes, rules 0x23, battle 00020002)" "$t/out" \
+    || bad "the web client's word is not in the verdict: $(cat "$t/out")"; ok
+if grep -q 'at every turn' "$t/out"; then bad "hashes are asked for of a bot without a game: $(cat "$t/out")"; fi; ok
+web_lacks "PairA's second duel began with one Go" A.mod.log '/duel 00020002: Go$/d'
+web_lacks "the web client agrees with the first duel's Start, PairA's (seats)" bot.jsonl '/"theirs"/s/"problem":null/"problem":"seats"/'
+web_lacks "the web client agrees with the second duel's Start, PairBot's" bot.jsonl '/"ours"/d'
+web_lacks 'both ended as the players left them (a_wins, b_forfeits)' A.mod.log 's/duel 00010001: decided on turn 6: b_forfeits/duel 00010001: decided on turn 6: a_wins/'
 
 # ---- whole runs over stand-ins ---------------------------------------------------------------------------------------
 mkdir -p "$t/path" "$t/box"
@@ -306,6 +414,13 @@ begin --bot; ended
 grep -qx -- --allow-network-mods "$t/args" && grep -qE '^--net-relay=ws://127\.0\.0\.1:[0-9]+/ffxmp$' "$t/args" \
     && grep -qx -- --headless "$t/args" && grep -qx -- --devsave=7 "$t/args" || bad "the player's arguments: $(cat "$t/args")"; ok
 none_left "a good run"
+
+mixed 1; cp "$d/bot.jsonl" "$t/bot.jsonl"; cp "$d/A.mod.log" "$t/A.log"
+begin --bot --room coop; ended
+[[ $status == 0 ]] && grep -qE '\] PASS$' "$t/out" || bad "a good --bot --room coop run gave $status: $(cat "$t/out")"; ok
+grep -q 'mp-pair --bot --room coop, logs in ' "$t/out" || bad "the room is not said: $(cat "$t/out")"; ok
+none_left "a good mixed run"
+canned "$d"; cp "$d/bot.jsonl" "$t/bot.jsonl"
 
 two; cp "$d/A.mod.log" "$t/A.log"; cp "$d/B.mod.log" "$t/B.log"
 begin --two; ended

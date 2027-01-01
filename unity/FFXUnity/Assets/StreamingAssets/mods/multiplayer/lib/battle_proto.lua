@@ -158,6 +158,34 @@ end
 
 proto.SHARES, proto.SHARED_BEFORE = "coop2", "coop"
 
+-- What a game says of itself in its Pose's two capability bytes, as far as shared battles go by it. Every game says it, and to
+-- every other: among FFXU's own the announce counts, which says more.
+proto.KNOWS_PARITY1, proto.KNOWS_PARITY2 = 0x02, 0x04 -- caps
+proto.PLAYS_FIENDS, proto.LEAVES_CUES = 0x10, 0x40 -- caps2
+
+-- What our own Pose claims of it: caps, caps2. shared: we are in a room of shared battles. (Fiend Master only there: a desktop
+-- host may turn a room into a Hunt too once everybody claims that and visible fiends, and no Hunt is played here yet.)
+function proto.claims(can, shared)
+  if not can then return 0, 0 end
+  return proto.KNOWS_PARITY1 + proto.KNOWS_PARITY2,
+    (can.hash_no_cues and proto.LEAVES_CUES or 0) + (shared and can.fiend_seats == true and proto.PLAYS_FIENDS or 0)
+end
+
+-- The parity rules that a game with this capability byte can play: the second goes on what the first restores. The desktop
+-- mod's own rule (its Session.ParityRulesFor): a host asks it of everybody else in the room, who watches too, and its Start has
+-- the rules that all of them know. A member whose Pose has not come knows none.
+function proto.rules_of(caps)
+  if bit32.band(caps, proto.KNOWS_PARITY1) == 0 then return 0 end
+  return bit32.band(caps, proto.KNOWS_PARITY2) == 0 and proto.PARITY1 or proto.PARITY1 + proto.PARITY2
+end
+
+-- Can the rules of a Start be played? The second parity rule stands on the first. Without either the games may drift apart,
+-- and a host chooses them only when somebody's game knows no better.
+function proto.known_rules(rules, more)
+  return bit32.band(rules, bit32.bnot(proto.RULES + (more or 0))) == 0
+    and (bit32.band(rules, proto.PARITY2) == 0 or bit32.band(rules, proto.PARITY1) ~= 0)
+end
+
 -- What goes out on channel 0xF0 from now on (lib/ffxu_announce.lua). `can` is proto.able's; nil: nothing can be shared.
 -- The names of what this version does not play (rally, duels...) are never said, whatever FFXU can do. overdrives: they are
 -- shared.
@@ -175,12 +203,11 @@ function proto.advertise(announce, can, overdrives)
   announce.DATA_HASH = digest(can)
 end
 
--- Why a member keeps the whole room from sharing battles, or nil. Everybody counts, who watches too. fiends: players
--- command fiends in this room, which every game has to be able to play. overdrives: our game shares them. All do or none does:
--- one that plays another's Overdrive by itself has another battle from there on.
+-- Why a member who announced FFXU keeps the whole room from sharing battles, or nil. Everybody counts, who watches too. fiends:
+-- players command fiends in this room, which every game has to be able to play. overdrives: our game shares them. All do or none
+-- does: one that plays another's Overdrive by itself has another battle from there on.
 function proto.bars(can, member, fiends, overdrives)
   local said = member.ffxu
-  if not said then return member.name .. " does not play FFXU" end
   local f = said.features
   if not f[proto.SHARES] and f[proto.SHARED_BEFORE] then
     return member.name .. "'s FFXU is older and plays shared battles by other rules: both need the same version"
@@ -195,6 +222,13 @@ function proto.bars(can, member, fiends, overdrives)
   if said.data_hash == "" then return member.name .. "'s game has not read its battle data yet" end
   if said.data_hash ~= ours then return member.name .. "'s game data is not the same as yours" end
   said.fits, said.fits_fiends = can, fiends == true or nil
+end
+
+-- The same of a member who plays another game (the desktop mod, the web version). Those all share their Overdrives, and none
+-- says by what data it plays, so nobody can compare that.
+function proto.bars_other(can, member, overdrives)
+  if not overdrives then return "your FFXU cannot share Overdrives, as " .. member.name .. "'s game does" end
+  if our_digest(can) == "" then return "your game has not read its battle data yet" end
 end
 
 return proto

@@ -30,7 +30,7 @@ namespace FFXU.Tests
         public void RemoveFolder() { if (Directory.Exists(_dir)) Directory.Delete(_dir, true); }
 
         /// <summary>This player's FFXU shares Overdrives, and the player plays each of theirs for some frames.</summary>
-        private static void Scores(Player p, int frames = 5)
+        internal static void Scores(Player p, int frames = 5)
         {
             var native = new Native { Charge = n => p.Mod.Budget.Charge(n) };
             p.Game.Scores = native;
@@ -152,7 +152,8 @@ namespace FFXU.Tests
             Assert.That(t["Tidus"].Game.Scores.Calls, Is.EqualTo(new[] { "arm 0 1 2 3 4 5 6 in any for 60" }));
             foreach (string name in new[] { "Yuna", "Wakka" }) Assert.That(t[name].Game.Scores.Calls, Is.Empty, name);
             // and no more when somebody is there with whom nothing can be shared
-            t.ToAll(FakeRelay.MemberJoined(new FakeRelay.Member(60, "Desktop")));
+            t.ToAll(FakeRelay.MemberJoined(new FakeRelay.Member(60, "Stranger")));
+            t.Relay(60, 0, 0xF0, MultiplayerDesktopRulesTests.Announced(1, "coop", "parity1", "parity2"));
             t.Until(() => t.Players.All(p => p.Game.Role == null), "nothing is armed");
             Assert.That((t["Tidus"].Game.Scores.Held, t["Tidus"].Game.Scores.Calls.Last()), Is.EqualTo((false, "disarm")));
         }
@@ -356,9 +357,9 @@ namespace FFXU.Tests
             t.Frames(100);
             foreach (var p in t.Players)
             {
-                var claims = MultiplayerFiendMasterTests.Claims(p); // (as the others see them: caps is 0 in each, and this is caps2)
+                var claims = MultiplayerFiendMasterTests.Claims(p); // (as the others see them: caps, and caps2 above it)
                 Assert.That(claims, Is.Not.Empty);
-                Assert.That(claims.Select(c => c & 8), Is.All.EqualTo(0), p.Name);
+                Assert.That(claims.Select(c => c & 0x808), Is.All.EqualTo(0), p.Name);
             }
             (t["Tidus"].Game.Plan, t["Tidus"].Game.Cry) = (new[] { new[] { 1, 1, 2 } }, cry); // (only its Start says so)
             t["Tidus"].Game.Encounter();

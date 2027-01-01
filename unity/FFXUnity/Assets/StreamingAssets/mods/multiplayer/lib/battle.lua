@@ -8,6 +8,9 @@
 -- decided only when its own message comes back: so all games change a seat, or begin, at the same place in that order.
 --
 -- Whoever drops out plays the battle to its end alone, with every character, and nobody is ever left waiting for good.
+--
+-- The others may play the desktop mod or the web version. A battle that one of those takes part in goes by what those do where
+-- FFXU's games among themselves do otherwise (b.alike), and by the rules that everybody's game knows (role).
 local Proto = require("lib.battle_proto")
 local Seats = require("lib.seats")
 local Turns = require("lib.turns")
@@ -94,6 +97,7 @@ local OWN = { own = true }
 local NAMES = { [0] = "Tidus", "Yuna", "Auron", "Kimahri", "Wakka", "Lulu", "Rikku", "Seymour", "Valefor", "Ifrit", "Ixion",
   "Shiva", "Bahamut", "Anima", "Yojimbo", "Cindy", "Sandy", "Mindy" }
 -- Why no battle is shared is said aloud once it has been so for this long: who has just come has not introduced themselves.
+-- And so long a host waits for their first word: an announce, which only FFXU sends and before its first Pose, or a Pose.
 local TELL_MS = 5000
 -- The most that is ever set aside for a frame's part here.
 local MOST = 12000
@@ -137,6 +141,7 @@ function battle:reset()
   self.why_ms = nil
   self.alive, self.pulses, self.last = {}, {}, nil -- when somebody was last heard of, and by what
   self.went = {} -- who left the room: did they play FFXU?
+  self.met = {} -- since when each member is in the room, as far as we know
   self.clock, self.ms, self.look_ms, self.deadlines_ms = Turns.clock(), 0, 0, 0
 end
 
@@ -250,33 +255,44 @@ function battle:players()
   return out
 end
 
--- "host", "guest", or nil and why no battle is shared in this room now.
+-- What our Pose claims of shared battles, wherever we are: caps, caps2.
+function battle:claims() return Proto.claims(self.can, self:shares()) end
+
+-- "host", "guest", or nil and why no battle is shared in this room now. A host's battle has the rules that everybody's game
+-- knows, who watches too (rules_now): what the others say is their announce, and of those who sent none their Pose. The
+-- desktop mod chooses them the same way.
 function battle:role()
   local room = self.room
   if not self:shares() then return nil end
   if room.replaying then return nil end
   if room.pending then return nil, "The host is changing." end
   if room.host == 0 then return nil, "The room has no host: battles are not shared." end
-  local can, fiends = self.can, room.mode == battle.FIENDS
-  local cues = can.hash_no_cues
+  local can, fiends, hosting = self.can, room.mode == battle.FIENDS, room.host == room.me
+  local cues, rules = can.hash_no_cues, Proto.PARITY1 + Proto.PARITY2
   for _, id in ipairs(room.order) do
     if id ~= room.me then
       local m = room.members[id]
-      local said = m.ffxu
+      local said, bar = m.ffxu, nil
       -- (who fits is asked once for what they announced and what we can do: a full room is looked at four times a second)
-      if not said or said.fits ~= can or fiends and not said.fits_fiends then
-        local bar = Proto.bars(can, m, fiends, self.od ~= nil)
-        if bar then return nil, "Battles are not shared: " .. bar .. ".", true end
-        said = m.ffxu
+      if not said then
+        if not m.caps and hosting and self.ms - (self.met[id] or self.ms) < TELL_MS then
+          return nil, "Battles are not shared yet: " .. m.name .. " has just come."
+        end
+        bar = Proto.bars_other(can, m, self.od ~= nil)
+        if hosting then rules = bit32.band(rules, Proto.rules_of(m.caps or 0)) end
+        cues = cues and bit32.band(m.caps2 or 0, Proto.LEAVES_CUES) ~= 0
+      else
+        if said.fits ~= can or fiends and not said.fits_fiends then bar = Proto.bars(can, m, fiends, self.od ~= nil) end
+        cues = cues and said.features.hash_no_cues
       end
-      cues = cues and said.features.hash_no_cues
+      if bar then return nil, "Battles are not shared: " .. bar .. ".", true end
     end
   end
-  self.no_cues = cues == true -- every game here can leave the cues out of its hash
+  self.rules_now = rules + (cues and Proto.HASH_NO_CUES or 0)
   local mine = room.members[room.me]
   if not mine or mine.spectator then return nil end
   if #self:players() < 2 then return nil, "Battles are shared once somebody else is here." end
-  return room.host == room.me and "host" or "guest"
+  return hosting and "host" or "guest"
 end
 
 -- FFXU ends the sharing by itself when what it hangs on is gone: the player's switch, the link, the game. An event tells of
@@ -301,6 +317,7 @@ function battle:look_around()
   end
   self.late = {}
   for id, m in pairs(self.room.members) do
+    self.met[id] = self.met[id] or self.ms
     if id ~= self.room.me and not m.spectator then
       if m.link == 1 or m.link == 2 then self.late[#self.late + 1] = id end
       local pulse = self.pulse(id)
@@ -320,7 +337,7 @@ function battle:look_around()
     return
   end
   local role, why, barred = self:role()
-  local rules = role == "host" and Proto.PARITY1 + Proto.PARITY2 + (self.no_cues and Proto.HASH_NO_CUES or 0) or 0
+  local rules = role == "host" and self.rules_now or 0
   if role ~= self.armed or rules ~= self.rules then
     local ok, no = true, nil
     if role and not self.held then
@@ -332,6 +349,7 @@ function battle:look_around()
     if ok then
       if role ~= self.armed then self.changed(true) end
       self.armed, self.rules = role, rules
+      if role == "host" then self.log(string.format("this game's battles are shared by rules 0x%02x", rules)) end
     else
       why, barred = "Battles are not shared: " .. tostring(no) .. ".", true
       if self.held then self.sync.release() end
@@ -574,7 +592,7 @@ end
 
 -- A member is gone from the room.
 function battle:gone(id, ffxu)
-  self.said[id], self.went[id] = nil, ffxu == true
+  self.said[id], self.went[id], self.met[id] = nil, ffxu == true, nil
   if self.open then self:put(id, { kind = "left" }) end
 end
 
@@ -590,7 +608,7 @@ function battle:judge(from, m)
   if m.kind == "start" then return self:invited(from, m) end
   local now, next = self.now, self.next
   if m.kind == "host" then
-    if now and now.host ~= from or next and next.host ~= from then self:alone("the host is gone") end
+    if now and now.host ~= from or next and next.host ~= from then self:orphaned("the host is gone") end
   elseif m.kind == "left" then
     if now and now.calls then now.calls:on_left(from) end
     if now then self:departed(now, from) end -- (of the next battle's players read_start() asks who is still here)
@@ -699,7 +717,9 @@ function battle:scored() if self.od then self.od:on_battle_end(true) end end
 function battle:begins()
   local room, seats, body, id = self.room, nil, nil, nil
   local role, why = self:role()
-  if role ~= "host" then why = why or "we are not the host" end
+  if role ~= "host" then why = why or "we are not the host"
+  -- (the game began it by the rules of the last look, which who has come since may not know)
+  elseif bit32.band(self.rules, bit32.bnot(self.rules_now)) ~= 0 then why = "somebody has just come whose game has other rules" end
   local players = self:players()
   if not why then
     local owners, take_turns = nil, room:known().values.take_turns
@@ -792,6 +812,7 @@ function battle:read_start(b)
   local body = r:bytes(r:left())
   b.whole, b.body, self.settled = nil, body, false
   local s, why = self.sync.read_start(body)
+  -- (a duel of two others, whatever game they play: ours goes to lib/duel_fight.lua. An FFXU that reads none says so in `why`)
   if s and bit32.band(s.rules or 0, Proto.DUEL) ~= 0 then return self:refuse(b, Proto.NO_DUEL) end
   local seats, plan
   if s then
@@ -799,10 +820,8 @@ function battle:read_start(b)
     if s.battle ~= b.id then why = "it is another battle's"
     elseif s.playable == false then why = s.why or "this game does not play by its rules"
     elseif bit32.band(flags, bit32.bnot(Proto.FLAGS + (self.rally and Proto.RALLY or 0))) ~= 0
-      or bit32.band(rules, bit32.bnot(Proto.RULES + (self.cries and Proto.RALLY_CALL or 0))) ~= 0 then
+      or not Proto.known_rules(rules, self.cries and Proto.RALLY_CALL) then
       why = "it has rules this version does not play"
-    elseif bit32.band(rules, Proto.PARITY1 + Proto.PARITY2) ~= Proto.PARITY1 + Proto.PARITY2 then
-      why = "it lacks the rules that keep the games equal"
     else seats, why = Seats.new(s.seats, bit32.band(flags, Proto.TAKE_TURNS) ~= 0, self.can.fiend_seats == true) end
     if seats and bit32.band(flags, Proto.RALLY) ~= 0 then -- (FFXU's reader lets plans through that no host makes)
       plan = { front = s.front, late = s.late }
@@ -1381,9 +1400,7 @@ end
 -- A player is out of this battle: gone from the room, or dropped out. The host gives their seats away; without the host
 -- there is no shared battle.
 function battle:departed(b, id, why)
-  if id == b.host and id ~= self.room.me then
-    return self:alone("the host " .. (why or "left"))
-  end
+  if id == b.host and id ~= self.room.me then return self:orphaned("the host " .. (why or "left")) end
   if b.barrier then b.barrier:drop(id) end
   if b.gone[id] or not b.seats or not b.seats:holds(id) or id == self.room.me then return end
   b.gone[id] = self.ms
@@ -1429,6 +1446,16 @@ function battle:alone(why)
   end
   self.say((b and b.taken and "You play on alone: " or "No shared battle: ") .. why .. ".", b ~= nil and b.applied == true)
   self.changed()
+end
+
+-- The host is gone, and FFXU's games all play on alone. But other games go on with the next host, and would wait for our
+-- characters: so they are told that we are out.
+function battle:orphaned(why)
+  local b = self.now
+  if b and not (b.seats and b.alike) and not b.unsent and self.room:joined() then
+    self:tell(EVERYONE, { kind = "dropped", battle = b.id, reason = Proto.LEFT, detail = 0 })
+  end
+  self:alone(why)
 end
 
 -- We leave it, and say so. The host leaves for all.

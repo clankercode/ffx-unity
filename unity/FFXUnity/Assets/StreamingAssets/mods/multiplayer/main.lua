@@ -112,7 +112,6 @@ local talk, region, chat_ui -- the chat, the region we count as in, the chat's w
 -- When the link was lost; the last room the relay closed, { name, at }.
 local lost_at, closed
 local battle, battle_hud, fiend_ui -- the shared battles, their window, and the one a fiend's player chooses in
-local claims, claimed = 0, false -- what our poses claim of the shared battles, and is that so for the room as it is now? (claim)
 
 local function send(message)
   if not link then return false, "closed" end
@@ -163,18 +162,6 @@ local function stays()
   return false
 end
 
--- What our poses claim: fiend seats, in a room of shared battles in which everybody plays FFXU. A desktop host may turn any
--- room into a Fiend Master one once everybody in it claims them, and with a desktop player nobody here could play that.
-local function claim()
-  local own = Announce.FIENDS and room.mode ~= Room.WANDER and Announce.plays(room.mode, Room.WANDER)
-  if own then
-    for id, member in pairs(room.members) do
-      if id ~= room.me and not member.ffxu then own = false break end
-    end
-  end
-  claims, claimed = own and Pose.FIEND_MASTER or 0, true
-end
-
 local function ask(message, doing)
   local ok, why = send(message)
   if ok then
@@ -206,7 +193,7 @@ function on.joined()
   talk:joined(room.code)
   talk.waiting = room:list()
   lobby.typed_ms = nil -- the fields are gone with the room list
-  app.notice, closed, claimed = nil, nil, false
+  app.notice, closed = nil, nil
   ffxu.log("joined room " .. room.code .. " (" .. (Room.MODES[room.mode] or "?") .. "), " .. #room:list() .. " in it")
   if stays() then marks:bind() end
 end
@@ -215,18 +202,14 @@ function on.ready()
   if not Announce.plays(room.mode, Room.WANDER) then return end -- on the way out
   battle:enter() -- (nothing of a battle is in what was replayed)
   announce:say()
-  announce:expect()
   if not follow.key then follow:bind() end
 end
 
--- A Wander room may turn into a shared-battle one while we are in it. Once this version can play those, that starts the
--- wait for the others' announce. Only a change of mode starts it, not a player who joins later: else one desktop player
--- could empty a room of FFXU's.
+-- (a Wander room may turn into one of shared battles while we are in it, or into one that this version cannot play)
 function on.settings()
   local changed = room.mode ~= mode
   mode = room.mode
-  if changed and stays() and not room.replaying then announce:expect() end
-  if changed then claimed = false end
+  if changed then stays() end
   battle:enter(changed)
   return changed -- the window shows nothing else of them
 end
@@ -269,7 +252,6 @@ end
 
 function on.member_joined(member)
   talk:met(member.id, Chat.clean(member.name))
-  claimed = false
   ffxu.log(member.name .. " joined")
 end
 function on.member_left(member, why)
@@ -278,7 +260,6 @@ function on.member_left(member, why)
   whereabouts:drop(member.id)
   follow:drop(member.id)
   battle:gone(member.id, member.ffxu ~= nil)
-  claimed = false
   ffxu.log(member.name .. " " .. why)
 end
 function on.pending(why) app.notice = why end
@@ -292,7 +273,6 @@ end
 function on.announce(member, payload)
   local known = member.ffxu
   if announce:heard(member, payload) and not known then ffxu.log(member.name .. " plays FFXU") end
-  claimed = false
 end
 function on.host(id)
   follow:on_host_changed()
@@ -322,7 +302,7 @@ handover = Handover.new(room, send, {
     return b and b.host == room.me and { id = b.id, start_applied = true, phase = b.loaded and "running" or "loading" } or nil
   end,
 })
-announce = Announce.new(room, send, ffxu.clock.ms, leave)
+announce = Announce.new(room, send, ffxu.clock.ms)
 battle = Battle.new{ room = room, sync = ffxu.battle_sync, send = function(message)
     local ok, why = send(message)
     if ok and message.type == "HostCtx" then handover.told = message.ctx end -- (said right before a Start: once is enough)
@@ -334,10 +314,7 @@ battle = Battle.new{ room = room, sync = ffxu.battle_sync, send = function(messa
     battle_hud:changed()
     if shares then lobby:changed() end
   end,
-  renew = function()
-    claimed = false
-    announce:say()
-  end,
+  renew = function() announce:say() end,
   refused = function(why) extras:refused(why) end, hold = function() lender.hand_over() end,
   names = function()
     local out = {}
@@ -364,7 +341,7 @@ lender = Extras.lender(ffxu.battle_sync)
 extras = Extras.new{ room = room, send = send, avatars = avatars, quiet = quiet, up = function() return app.up() end,
   stays = function() return not leaving and Announce.plays(room.mode, Room.WANDER) end,
   came = function() return last end, read = function() return first - 1 end,
-  claims = function() return 0, claims end,
+  claims = function() return battle:claims() end,
   battle = {
     lend = function()
       if not battle.open then return lender.lend() end
@@ -461,7 +438,7 @@ function app.join(code, password)
   code = code:gsub("%s", ""):upper()
   if not code:match("^%u%u%u%u$") then return say("A room code is four letters.") end
   if not playable(code) then
-    return say(battle.can and "That room is for other games, or needs a later version."
+    return say(battle.can and "That room needs a later version of this mod."
       or "That room needs a later version: only Wander rooms for now.")
   end
   return ask({ type = "JoinRoom", code = code, password = password, spectator = false }, "Joining " .. code .. "...")
@@ -1003,14 +980,14 @@ local function presence(now, work, most_work)
     owed = owed + marks.owed
   elseif marks:waits(now) then owed = owed + marks:cost(now) end
   whereabouts:tick(now, at, n)
-  if not claimed then claim() end
   local key = avatars:ours(lobby.avatar)
   if key ~= avatars.worn then
     if lobby.avatar == Avatars.RING then avatars:wear(nil) -- (nobody sees a figure of us: we look as we do alone)
     elseif key and key ~= 0 then avatars:wear(key) end
   end
-  -- (0 would take our figure from the others: Auto waits until it is known whom it gives us)
-  if key then sender:tick(now, ffxu.state, lobby:typing(now) or chat_ui.writing and chat_ui:typing(now), key) end
+  -- (0 would take our figure from the others: Auto waits until it is known whom it gives us. And the announce goes first: whose
+  -- Pose comes without one plays another game)
+  if key and not announce.owed then sender:tick(now, ffxu.state, lobby:typing(now) or chat_ui.writing and chat_ui:typing(now), key) end
   return work
 end
 

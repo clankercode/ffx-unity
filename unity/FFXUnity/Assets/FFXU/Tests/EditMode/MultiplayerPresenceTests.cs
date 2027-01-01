@@ -299,7 +299,8 @@ namespace FFXU.Tests
             Assert.That(sent.Count, Is.EqualTo(1));
             Assert.That(FakeRelay.Hex(sent[0].Take(29).ToArray()), Is.EqualTo(FakeRelay.Hex(Pose(tick, 300, 10, -20, 30, 1.5f, 114, 0, 8, size: 29))),
                 "the speed by the wall clock: twice the leader's at game speed 2");
-            Assert.That((F(sent[0], 31), FakeRelay.Hex(sent[0].Skip(35).ToArray())), Is.EqualTo((37.5f, "00ff000000")), "the gait, and no claim");
+            Assert.That((F(sent[0], 31), FakeRelay.Hex(sent[0].Skip(35).ToArray())), Is.EqualTo((37.5f, "06ff000040")),
+                "the gait; and what this game claims in a Wander room: both parity rules, and the hash without the cues");
             // the game held: the leader's speed keeps its last value, the wall clock says 0
             p.State.Paused = true;
             p.State.SceneBits = 2;

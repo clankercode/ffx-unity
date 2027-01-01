@@ -242,14 +242,13 @@ namespace FFXU.Tests
             Assert.That(lua.DoString("local can, why = Proto.able(" + sync + ") return tostring(can ~= nil) .. (why and ' ' .. why or '')").String, Is.EqualTo(answer));
         }
 
-        [TestCase("nil", "Yuna does not play FFXU")]
         [TestCase("{ features = {}, data_hash = '' }", "Yuna's FFXU cannot share battles")]
         [TestCase("{ features = { coop = true, parity1 = true, parity2 = true }, data_hash = '\\1\\2\\255\\0' }", "Yuna's FFXU is older and plays shared battles by other rules: both need the same version")]
         [TestCase("{ features = { coop2 = true, parity1 = true }, data_hash = '\\1\\2\\255\\0' }", "Yuna's FFXU cannot share battles")]
         [TestCase("{ features = { coop2 = true, parity1 = true, parity2 = true }, data_hash = '\\9' }", "Yuna's game data is not the same as yours")]
         [TestCase("{ features = { coop2 = true, parity1 = true, parity2 = true }, data_hash = '' }", "Yuna's game has not read its battle data yet")]
         [TestCase("{ features = { coop2 = true, parity1 = true, parity2 = true }, data_hash = '\\1\\2\\255\\0' }", "")]
-        public void AMemberSharesBattlesOnlyWithFfxuAndTheSameData(string said, string why)
+        public void AMemberWithFfxuSharesBattlesOnlyWithTheSameVersionAndData(string said, string why)
         {
             var lua = Libraries("Proto = require('lib.battle_proto')");
             Assert.That(lua.DoString("return Proto.bars(" + Able + ", { name = 'Yuna', ffxu = " + said + " }) or ''").String, Is.EqualTo(why));
@@ -473,6 +472,8 @@ battle_lib.new = function(o)
   function LONG() return b.long end
   function ASIDES() return b.asides end
   function ALIKE() return b.now and b.now.alike end
+  function WIDE() return b.od and b.od.wide end
+  function ROOM() return b.room end
   return b
 end
 ";
@@ -510,6 +511,9 @@ end
             public uint DataHash = 0xFF0201;
             /// <summary>Why the game takes no battle now; why it cannot read a Start, or play one by its rules.</summary>
             public string Busy, Unreadable, Unplayable;
+            /// <summary>The rules it reads out of a Start, whatever stands at the byte where the made-up one here has them: in a real
+            /// Start they come behind the save block, and that byte is a random one.</summary>
+            public byte? RulesRead;
             public int LoadFrames = 3, Turns = 12, StartSize = 426;
             /// <summary>How many frames a turn takes to play out before the next one is counted (0: none, for the tests that
             /// are about the order alone). In the real game it is seconds.</summary>
@@ -773,6 +777,7 @@ end
                 var t = new Table(Lua);
                 r.ReadByte();
                 t["battle"] = (double)r.ReadUInt32(); t["label"] = (double)r.ReadUInt32(); t["flags"] = (double)r.ReadByte(); t["rules"] = (double)r.ReadByte();
+                if (RulesRead != null) t["rules"] = (double)RulesRead.Value;
                 t["playable"] = Unplayable == null;
                 if (Unplayable != null) t["why"] = Unplayable;
                 var seats = new Table(Lua);
@@ -1082,6 +1087,10 @@ end
             /// <summary>All that was relayed on the battle channel, and the host's ctx, in the relay's order.</summary>
             public readonly List<(uint From, uint Target, byte[] Payload)> Battle = new List<(uint, uint, byte[])>();
             public readonly List<string> Contexts = new List<string>();
+            /// <summary>Who plays the desktop mod or the web version, and the two capability bytes of their Poses; null: none comes.
+            /// Neither do those hear an announce of FFXU's, nor does anybody hear one of theirs. (Their games here are FFXU's
+            /// all the same, which take everybody else for other games: so they play by the desktop's rules.)</summary>
+            public readonly Dictionary<uint, (byte Caps, byte Caps2)?> Others = new Dictionary<uint, (byte, byte)?>();
             private readonly string _mods, _stores;
             private ulong _seq;
 
@@ -1136,11 +1145,16 @@ end
 
             public void Relay(uint from, uint target, byte channel, byte[] payload)
             {
+                if (Others.TryGetValue(from, out var other))
+                {
+                    if (channel == 0xF0 || channel == 1 && other == null) return;
+                    if (channel == 1) (payload[35], payload[39]) = (other.Value.Caps, other.Value.Caps2);
+                }
                 if (channel == 3) Battle.Add((from, target, payload));
                 if (channel == 0xF0) _announce = payload;
                 byte[] body = FakeRelay.Relayed(from, channel, 0, ++_seq, payload);
                 BitConverter.GetBytes((ulong)Now).CopyTo(body, 15); // the relay's clock, the same for whoever hears it late
-                foreach (var p in Players)
+                foreach (var p in Players.Where(p => channel != 0xF0 || !Others.ContainsKey(p.Id)))
                     if (target == 0 ? p.Id != from : target == 0xFFFFFFFF || target == p.Id) p.Coming.Enqueue(body);
             }
 
@@ -1798,7 +1812,7 @@ end
             Assert.That(p.Text, Does.Not.Contain("together"), "Wander is what it offers first");
             p.Tab("mode", "coop");
             t.Frames(20);
-            Assert.That(p.Text, Does.Contain("You fight the host's battles together, FFXU players only."));
+            Assert.That(p.Text, Does.Contain("You fight the host's battles together."));
             p.Tab("turns", "turns");
             t.Frames(20);
             p.Click("Create");
@@ -1818,7 +1832,7 @@ end
         private static string JsonString(string s) => "'" + s + "'";
 
         [Test]
-        public void OnlyFfxusOwnCoopRoomsCanBeJoinedFromTheList()
+        public void CoopRoomsOfEveryGameCanBeJoinedFromTheList()
         {
             using var t = new Table_(_dir, 1, join: false, before: p => p.Game.FiendSeats = false);
             var p = t["Tidus"];
@@ -1826,21 +1840,23 @@ end
                 ("QRST", "Zanarkand [FFXU]", 2, 1, 4, false)));
             t.Frames(30);
             var cards = p.Window.Items.First(x => x.Id == "rooms").Cards;
-            Assert.That(cards.Select(c => c.Badge + (c.Muted ? " grey" : "")), Is.EqualTo(new[] { "BCDF", "LMNP", "GHJK grey", "QRST grey" }));
-            Assert.That(p.Text, Does.Contain("Grey rooms are for other games, or need a later version of this mod."));
+            Assert.That(cards.Select(c => c.Badge + (c.Muted ? " grey" : "")), Is.EqualTo(new[] { "BCDF", "GHJK", "LMNP", "QRST grey" }));
+            Assert.That(p.Text, Does.Contain("Grey rooms need a later version of this mod."));
         }
 
+        /// <summary>An FFXU without shared Overdrives cannot play with the desktop mod or the web version, whose games share them always.
+        /// (With them it can: MultiplayerMixedRoomTests.)</summary>
         [Test]
-        public void ADesktopPlayerInACoopRoomIsNamedAndNothingIsShared()
+        public void WithoutSharedOverdrivesADesktopPlayerIsNamedAndNothingIsShared()
         {
             using var t = new Table_(_dir, 2);
             foreach (var p in t.Players) Assert.That(p.Text, Does.Contain("Battles are shared."), p.Name);
             t.ToAll(FakeRelay.MemberJoined(new FakeRelay.Member(20, "Cid")));
-            t.Frames(400);
+            t.Frames(800);
             foreach (var p in t.Players)
             {
-                Assert.That(p.Text, Does.Contain("Battles are not shared: Cid does not play FFXU."), p.Name);
-                Assert.That(p.Services.Toasts.Count(x => x.Contains("Cid")), Is.EqualTo(1), "said once: " + p.Said);
+                Assert.That(p.Text, Does.Contain("Battles are not shared: your FFXU cannot share Overdrives, as Cid's game does."), p.Name);
+                Assert.That(p.Services.Toasts.Count(x => x.Contains("your FFXU cannot")), Is.EqualTo(1), "said once: " + p.Said);
             }
             t["Tidus"].Game.Encounter();
             t.Frames(60);
@@ -1850,17 +1866,15 @@ end
         }
 
         [Test]
-        public void WhoJoinsACoopRoomOfDesktopPlayersByItsCodeLeavesIt()
+        public void WhoJoinsACoopRoomOfDesktopPlayersStays()
         {
             using var t = new Table_(_dir, 1, join: false);
             var p = t["Tidus"];
             p.Coming.Enqueue(FakeRelay.RoomJoined("BCDF", "Besaid", 1, 8, 20, 9, "{}", new FakeRelay.Member(20, "Cid"), new FakeRelay.Member(9, "Tidus")));
             p.Coming.Enqueue(FakeRelay.ReplayDone(0));
-            t.Frames(300);
-            Assert.That(p.Sent(0x05), Is.Empty, "five seconds to say who he is");
-            t.Until(() => p.Sent(0x05).Count == 1, "then we go", 60);
-            t.Frames(20);
-            Assert.That(p.Text, Does.Contain("Cid does not play FFXU: shared battles need FFXU on every side for now."));
+            t.Frames(2000);
+            Assert.That(p.Sent(0x05), Is.Empty, "half a minute without an announce of his, and we are still there");
+            Assert.That(p.Text, Does.Contain("Leave the room"));
         }
 
         // ---- floods, and everything going wrong at once --------------------------------------------------------------

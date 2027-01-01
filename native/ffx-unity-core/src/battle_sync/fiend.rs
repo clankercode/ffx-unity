@@ -269,12 +269,30 @@ mod tests {
         }
     }
 
-    /// Every choice offered is one the check of a peer's command lets through, and no other target is.
+    /// Every choice offered is one the check of a peer's command lets through. Besides them only what the other games' own fiend
+    /// menus give instead (`allow::offhand`): one of a group, and the monster itself for a move without targets.
     #[test]
     fn what_is_offered_is_what_may_be_commanded() {
         let _one = super::super::tests::fresh();
-        for flags in [FOE, FOE | 0x40, FOE & !2, FOE | 0x20, FOE | 4, FOE & !2 | 4, FOE | 8, FOE & !2 | 8, FOE | 0x28, FOE | 0xc, 0] {
+        let own = 1u32 << 0x14;
+        let cases: [(u16, &[u32]); 11] = [
+            (FOE, &[]),
+            (FOE | 0x40, &[]),
+            (FOE & !2, &[]),
+            (FOE | 0x20, &[]),
+            (FOE | 4, &[1, 2]),
+            (FOE & !2 | 4, &[own, 1 << 0x15]),
+            (FOE | 8, &[]),
+            (FOE & !2 | 8, &[]),
+            (FOE | 0x28, &[]),
+            (FOE | 0xc, &[]),
+            (0, &[own]),
+        ];
+        for (flags, others) in cases {
             let f = Field::new();
+            for i in [0, 1, 2, 0x14, 0x15, 0x16] {
+                f.put(i, 0xdd2, 1);
+            }
             f.knows(&[(0x4001, flags)]);
             let m = f.moves().expect("a monster")[0];
             assert_eq!(m.usable, 1);
@@ -284,7 +302,8 @@ mod tests {
                 (block[0], block[3], block[8], block[9]) = (0x14, 1, 0x01, 0x40);
                 block[16..20].copy_from_slice(&targets.to_le_bytes());
                 let may = super::super::allow::check(&mut f.0.mem(), &block, 0);
-                assert_eq!(may.is_ok(), offered.contains(&targets), "flags {flags:#x} targets {targets:#x}: {may:?}");
+                let good = offered.contains(&targets) || others.contains(&targets);
+                assert_eq!(may.is_ok(), good, "flags {flags:#x} targets {targets:#x}: {may:?}");
             }
         }
     }

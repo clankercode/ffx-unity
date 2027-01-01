@@ -687,7 +687,8 @@ namespace FFXU.Tests
             Both();
             Assert.That(Window("autorun"), Is.Not.Null);
             Join(mode, host);
-            Back(Sab);
+            // (who hosts waits for the other's first word; a guest does not, since the host may play another game and begin at once)
+            if (host == 9) Back(Sab); else Aside(Sab);
             TheOtherHasTheSame();
             Frames(15, 100);
             BothRun();

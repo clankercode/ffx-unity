@@ -2755,6 +2755,7 @@ tools/mp-pair.sh --two              # two players: PairA makes a Wander room, Pa
 tools/mp-pair.sh --coop             # two players in a Co-op room, and one shared battle to its end
 tools/mp-pair.sh --fiends           # the same in a Fiend Master room: PairB has the fiends
 tools/mp-pair.sh --two --duel --devsave 109 --shot   # two players, and two duels of theirs
+tools/mp-pair.sh --bot --room coop  # one player, and a bot that plays its part of a shared battle (or --room fiends)
 tools/tests/mp_pair_tests.sh        # its own tests: no player, box or relay needed
 ```
 
@@ -2782,9 +2783,17 @@ ended (a process that went, the mod's own error, the time):
 
 - each player is in the field, connected, and in the room;
 - `--bot`: the bot joined; at least three of the player's Poses reached it, all of them whole, naming the player's room,
-  with `caps` 0 or 0x46 (duels, with both parity rules) and nothing in `caps2` but 0x20 (visible fiends); the player has the bot in its room, sees it where it
-  stands and reads its Poses. A figure is asked for only of a bot whose Poses name a model. `ffxmp-bot`'s name none, which
+  with `caps` 0x46 (duels, and both parity rules) and `caps2` 0x40 (the hash without cues), with 0x20 (visible fiends) or not;
+  the player has the bot in its room, sees it where it stands and reads its Poses. A figure is asked for only of a bot whose
+  Poses name a model. `ffxmp-bot`'s name none, which
   is "Ring only" to every client, so nobody is drawn for it and none is asked for;
+- `--bot --room coop` or `--room fiends`: besides that `caps2` has 0x10 (fiend seats), the battles are shared by the rules
+  0x83, and the bot read the battle's Start, was ready, heard Go, every turn's hash and an End with the save hash of the
+  player's game; the player's game played the bot's commands; the web client's own rules took every command of the player's;
+  nobody was played for or dropped out; and both were in the room for over 10 seconds and still are. `ffxmp-bot` cannot play such a part: this
+  is for the web client (`mp_cross_smoke.sh --with-ffxu --room coop`, below). The bot has no game, so there are no hashes of
+  its own to compare: games are compared by `--coop`, `--fiends` and the tests. (It needs a save with one of the bot's
+  characters in front, Yuna, Kimahri or Lulu: `--devsave`);
 - `--two`: both are in the same room, each has the other in it, and each shows the other's figure;
 - `--coop` and `--fiends`: both may share battles, both played PairA's battle to its end, and every hash that they compared
   was equal.
@@ -2837,6 +2846,7 @@ export FFXU_TEST_WEB_MP_DIR=DIR     # the web client's ffx-mp folder, the one wi
 tools/tests/mp_vectors.sh --desktop-docs DIR --relay-docs DIR --mapmark FILE --require-all
 tools/tests/mp_cross_smoke.sh                # two web peers: room, Poses, marks, chat, a duel up to both Readies
 tools/tests/mp_cross_smoke.sh --with-ffxu    # one live FFXU, and the web client in its room (options as for mp-pair.sh)
+tools/tests/mp_cross_smoke.sh --with-ffxu --room coop # the same, and one shared battle (or --room fiends)
 tools/tests/mp_cross_smoke.sh --web-host     # the web client makes a room (`code=ABCD`) and waits for an FFXU player
 tools/tests/mp_cross_smoke.sh --relay-only   # only the relay, for `tools/mp-pair.sh --relay URL`
 tools/tests/test_mp_cross.sh                 # their own tests: no Unity, relay or web client needed
@@ -2875,7 +2885,10 @@ has to load them; in the second it is made from the save in PairA's Start.
 
 **`--with-ffxu`** is `tools/mp-pair.sh --bot` with the web client in the bot's place, so its PASS means the same, and more:
 the web peer walks as Yuna (`--model 2` of `mp_cross_peer.mjs`), so the player has to show its figure too.
-After it every relay of the player's is judged: one that the web client's own reader drops is a FAIL. `--web-host
+After it every relay of the player's is judged: one that the web client's own reader drops is a FAIL. With `--room coop` or
+`--room fiends` the web peer claims what a web page does in such a room and plays its part of the battle with the web client's own
+messages: it reads the Start, says Ready, and after each of the host's hashes gives the commands of its own characters (an attack
+on the first fiend's slot; of its fiends the instinct). `--web-host
 --duel accept` (the default) answers a challenge, picks, sends records and says Ready; `--duel challenge` challenges
 whoever joins.
 
