@@ -686,7 +686,8 @@ namespace FFXU.Tests.EditMode
                 var drv = WeddingTrainDriver(b, out _);
                 var root = b.Root.transform;
                 drv.Tick(null, 0, 1f / 60f, 1f, cut: true, null, root);
-                for (int f = 0; f < 60; f++) drv.Tick(null, 0, 1f / 60f, 1f, cut: false, null, root);
+                for (int f = 0; f < 240; f++) drv.Tick(null, 0, 1f / 60f, 1f, cut: false, null, root);
+                Assert.IsTrue(drv.SheetHeld, "measure the settled sheet's anchor checks");
                 long bytes = Allocations.LeastBytes(() =>
                 {
                     long before = AllocCounter.TotalBytes();

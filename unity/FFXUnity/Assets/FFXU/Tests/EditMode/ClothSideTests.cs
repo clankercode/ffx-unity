@@ -611,6 +611,43 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void AFeatherReturnsAfterASlowArmSweepAndStaysQuietThroughBreaths()
+        {
+            var (b, map) = WeddingBothSprays();
+            try
+            {
+                var specs = ClothChainDriver.BuildSpecsFromRigMap(b.Driver, map, b.Rig);
+                var cloth = ClothChainDriver.Create(b.Driver, b.Rig, b.View, specs)!;
+                var arm = b.ByName[CanonicalRig.LeftUpperArm];
+                var hand = b.ByName[CanonicalRig.LeftHand];
+                var spray = b.ByName["sprayL"];
+                var tip = b.ByName["sprayL1"];
+                const float dt = 1f / 60f;
+                for (int i = 0; i <= 120; i++) cloth.Tick(null, 0, dt, 1f, i == 0, null, b.Root.transform);
+                Vector3 rest = tip.position - spray.position;
+                // Stay below the idle hand-speed limit throughout the sweep, including the return.
+                int n = Mathf.CeilToInt(Vector3.Distance(arm.position, hand.position) * 45f * Mathf.Deg2Rad / (0.9f * dt));
+                Vector3 last = tip.position;
+                float step = 0f, error = 0f;
+                for (int i = 1; i <= 2 * n + 480; i++)
+                {
+                    int after = i - 2 * n;
+                    float angle = after <= 0 ? 45f * Mathf.Min(i, -after) / n : 2f * Mathf.Sin(after * dt * 2f);
+                    arm.localRotation = Quaternion.Euler(angle, 0f, 0f);
+                    cloth.Tick(null, 0, dt, 1f, false, null, b.Root.transform);
+                    step = Mathf.Max(step, (tip.position - last).magnitude);
+                    last = tip.position;
+                    if (after > 300) error = Mathf.Max(error, Vector3.Angle(rest, tip.position - spray.position));
+                }
+                string measured = $"breathing up to {error:F2} deg off rest, largest step {step:F3}";
+                TestContext.WriteLine(measured);
+                Assert.Less(error, 8f, measured);
+                Assert.Less(step, 0.08f, measured);
+            }
+            finally { Object.DestroyImmediate(b.Root); }
+        }
+
+        [Test]
         public void AnArmPressedIntoASprayNeverPushesItPastItsCone()
         {
             // Owner video (1610_bvyt09, x0.25): a spray flips up over her shoulder blade when an arm comes down on it.

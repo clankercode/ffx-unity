@@ -47,9 +47,11 @@ namespace FFXU.Runtime.Animation
             // On level ground the static friction of an extended sheet can trap its middle
             // panel between the legs during a pivot. Carry the resting frame through the yaw,
             // not a translation: walking and running turns must still trail freely.
-            _pivot = !cut && _canRest && !moved && facing != _standRotation && (_held || _pivot)
+            bool turned = facing != _standRotation;
+            // A repeated draw of the same game instant is not the end of a turn.
+            _pivot = !cut && _canRest && !moved && (turned ? _held || _pivot : _pivot && dt <= 1e-6f)
                 && _supportVersion == _nearVersion && _floor.normal.y >= LevelNormal && _stairCount == 0;
-            if (_pivot)
+            if (_pivot && turned)
             {
                 Quaternion turn = facing * Quaternion.Inverse(_standRotation);
                 foreach (var st in _chains)
@@ -66,7 +68,7 @@ namespace FFXU.Runtime.Animation
             // The base, drawn mesh or a moving platform may change without a step. Never
             // keep a contact from an earlier floor, and do not re-pose a moving train on a gather.
             if (cut || !_canRest || _supportVersion != _nearVersion
-                || moved || facing != _standRotation)
+                || moved || turned || (_held && PanelRootMoved()))
             {
                 _supportVersion = _nearVersion;
                 _standAt = at;
@@ -77,6 +79,21 @@ namespace FFXU.Runtime.Animation
             else _standTime += dt;
             _canRest = true;
             return cut && !OnFlight(actorRoot);
+        }
+
+        // A pose can move the waist over stationary feet. Measure from capture, not the last
+        // frame: even a slow kneel must let go, but a breath can rock the attachment a little.
+        private bool PanelRootMoved()
+        {
+            foreach (var st in _chains)
+            {
+                if (!st.OnSeam) continue;
+                var root = st.Transforms[0];
+                if (root == null) return true;
+                float tolerance = 0.25f * MeanScale(root);
+                if ((root.position - st.HeldRoot).sqrMagnitude > tolerance * tolerance) return true;
+            }
+            return false;
         }
 
         // A flight can be inside the broad phase and still be well away from the sheet.
@@ -132,7 +149,9 @@ namespace FFXU.Runtime.Animation
             for (int c = 0; c < _chains.Length; c++)
             {
                 var st = _chains[c];
-                if (!st.OnSeam || !_seamStepped![c]) continue;
+                if (!st.OnSeam) continue;
+                if (!_seamStepped![c] || st.Transforms[0] == null) return;
+                st.HeldRoot = st.Transforms[0].position;
                 st.FirstRest = st.LinkCount;
                 Vector3 along = _fabricRoot!.TransformDirection(st.FloorLean);
                 along.y = 0f;
@@ -188,8 +207,37 @@ namespace FFXU.Runtime.Animation
             return gap <= 0.18f * ws;
         }
 
+        internal bool SheetHeld => _held;
+
+        // Check the whole sheet before turning even the first panel. A contact much nearer
+        // or further than one link would fold the link back or drag its neighbours along.
+        private bool AnchorsInReach()
+        {
+            for (int c = 0; c < _chains.Length; c++)
+            {
+                var st = _chains[c];
+                if (!st.OnSeam) continue;
+                if (!_seamStepped![c]) return false;
+                for (int i = st.FirstRest; i < st.LinkCount; i++)
+                {
+                    var bone = st.Transforms[i];
+                    if (bone == null) return false;
+                    float len = _seamLen![c]![i];
+                    float distance = (st.Anchors[i] - bone.position).magnitude;
+                    if (Mathf.Abs(distance - len) > 0.25f * len) return false;
+                }
+            }
+            return true;
+        }
+
         private void HoldSheet()
         {
+            if (!AnchorsInReach())
+            {
+                _held = false;
+                _standTime = 0f;
+                return;
+            }
             for (int c = 0; c < _chains.Length; c++)
             {
                 var st = _chains[c];

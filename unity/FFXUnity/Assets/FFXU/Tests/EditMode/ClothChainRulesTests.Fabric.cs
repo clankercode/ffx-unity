@@ -151,6 +151,90 @@ namespace FFXU.Tests.EditMode
             return ClothChainDriver.Create(b.Driver, b.Rig, b.View, specs)!;
         }
 
+        private static ClothChainDriver SettledTrain(Body body, float dt, out Transform[,] joints)
+        {
+            FFXU.Runtime.Rooms3D.WalkFloor.ResetForTest();
+            Vector3 At(float x, float z) => new Vector3(x, 0f, z);
+            var floor = new[] { At(-60, -60), At(60, -60), At(60, 60), At(-60, -60), At(60, 60), At(-60, 60) };
+            FFXU.Runtime.Rooms3D.WalkFloor.SetBase(body, floor, floor.Length);
+            var cloth = WeddingTrainDriver(body, out joints);
+            for (int i = 0; i <= Mathf.RoundToInt(5f / dt); i++)
+                cloth.Tick(null, 0, dt, 1f, i == 0, null, body.Root.transform);
+            Assert.IsTrue(cloth.SheetHeld, "start from a sheet held on the ground");
+            return cloth;
+        }
+
+        [Test]
+        public void ASettledTrainFollowsAKneelOverAStillRoot()
+        {
+            var body = WeddingTrainBody();
+            try
+            {
+                const float dt = 1f / 30f;
+                var cloth = SettledTrain(body, dt, out var joints);
+                var hips = body.ByName[CanonicalRig.Hips];
+                Vector3 start = hips.localPosition;
+                var last = new Vector3[5, 8];
+                float bend = 0f, stretch = 0f, step = 0f;
+                // One second back and down, three kneeling, one to rise, then settle again.
+                for (int f = 0; f <= 270; f++)
+                {
+                    float s = Mathf.SmoothStep(0f, 1f, Mathf.Min(f, 150 - f) * dt);
+                    hips.localPosition = start + new Vector3(0f, -3f, 2f) * s;
+                    cloth.Tick(null, 0, dt, 1f, false, null, body.Root.transform);
+                    if (f == 15) Assert.IsFalse(cloth.SheetHeld, "halfway down the waist has left its standing pose");
+                    for (int p = 0; p < 5; p++)
+                        for (int j = 1; j < 8; j++)
+                        {
+                            Vector3 w = joints[p, j].position;
+                            if (f > 0) step = Mathf.Max(step, (w - last[p, j]).magnitude);
+                            last[p, j] = w;
+                            if (j >= 3 && j < 7) bend = Mathf.Max(bend,
+                                Vector3.Angle(w - joints[p, j - 1].position, joints[p, j + 1].position - w));
+                            if (p < 4) stretch = Mathf.Max(stretch, (w - joints[p + 1, j].position).magnitude
+                                / (WeddingTrain[p][j] - WeddingTrain[p + 1][j]).magnitude - 1f);
+                        }
+                }
+                string measured = $"lower bend {bend:F1} deg, seam +{stretch:P1}, step {step:F3}";
+                TestContext.WriteLine(measured);
+                Assert.Less(bend, 100f, measured);
+                Assert.Less(stretch, 0.2f, measured);
+                Assert.Less(step, 1f, measured);
+            }
+            finally
+            {
+                FFXU.Runtime.Rooms3D.WalkFloor.ResetForTest();
+                UnityEngine.Object.DestroyImmediate(body.Root);
+            }
+        }
+
+        [Test]
+        public void AStandingPivotCarriesTheTrainAcrossPausedFrames()
+        {
+            var body = WeddingTrainBody();
+            try
+            {
+                const float dt = 1f / 60f;
+                var cloth = SettledTrain(body, dt, out var joints);
+                var root = body.Root.transform;
+                for (int f = 1; f <= 24; f++)
+                {
+                    root.rotation = Quaternion.Euler(0f, 180f * f / 24f, 0f);
+                    cloth.Tick(null, 0, dt, 1f, false, null, root);
+                    if (f % 4 == 0 && f < 24) cloth.Tick(null, 0, 0f, 1f, false, null, root);
+                }
+                float behind = 0f;
+                for (int p = 0; p < 5; p++)
+                    for (int j = 5; j <= 7; j++) behind += root.InverseTransformPoint(joints[p, j].position).z;
+                Assert.Greater(behind / 15f, 10f, "the train must already be behind her at the end of the turn");
+            }
+            finally
+            {
+                FFXU.Runtime.Rooms3D.WalkFloor.ResetForTest();
+                UnityEngine.Object.DestroyImmediate(body.Root);
+            }
+        }
+
         [Test]
         public void AStandingSheetReleasesWhenItsSupportDropsAndReopensOnACut()
         {

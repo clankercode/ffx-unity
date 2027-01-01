@@ -150,6 +150,8 @@ namespace FFXU.Runtime.Animation
             /// <summary>Lane B585 (owner report 0207_hiku19, the wings twitch): how far the body pushed each link's rest
             /// tip last tick (the pushed rest tip less the unpushed one).</summary>
             public readonly Vector3[] PrevRestPush;
+            public readonly float[] SprayBlocked;
+            public readonly Vector3[] SprayRest;
             // Lane B438: each link's origin at the last step, so a frame's substeps move the origin along its path.
             public readonly Vector3[] PrevOrigin;
             // Lane B438: each joint's bind-pose place in the chain root's parent space. A link's authored side of a leg,
@@ -166,6 +168,7 @@ namespace FFXU.Runtime.Animation
             public Vector3 FloorLean;
             public Quaternion LastFrame = Quaternion.identity;
             public readonly Vector3[] Anchors;
+            public Vector3 HeldRoot;
             public int FirstRest;
 
             // Lane B568 (RestFromPose): each link's posed local rotation, and the one the spring left it at last tick
@@ -294,6 +297,8 @@ namespace FFXU.Runtime.Animation
                 PrevRestVel = new Vector3[LinkCount];
                 RestPrimed = new bool[LinkCount];
                 PrevRestPush = new Vector3[LinkCount];
+                SprayBlocked = spec.BodyCollision ? new float[LinkCount] : Array.Empty<float>();
+                SprayRest = spec.BodyCollision ? new Vector3[LinkCount] : Array.Empty<Vector3>();
                 PrevOrigin = new Vector3[LinkCount];
                 PoseRest = new Quaternion[LinkCount];
                 Written = new Quaternion[LinkCount];
@@ -1685,6 +1690,7 @@ namespace FFXU.Runtime.Animation
                     st.PrevRest[i] = restTip;
                     st.PrevRestVel[i] = Vector3.zero;
                     st.RestPrimed[i] = false;
+                    if (spec.BodyCollision) st.SprayBlocked[i] = 0f;
                     Vector3 initTip = restTip;
                     Vector3 initDir = restDir;
                     if (ContinueFromPose && !cut && !st.Initialized)
@@ -1729,16 +1735,43 @@ namespace FFXU.Runtime.Animation
                         // At grazing contact use the last cleared line, carried by the body,
                         // as the side reference. The bind tip can cross the axis each breath.
                         Vector3 side = authoredTip;
+                        bool sliding = false;
                         if (_armsStill && spec.BodyCollision)
                         {
                             Vector3 was = frameTurn * (st.CurTip[i] - st.PrevOrigin[i]);
                             side = origin + was;
                             Vector3 change = resolvedTip - side;
                             float limit = RestingSpraySpeed * worldScale * dt;
-                            dir = ClampCone(targetDir, (was + Vector3.ClampMagnitude(change, limit)).normalized, spec.MaxAngleDeg);
+                            // A returned arm can separate the carried tip from its collision-cleared
+                            // rest. Ignore a breath's brief reversal. For a sustained split slide
+                            // along the arm until the spring can pull directly towards rest again.
+                            Vector3 goal = st.SprayBlocked[i] > SprayDelay ? frameTurn * st.SprayRest[i] : restDir * len;
+                            if ((was - goal).sqrMagnitude > 0.16f * len * len
+                                && BlockingArm(side, origin + goal, worldScale, out var along))
+                            {
+                                st.SprayBlocked[i] += dt;
+                                if (st.SprayBlocked[i] > SprayDelay)
+                                {
+                                    st.SprayRest[i] = goal;
+                                    sliding = true;
+                                    change = (along * len + 0.5f * goal).normalized * len - was;
+                                    limit *= 1.5f;
+                                }
+                            }
+                            else
+                            {
+                                st.SprayBlocked[i] = 0f;
+                                if (restTip == authoredTip) side = authoredTip;
+                            }
+                            dir = (was + Vector3.ClampMagnitude(change, limit)).normalized;
+                            // As in later collision passes, let contact win. Don't snap a link
+                            // already pushed past the cone back into the arm on the next tick.
+                            float cone = sliding ? Mathf.Max(spec.MaxAngleDeg, Vector3.Angle(targetDir, was)) : spec.MaxAngleDeg;
+                            dir = ClampCone(targetDir, dir, cone);
                             resolvedTip = origin + dir * len;
                         }
-                        if (collides) CollideBody(st, i + 1, ref dir, ref resolvedTip, origin, side, targetDir, len, worldScale);
+                        else if (spec.BodyCollision) st.SprayBlocked[i] = 0f;
+                        if (collides) CollideBody(st, i + 1, ref dir, ref resolvedTip, origin, side, targetDir, len, worldScale, sliding);
                         if (st.JumpTipCol != null)
                             st.JumpTipCol[i] = Mathf.Max(st.JumpTipCol[i], (resolvedTip - nextTip).magnitude / worldScale);
                     }
@@ -2099,6 +2132,7 @@ namespace FFXU.Runtime.Animation
         private bool _ragdollStep, _bodyStill, _hasLastBody;
         private Vector3 _lastHips, _lastChest, _lastLHand, _lastRHand;
         private const float RestingSpraySpeed = 1f;
+        private const float SprayDelay = 1.5f;
         private bool _armsStill, _seedSheet;
 
         /// <summary>Review B438: the longest step Tick takes (StateView3D passes game time below 0.25 s).</summary>
@@ -2388,7 +2422,7 @@ namespace FFXU.Runtime.Animation
         /// (<paramref name="authoredTip"/>) is on, then keeps the link inside its cone and at its length.
         /// </summary>
         private void CollideBody(ChainState st, int joint, ref Vector3 dir, ref Vector3 tip, Vector3 origin,
-            Vector3 authoredTip, Vector3 targetDir, float len, float worldScale)
+            Vector3 authoredTip, Vector3 targetDir, float len, float worldScale, bool sliding = false)
         {
             // Repeated (until nothing pushes): keeping the link's length after a push can carry the tip back into a capsule
             // it was just pushed out of (a feather pushed off the forearm lands on the length sphere again, partly inside;
@@ -2400,7 +2434,7 @@ namespace FFXU.Runtime.Animation
                 if (!ResolveBodyCapsules(st, joint, ref tip, origin, authoredTip, worldScale)) return;
                 Vector3 pushedDir = tip - origin;
                 if (pushedDir.sqrMagnitude <= 1e-10f) { tip = origin + dir * len; return; }
-                dir = pass == 0 ? ClampCone(targetDir, pushedDir.normalized, st.Spec.MaxAngleDeg) : pushedDir.normalized;
+                dir = pass == 0 && !sliding ? ClampCone(targetDir, pushedDir.normalized, st.Spec.MaxAngleDeg) : pushedDir.normalized;
                 tip = origin + dir * len;
             }
         }
@@ -2615,11 +2649,37 @@ namespace FFXU.Runtime.Animation
         /// <summary>Lane B577: links kept clear of the arm along their length (off only in tests that show the old rule).</summary>
         internal static bool ArmLinkClear = true;
 
+        // Only detour if the tip and its rest are on opposite sides of a nearby arm.
+        // Moving along the arm frees the tip to turn at fixed length without crossing it.
+        private bool BlockingArm(Vector3 tip, Vector3 rest, float scale, out Vector3 along)
+        {
+            along = Vector3.zero;
+            return (_leftArmBone != null && _leftLowerArm != null && Across(_pLArm, _pLFore, _pLHand, out along))
+                || (_rightArmBone != null && _rightLowerArm != null && Across(_pRArm, _pRFore, _pRHand, out along));
+
+            bool Across(Vector3 upper, Vector3 lower, Vector3 hand, out Vector3 direction)
+            {
+                direction = (upper - lower).normalized;
+                if (Opposite(upper, lower, UpperArmRadius((upper - lower).magnitude, scale))) return true;
+                direction = (lower - hand).normalized;
+                return Opposite(lower, hand, ForearmRadius((lower - hand).magnitude, scale));
+            }
+
+            bool Opposite(Vector3 a, Vector3 b, float radius)
+            {
+                Vector3 d = tip - ClosestOnSegment(tip, a, b);
+                return d.sqrMagnitude < 4f * radius * radius && Vector3.Dot(d, rest - ClosestOnSegment(rest, a, b)) < 0f;
+            }
+        }
+
+        private static float UpperArmRadius(float length, float scale) => Mathf.Clamp(length * 0.22f, 0.05f * scale, 0.9f * scale);
+        private static float ForearmRadius(float length, float scale) => Mathf.Clamp(length * 0.20f, 0.04f * scale, 0.8f * scale);
+
         private static bool PushOutArm(ref Vector3 tip, Vector3 origin, Vector3 authoredTip, Vector3 upper, Vector3 lower,
             Vector3 hand, float worldScale)
         {
             float upperLen = Vector3.Distance(upper, lower);
-            float upperR = Mathf.Clamp(upperLen * 0.22f, 0.05f * worldScale, 0.9f * worldScale);
+            float upperR = UpperArmRadius(upperLen, worldScale);
             bool pushed = PushOutCapsule(ref tip, origin, authoredTip, upper, lower, upperR);
             // Lane B577 (owner report bvyt09: the wedding feathers "clip through her arms when she runs"): the whole link
             // stays clear of the arm, as it does of the shin (B469). Only the tip was tested, so a feather whose root and
@@ -2628,7 +2688,7 @@ namespace FFXU.Runtime.Animation
             float foreLen = Vector3.Distance(lower, hand);
             if (foreLen > 1e-4f)
             {
-                float foreR = Mathf.Clamp(foreLen * 0.20f, 0.04f * worldScale, 0.8f * worldScale);
+                float foreR = ForearmRadius(foreLen, worldScale);
                 pushed |= PushOutCapsule(ref tip, origin, authoredTip, lower, hand, foreR);
                 if (ArmLinkClear) pushed |= PushLinkClearOfLimb(ref tip, origin, lower, hand, foreR);
             }

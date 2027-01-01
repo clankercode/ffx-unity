@@ -104,7 +104,9 @@ that pin.
   At grazing arm contact a capsule's push on an ornament's **rest** can jump even when the final collision moves
   the tip by nothing (B619). For slow arms, rebase the spring offset and its rest history together: a change of
   equilibrium is not motion of the particle. Carry the previous link line in its parent frame as the collision
-  side reference and limit free motion before collision. A fast swing still gets the full spring response.
+  side reference and limit free motion before collision. When an arm stays between the tip and its rest beyond
+  a breath, guide the tip along the arm until the spring can return it to the authored side. A fast swing still
+  gets the full spring response.
 - Every animated piece is smooth between updates: the driver runs per drawn frame on the interpolated pose, never in
   30 Hz steps.
 - Modes (`--anim-cloth=game|physics|off`): **Game** follows the game's PS2 cloth points when the spec has a PS2 binding
@@ -205,8 +207,9 @@ Which side of a bone a link is pushed to is the part that has broken most:
   even at zero elapsed time. Projecting a hanging link out of a cross-slope can send adjacent panels across one
   another; the stretch limit alone cannot undo that fold. Once down, hold the supported end of each panel at
   world contacts, reprojecting lengths, floor and seams. A small fraction of slip each tick was still enough to
-  sweep a hem sideways over a long idle. The actor root, not the breathing hips, releases the hold on a step
-  or turn. After movement, wait until the whole sheet has settled behind the body with its same-row stitches
+  sweep a hem sideways over a long idle. Release on a step or turn, a panel root moving beyond breathing
+  distance from capture, or a contact no longer about a link away. A level pivot carries through repeated
+  draws of the same game instant. After movement, wait until the sheet settles behind the body with its stitches
   in order. Capture after the final seam pass; apply before it. Flights intersecting the fan keep the tread rules
   below. A changed floor releases contact and moving pieces are checked again where the sheet lies.
 - Slopes (B616, owner omeg00: "when facing looking downhill ... the train will like slide down in front of her").
