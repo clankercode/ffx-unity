@@ -124,6 +124,8 @@ function avatars:heard(member, body)
   p.t = server_ms
   local before = self:room_of(member.id)
   self.last[member.id] = p
+  -- (what their game can do holds for as long as they are in the room, however old the pose gets: lib/battle.lua goes by it)
+  member.caps, member.caps2 = p.caps, p.caps2
   self:show(member, p, true)
   if p.room ~= before then self.moved() end
 end

@@ -571,6 +571,10 @@ impl Play {
     }
 }
 
+/// The rules of a battle that every game of today shares: both parity rules, and the hash without the cues. A room with players
+/// of FFXU, the desktop mod and the web version has them (lane mp-crossimpl-coop-open).
+const RULES_ALL: u32 = 0x83;
+
 /// The battle played by the auto-battle, recorded by the switch; under ParityV1 as a host does it, held first.
 fn play_recorded(folder: &Path, parity: bool, free: bool) {
     let p = Play::boot(folder, 7);
@@ -591,6 +595,16 @@ fn play_recorded(folder: &Path, parity: bool, free: bool) {
     let from = (p.update(), Instant::now());
     p.step_until(9000, "the battle's end", || p.status().running == 0);
     p.speed(from);
+    p.stop();
+}
+
+/// Only how a battle starts by [`RULES_ALL`]: recorded, and left as soon as it has begun.
+fn play_recorded_start(folder: &Path, battle: i64) {
+    let p = Play::boot(folder, 109);
+    assert_eq!(unsafe { ffxu_battle_sync_arm(p.g, 1, RULES_ALL) }, 1);
+    assert_eq!(unsafe { ffxu_battle_sync_hold(p.g, 1) }, 1);
+    assert_eq!(unsafe { ffxu_request_battle(p.g, battle, 0, 0) }, 1);
+    p.through_the_barrier(20);
     p.stop();
 }
 
@@ -913,6 +927,101 @@ fn play_fiends(folder: &Path, inject: bool) {
     p.stop();
 }
 
+/// Where the fiends' commands of [`play_fiend_forms`] are, for the second game.
+const FORMS: &str = "FFXU_BATTLE_DRIVE_FORMS";
+
+impl Play {
+    /// The targets the desktop mod's own fiend menu gives a move (`FiendMenu.Mask` there, public domain): itself for one without
+    /// targets or on itself, all who stand of the side for one on a side, else one of them, for one on a group too.
+    fn desktop_targets(&self, actor: u32, m: &FiendMove, pick: usize) -> u32 {
+        let first = m.targets[pick % m.choices as usize];
+        match m.scope {
+            0 | 1 => 1 << first.trailing_zeros(),
+            2 => {
+                let side = if first.trailing_zeros() < 0x12 { 0..0x12 } else { 0x14..0x1c };
+                let top = self.word(CHR_TOP);
+                let on = |i: u32, o: u32| self.memory(top + 0xf90 * i + o, 1)[0] != 0;
+                side.filter(|&i| on(i, 0xdd2) && on(i, 0xdc8) && !on(i, 0xdcc)).fold(0, |all, i| all | 1 << i)
+            }
+            _ => 1 << actor,
+        }
+    }
+}
+
+/// Lane mp-crossimpl-coop-open: a player of the desktop mod or the web version has the fiends. Their menus fill the targets by
+/// a rule of their own, and every move of every monster is given that way here, one after another. The game takes each as it came,
+/// and a second game, on another save, plays the same battle by them. The party acts on instinct.
+fn play_fiend_forms(folder: &Path, save: i64) {
+    let (r, file) = (recording(), PathBuf::from(std::env::var_os(FORMS).unwrap()));
+    assert_eq!(r.start.rules & RULES_ALL, RULES_ALL);
+    let p = Play::boot(folder, save);
+    assert_eq!(unsafe { ffxu_battle_sync_arm(p.g, 1, 0) }, 1);
+    let mut seats = [REMOTE; 0x1c];
+    seats[0x12..0x14].fill(0);
+    assert_eq!(unsafe { ffxu_battle_sync_seats(p.g, seats.as_ptr(), 0x1c) }, 1);
+    assert_eq!(p.drive(&r), 0);
+    p.step_until(3000, "the driven battle's start", || p.status().running == 1);
+    let battle = p.status().battle;
+    p.through_the_barrier(0);
+    let first: Option<serde_json::Value> = std::fs::read_to_string(&file).ok().map(|t| serde_json::from_str(&t).unwrap());
+    let (mut answered, mut given, mut others) = (0, Vec::new(), 0);
+    let mut used = std::collections::BTreeMap::new();
+    p.step_until(20_000, "sixty menu points, or the battle's end", || {
+        let points: Vec<_> = p.events().into_iter().filter(|e| e.kind == POINT).collect();
+        for at in points.into_iter().skip(answered) {
+            answered += 1;
+            if at.a < 0x14 {
+                assert_eq!(p.plain(battle, &at), 0);
+                continue;
+            }
+            let block = match &first {
+                Some(first) => unhex(&first["given"][given.len()][2]),
+                None => {
+                    let mut moves: Vec<_> = p.fiend(at.a).unwrap().into_iter().filter(|m| m.usable == 1).collect();
+                    moves.sort_by_key(|m| m.scope == 0); // (a monster may not live to its last one)
+                    let n: usize = *used.entry(at.a).and_modify(|n| *n += 1).or_insert(0);
+                    let m = &moves[n % moves.len()];
+                    let targets = p.desktop_targets(at.a, m, n / moves.len());
+                    let own = m.targets[..m.choices as usize].contains(&targets);
+                    others += u32::from(!own);
+                    eprintln!("FORM: turn {} fiend {:#x} move {:#x} scope {} at {targets:#x}{}", at.turn, at.a, m.id, m.scope,
+                        if own { "" } else { ", which is none of our menu's" });
+                    let mut b = vec![0u8; 0x48];
+                    (b[0], b[3]) = (at.a as u8, 1);
+                    b[8..10].copy_from_slice(&(m.id as u16).to_le_bytes());
+                    b[0x10..0x14].copy_from_slice(&targets.to_le_bytes());
+                    b
+                }
+            };
+            assert_eq!(p.submit(battle, &(at.turn, at.a, block.clone(), 0, at.point)), 0);
+            given.push((at.turn, at.a, block));
+        }
+        if let Some(e) = p.told(UNFIT) {
+            let c = given.iter().find(|c| (c.0, c.1) == (e.turn, e.a));
+            panic!("UNFIT {}: turn {} actor {:#x}, as the desktop's menu gives it: {c:02x?}", e.b, e.turn, e.a);
+        }
+        p.status().running == 0 || answered >= 60
+    });
+    let turns = p.turns();
+    let taken: Vec<_> = p.commands().into_iter().filter(|c| c.actor >= 0x14).collect();
+    assert!(taken.iter().all(|c| (c.from, c.taken) == (1, 1)), "{taken:?}");
+    assert!(given.len() >= 6 && taken.len() >= given.len() - 1, "{} given, {} taken", given.len(), taken.len());
+    assert!(first.is_some() || others > 0, "every one is as our own menu gives it: this battle shows nothing");
+    eprintln!("FORMS: {} commands of fiends in {} turns, {others} of them chosen here and not as our own menu gives them", given.len(), turns.len());
+    let hex = |b: &[u8]| b.iter().map(|v| format!("{v:02x}")).collect::<String>();
+    match first {
+        None => {
+            let given: Vec<_> = given.iter().map(|(turn, actor, block)| serde_json::json!([turn, actor, hex(block)])).collect();
+            std::fs::write(&file, serde_json::json!({ "turns": turns, "given": given }).to_string()).unwrap();
+        }
+        Some(first) => {
+            let all: Vec<_> = first["turns"].as_array().unwrap().iter().map(|t| [0, 1, 2].map(|k| t[k].as_u64().unwrap() as u32)).collect();
+            assert_eq!(turns.iter().map(|t| [t.0, t.1, t.2]).collect::<Vec<_>>(), all, "another battle");
+        }
+    }
+    p.stop();
+}
+
 /// The battle windows' levels (0xf0 bytes each, the open one's number in an i8), and the target cursor's slots and side.
 const LEVELS: u32 = 0x0133_c950;
 const DEPTH: u32 = 0x023c_c092;
@@ -1059,9 +1168,9 @@ impl Play {
 
 /// A battle the player plays in the game's own windows, recorded as a host records it: `steps`, and then the last of
 /// them again until it ends, or the auto-battle when that was no escape.
-fn play_menu(folder: &Path, steps: &[Step], battle: i64) {
+fn play_menu(folder: &Path, steps: &[Step], battle: i64, rules: u32) {
     let p = Play::boot(folder, 109);
-    assert_eq!(unsafe { ffxu_battle_sync_arm(p.g, 1, 0x01) }, 1);
+    assert_eq!(unsafe { ffxu_battle_sync_arm(p.g, 1, rules) }, 1);
     assert_eq!(unsafe { ffxu_battle_sync_hold(p.g, 1) }, 1);
     assert_eq!(unsafe { ffxu_request_battle(p.g, battle, 0, 0) }, 1);
     p.through_the_barrier(20);
@@ -2706,7 +2815,13 @@ fn run_test(test: &str, record: &str, kind: &str) {
         Some((k, folder)) if k == "commanded" => play_commanded(&folder, 109, false, false),
         Some((k, folder)) if k == "commanded-7" => play_commanded(&folder, 7, false, false),
         Some((k, folder)) if k == "commanded-early-7" => play_commanded(&folder, 7, false, true),
-        Some((k, folder)) if k.starts_with("menu-") => play_menu(&folder, tour(&k), if k == SISTERS.0 { 20 } else { 6 }),
+        Some((k, folder)) if k.starts_with("menu-") => {
+            let (name, rules) = k.strip_suffix(BY_ALL_RULES).map_or((&*k, 0x01), |name| (name, RULES_ALL));
+            play_menu(&folder, tour(name), if name == SISTERS.0 { 20 } else { 6 }, rules);
+        }
+        Some((k, folder)) if k.starts_with("start-") => play_recorded_start(&folder, k[6..].parse().unwrap()),
+        Some((k, folder)) if k == "forms-109" => play_fiend_forms(&folder, 109),
+        Some((k, folder)) if k == "forms-7" => play_fiend_forms(&folder, 7),
         Some((k, folder)) if k.starts_with("behind") => play_behind(&folder, k.contains("bad")),
         Some((k, folder)) if k == "game-over" => play_game_over(&folder),
         Some((k, folder)) if k == "unfit" => play_unfit(&folder),
@@ -2845,6 +2960,46 @@ fn commands_made_in_the_games_own_windows_are_accepted() {
         .map(|t| t.0)
         .collect();
     assert!(failed.is_empty(), "failed: {failed:?}");
+}
+
+/// A tour's name with this behind it is played by [`RULES_ALL`], else by ParityV1 alone.
+const BY_ALL_RULES: &str = "+all-rules";
+
+/// The same by the rules of a battle with today's desktop mod and web version (0x83): the monsters draw from their own stream, and
+/// the hash leaves the cues out. Every command the party's windows give is taken, and every turn is equal in two games.
+#[test]
+fn the_menus_commands_are_the_same_by_the_rules_of_a_mixed_room() {
+    let test = "the_menus_commands_are_the_same_by_the_rules_of_a_mixed_room";
+    if as_child().is_some() || !has_game(test) {
+        return run_test(test, "", "");
+    }
+    let failed: Vec<_> = TOURS
+        .iter()
+        .chain([&SISTERS])
+        .map(|(name, _)| format!("{name}{BY_ALL_RULES}"))
+        .filter(|name| std::panic::catch_unwind(|| from_recording(test, name, "commanded-7")).is_err())
+        .collect();
+    assert!(failed.is_empty(), "failed: {failed:?}");
+}
+
+/// See [`play_fiend_forms`]: the first game chooses, the second plays what it chose. In battle 27 a monster has a move without
+/// targets, in 49 one on a group: for both the other games' menus give other targets than ours.
+#[test]
+fn a_fiends_commands_of_other_games_menus_are_played_the_same() {
+    let test = "a_fiends_commands_of_other_games_menus_are_played_the_same";
+    if as_child().is_some() || !has_game(test) {
+        return run_test(test, "", "");
+    }
+    for start in ["start-27", "start-49"] {
+        let recordings = Recordings::new(&format!("forms-{start}"));
+        let (path, forms) = (recordings.0.join("battle.jsonl"), recordings.0.join("forms.json"));
+        let folder = child_with(test, start, &format!("forms-{start}"), &[("FFXU_BATTLE_TAP_RECORD", &path)]);
+        let _ = std::fs::remove_dir_all(folder);
+        for kind in ["forms-109", "forms-7"] {
+            let folder = child_with(test, kind, &format!("{kind}-{start}"), &[(RECORDING, &path), (FORMS, &forms)]);
+            let _ = std::fs::remove_dir_all(folder);
+        }
+    }
 }
 
 /// Review 2: each sister's command as her own menu gives it, then replayed on another save, sent while her turn waits

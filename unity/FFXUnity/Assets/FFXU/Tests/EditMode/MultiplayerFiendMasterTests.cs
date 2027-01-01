@@ -51,11 +51,17 @@ namespace FFXU.Tests
         private Table_ Room(int count, string settings = "{}", bool join = true, Action<Player> before = null, byte mode = FiendMode) =>
             new Table_(_dir, count, settings, join, mode: mode, before: p =>
             {
-                foreach (var (slot, name) in new[] { (0, "Tidus"), (1, "Yuna"), (2, "Auron"), (0x14, "Sahagin A"), (0x15, "Sahagin B") })
-                    p.State.Battlers.Add(new ModBattler { Index = slot, Name = name, Letter = "", Enemy = slot >= 0x14 });
-                p.Acts = Bite;
+                Fiends(p);
                 before?.Invoke(p);
             });
+
+        /// <summary>Who fights is known by name, and the player, when they command a fiend, has it bite, besides what they do already.</summary>
+        internal static void Fiends(Player p)
+        {
+            foreach (var (slot, name) in new[] { (0, "Tidus"), (1, "Yuna"), (2, "Auron"), (0x14, "Sahagin A"), (0x15, "Sahagin B") })
+                p.State.Battlers.Add(new ModBattler { Index = slot, Name = name, Letter = "", Enemy = slot >= 0x14 });
+            p.Acts += Bite;
+        }
 
         private static void Bite(Player p) { if (Picker(p) != null) { Move(p, "Bite"); p.Click("2. Yuna", Picker(p)); } }
 
@@ -102,11 +108,10 @@ namespace FFXU.Tests
             Assert.That((Lua(lua, "#Announce.FEATURES"), Plays()), Is.EqualTo(("0", "false false false true")));
         }
 
-        [TestCase("nil", "Yuna does not play FFXU")]
         [TestCase("{ features = { coop2 = true, parity1 = true, parity2 = true }, data_hash = '\\1\\2\\255\\0' }", "Yuna's FFXU has no fiend seats")]
         [TestCase("{ features = { coop2 = true, parity1 = true, parity2 = true, fiend_seats = true }, data_hash = '\\9' }", "Yuna's game data is not the same as yours")]
         [TestCase("{ features = { coop2 = true, parity1 = true, parity2 = true, fiend_seats = true }, data_hash = '\\1\\2\\255\\0' }", "")]
-        public void AMemberPlaysFiendMasterOnlyWithFiendSeatsAndTheSameData(string said, string why)
+        public void AMemberWithFfxuPlaysFiendMasterOnlyWithFiendSeatsAndTheSameData(string said, string why)
         {
             var lua = Libraries("Proto = require('lib.battle_proto')");
             Assert.That(lua.DoString("return Proto.bars(" + Able + ", { name = 'Yuna', ffxu = " + said + " }, true) or ''").String, Is.EqualTo(why));
@@ -122,7 +127,8 @@ namespace FFXU.Tests
             t.Frames(20);
             p.Tab("mode", "fiends");
             t.Frames(20);
-            Assert.That(p.Text, Does.Contain("Some of you play the party, the others the fiends. FFXU players only."));
+            Assert.That(p.Text, Does.Contain("Some of you play the party, the others the fiends."));
+            Assert.That(p.Text, Does.Not.Contain("only"));
             p.Click("Create");
             t.Frames(2);
             Assert.That(p.Sent(0x03).Single(), Is.EqualTo(FakeRelay.Hex(FakeRelay.CreateRoom("Player's room [FFXU]", "", FiendMode, 8, "{\"take_turns\":false}"))));
@@ -143,7 +149,7 @@ namespace FFXU.Tests
         }
 
         [Test]
-        public void OnlyFfxusOwnFiendMasterRoomsCanBeJoinedFromTheList()
+        public void FiendMasterRoomsOfEveryGameCanBeJoinedFromTheListAndHuntsCannot()
         {
             using var t = Room(1, join: false);
             var p = t["Tidus"];
@@ -151,7 +157,7 @@ namespace FFXU.Tests
                 ("QRST", "Zanarkand [FFXU]", 3, 1, 4, false)));
             t.Frames(30);
             var cards = p.Window.Items.First(x => x.Id == "rooms").Cards;
-            Assert.That(cards.Select(c => c.Badge + (c.Muted ? " grey" : "")), Is.EqualTo(new[] { "BCDF", "LMNP", "GHJK grey", "QRST grey" }));
+            Assert.That(cards.Select(c => c.Badge + (c.Muted ? " grey" : "")), Is.EqualTo(new[] { "BCDF", "GHJK", "LMNP", "QRST grey" }));
         }
 
         private static string Row(Player p, string label) => p.Window.Items.Take(p.Window.Count).First(x => x.Kind == ModItemKind.Row && x.Text == label).Value;
@@ -195,76 +201,82 @@ namespace FFXU.Tests
             foreach (var p in t.Players) Assert.That(p.Text, Does.Not.Contain("iends"), p.Name);
         }
 
-        /// <summary>caps2, the last byte, of each Pose this player has sent. Each is whole, and its other byte of claims is 0.</summary>
+        /// <summary>caps and caps2 (above it: 0x100 is caps2's first bit) of each Pose this player has sent. Each is whole.</summary>
         internal static List<int> Claims(Player p)
         {
             // Relay: type, channel, target, flags, length, then the 40 bytes: caps at 35, caps2 at 39
             var poses = p.Sent(0x06).Where(x => x.Substring(2, 2) == "01").Select(FakeRelay.FromHex).ToList();
-            foreach (byte[] b in poses) Assert.That((b.Length, b[11 + 35]), Is.EqualTo((51, (byte)0)));
-            return poses.Select(b => (int)b[11 + 39]).ToList();
+            foreach (byte[] b in poses) Assert.That(b.Length, Is.EqualTo(51));
+            return poses.Select(b => b[11 + 35] | b[11 + 39] << 8).ToList();
         }
 
-        /// <summary>caps2's bit 0x10 says that this game can seat players on fiends. A desktop host may turn a room into a Fiend Master
-        /// one when everybody in it says so: no Wander room hears it from us.</summary>
-        [TestCase(2, true, true, 0x10)]
-        [TestCase(1, true, true, 0x10)]
-        [TestCase(1, false, true, 0)]
-        [TestCase(4, true, true, 0)]
-        [TestCase(4, false, true, 0)]
-        [TestCase(4, true, false, 0)]
-        public void ThePoseClaimsFiendMasterOnlyInARoomOfSharedBattles(int mode, bool seats, bool parity, int caps2)
+        /// <summary>
+        /// caps 0x02 and 0x04: both parity rules; caps2 0x40: the hash without the cues. They are said wherever this game can share
+        /// battles, as the desktop mod does: a host there chooses its battles' rules by them. caps2's 0x10 says that this game can seat
+        /// players on fiends. A desktop host may turn a room into a Fiend Master one when everybody in it says so: no Wander
+        /// room hears it from us. Of duels (caps 0x40 and 0x80) and blitzball duels (caps2 0x01 and 0x02) nothing is said.
+        /// </summary>
+        [TestCase(2, true, true, true, 0x5006)]
+        [TestCase(1, true, true, true, 0x5006)]
+        [TestCase(1, false, true, true, 0x4006)]
+        [TestCase(1, true, true, false, 0x1006)]
+        [TestCase(4, true, true, true, 0x4006)]
+        [TestCase(4, false, true, true, 0x4006)]
+        [TestCase(4, true, true, false, 0x0006)]
+        [TestCase(4, true, false, true, 0)]
+        public void ThePoseClaimsTheRulesOfSharedBattlesAndFiendMasterOnlyInTheirRooms(int mode, bool seats, bool parity, bool cues, int claim)
         {
             using var t = new Table_(_dir, 1, join: false, mode: (byte)mode, before: p =>
             {
-                (p.Game.FiendSeats, p.Game.Parity2) = (seats, parity);
+                (p.Game.FiendSeats, p.Game.Parity2, p.Game.NoCues) = (seats, parity, cues);
                 p.State.HasLeader = true;
             });
             t.Join();
             t.Frames(100);
             var claims = Claims(t["Tidus"]);
-            Assert.That(claims, Is.Not.Empty);
-            Assert.That(claims.Last(), Is.EqualTo(caps2));
-            if (caps2 == 0) Assert.That(claims, Is.All.EqualTo(0));
+            Assert.That(claims, Is.Not.Empty.And.All.EqualTo(claim));
         }
 
-        /// <summary>A desktop player's room, of whatever mode it is or becomes while we are on the way out, never hears the claim.</summary>
+        /// <summary>A desktop host hears the same claim as everybody, and we stay in its room; when it turns it into a Hunt, which nobody
+        /// can play here yet, we go.</summary>
         [Test]
-        public void ADesktopHostNeverSeesTheClaim([Values(1, 2, 4)] int mode, [Values(1, 2, 3)] int then)
+        public void ADesktopHostHearsTheClaimAndAHuntIsLeft([Values(1, 2, 4)] int mode)
         {
             using var t = new Table_(_dir, 1, join: false, before: p => p.State.HasLeader = true);
             var p = t["Tidus"];
             p.Coming.Enqueue(FakeRelay.RoomJoined("BCDF", "Desktop", (byte)mode, 8, 50, p.Id, "{}", new FakeRelay.Member(50, "Cid"), new FakeRelay.Member(p.Id, p.Name)));
             p.Coming.Enqueue(FakeRelay.ReplayDone(0));
-            t.Frames(120);
-            t.ToAll(FakeRelay.RoomUpdated((byte)then, "{}"));
-            t.Until(() => p.Sent(0x05).Count > 0, "we leave", 600);
-            Assert.That(Claims(p), Is.Not.Empty.And.All.EqualTo(0));
+            t.Frames(800);
+            Assert.That(p.Sent(0x05), Is.Empty);
+            Assert.That(Claims(p), Is.Not.Empty.And.All.EqualTo(mode == 4 ? 0x4006 : 0x5006));
+            t.ToAll(FakeRelay.RoomUpdated(3, "{}"));
+            t.Until(() => p.Sent(0x05).Count > 0, "we leave", 60);
         }
 
-        /// <summary>The claim goes at once, standing still too, when our room turns into a Wander one, also in the middle of a battle,
-        /// or when somebody comes who does not play FFXU; and it is back when that is over.</summary>
+        /// <summary>The claim of fiend seats goes at once, standing still too, when our room turns into a Wander one, also in the middle
+        /// of a battle, and it is back when that is over. It stays when somebody comes who does not play FFXU.</summary>
         [Test]
         public void TheClaimGoesWithWhatItHangsOn([Values("the mode", "the mode in a battle", "a desktop player")] string what)
         {
+            int then = what == "a desktop player" ? 0x5006 : 0x4006;
             using var t = Room(2, before: p => p.Idle = true);
             RemoteFigures.ClockForTest = () => t.Now;
             foreach (var x in t.Players) x.State.HasLeader = true;
             var p = t["Yuna"];
             int Now(int frames) { int sent = Claims(p).Count; t.Frames(frames); return Claims(p).Skip(sent).DefaultIfEmpty(-1).Last(); }
             if (what == "the mode in a battle") t.Fight();
-            Assert.That(Now(100), Is.EqualTo(0x10));
+            Assert.That(Now(100), Is.EqualTo(0x5006));
             t.ToAll(what == "a desktop player" ? FakeRelay.MemberJoined(new FakeRelay.Member(20, "Cid")) : FakeRelay.RoomUpdated(4, "{}"));
-            Assert.That(Now(25), Is.EqualTo(0), "within 0.4 s");
+            Assert.That(Now(what == "a desktop player" ? 100 : 25), Is.EqualTo(then), "within 0.4 s");
             int gone = Claims(p).Count;
             t.Frames(200);
-            Assert.That(Claims(p).Skip(gone), Is.Not.Empty.And.All.EqualTo(0));
+            Assert.That(Claims(p).Skip(gone), Is.Not.Empty.And.All.EqualTo(then));
             t.ToAll(what == "a desktop player" ? FakeRelay.MemberLeft(20, 0) : FakeRelay.RoomUpdated(FiendMode, "{}"));
-            Assert.That(Now(25), Is.EqualTo(0x10));
+            Assert.That(Now(what == "a desktop player" ? 100 : 25), Is.EqualTo(0x5006));
         }
 
         [TestCase("other data", "Battles are not shared: Yuna's game data is not the same as yours.")]
         [TestCase("no data yet", "Battles are not shared: Yuna's game has not read its battle data yet.")]
-        [TestCase("a desktop player", "Battles are not shared: Cid does not play FFXU.")]
         [TestCase("no fiend seats", "Battles are not shared: Cid's FFXU has no fiend seats.")]
         public void AMemberWhoCannotPlayItIsNamedAndNothingIsShared(string what, string why)
         {
@@ -272,13 +284,12 @@ namespace FFXU.Tests
             if (!what.Contains("data"))
             {
                 t.ToAll(FakeRelay.MemberJoined(new FakeRelay.Member(20, "Cid")));
-                if (what == "no fiend seats")
-                    t.Relay(20, 0, 0xF0, Bytes(w =>
-                    {
-                        w.Write(new byte[] { 0x46, 0x46, 0x58, 0x55, 1, 3 });
-                        foreach (string name in new[] { "coop2", "parity1", "parity2" }) FakeRelay.Str(w, name);
-                        w.Write(new byte[] { 4, 1, 2, 255, 0 });
-                    }));
+                t.Relay(20, 0, 0xF0, Bytes(w =>
+                {
+                    w.Write(new byte[] { 0x46, 0x46, 0x58, 0x55, 1, 3 });
+                    foreach (string name in new[] { "coop2", "parity1", "parity2" }) FakeRelay.Str(w, name);
+                    w.Write(new byte[] { 4, 1, 2, 255, 0 });
+                }));
             }
             t.Frames(400);
             Assert.That(t["Tidus"].Text, Does.Contain(why));
@@ -342,7 +353,7 @@ function game(players, host, masters, take_turns) return assert(Seats.new(Seats.
         {
             var lua = Libraries("Fiends = require('lib.fiend_master')");
             string members = string.Join(", ", roles.Split(new[] { ", " }, StringSplitOptions.None).Select(x => "[" + x.Split(':')[0] + "] = { role = " + x.Split(':')[1] + " }"));
-            Assert.That(Lua(lua, "table.concat(Fiends.masters({ host = 9, members = { " + members + " } }, " + players + "), ' ')"), Is.EqualTo(masters));
+            Assert.That(Lua(lua, "table.concat(Fiends.masters({ host = 9, members = { " + members.Replace("{ role", "{ ffxu = {}, role") + " }, known = function() end }, " + players + "), ' ')"), Is.EqualTo(masters));
         }
 
         [Test]

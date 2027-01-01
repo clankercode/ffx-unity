@@ -11,7 +11,7 @@ FFXU's multiplayer mod, over an ffx-multiplayer relay. It is **off by default in
 - The room's members: the host, who plays FFXU, whose link is quiet, lost or away, pings. Leave.
 - The others who are in the same room of the game walk there as figures with their names, and the window says where each
   member is. Arrows, pings and waypoints on the map; chat; a way to the host's room; visible fiends; others' scenes.
-- Shared battles, for the party's players and the fiends'.
+- Shared battles, for the party's players and the fiends', also with players of the desktop mod and the web version.
 - A short cut of the network does not lose the room: FFXU's link resumes it. When the relay itself goes, the window names
   the room that went with it.
 
@@ -36,9 +36,11 @@ What is sent, in a room this version plays in and while the link is up:
 | Pose: room, position, facing, speed, step rate, avatar, and state bits (in a battle, in a menu, loading, typing...) | 1, kept by the relay for who joins later | at most 15 times a second while something changes, once a second when nothing does |
 | Place: the room's number and its name, cut to 96 bytes | 2, not kept | on joining and on each change of room (again if the name is put right just after) |
 
-- What a Pose **claims** (its two capability bytes; a host turns rules of the room on by them) is only what this game can do now:
-  visible fiends (0x20) where FFXU can begin their battles, and Fiend Master (0x10) in a room of shared battles where
-  everybody plays FFXU. Never duels (0x40, 0x80) or blitzball duels (0x01, 0x02): no FFXU can play those yet.
+- What a Pose **claims** (its two capability bytes; a host chooses its battles' rules and turns rules of the room on by them)
+  is only what this game can do now. In the first, `caps`: both parity rules (0x02, 0x04) in every room, where FFXU can share
+  battles. In the second, `caps2`: the hash without the cues (0x40) with them, Fiend Master (0x10) in a room of shared battles, and
+  visible fiends (0x20) where FFXU can begin their battles. Never duels (`caps` 0x40, 0x80) or blitzball duels (`caps2` 0x01,
+  0x02): no FFXU can play those yet.
 - What is shown: a member in our room, as a figure with their name and colour (a dark colour is raised until the name can be
   read, there and in the chat). One who is in a battle, loading or without a character, or in another room, is hidden, and
   so is one whose link is lost or who is away: their card says which, and not "here", until they are back. Figures move by the relay's clock and are smoothed by FFXU. While our own link is being
@@ -146,8 +148,9 @@ again on the same connection, it goes on at once.
 ## Shared battles: Co-op and Fiend Master
 
 The lobby offers Co-op rooms where `ffxu.battle_sync` (mod API 61) has **both parity rules**, and Fiend Master rooms where it
-has **fiend seats** too: this FFXU has both. Everybody in such a room plays FFXU with the same battle data, or nothing is
-shared and the room is told whose game it is.
+has **fiend seats** too: this FFXU has both. Of those in the room who play FFXU everybody has to have the same version of these
+rules and the same battle data, or nothing is shared and the room is told whose game it is. Who plays the desktop mod or the web
+version is welcome too: see the next section.
 
 - **The host's battles are everybody's.** A battle that begins in the host's game begins in every game, on the host's
   save. A guest's own save is put away first and is back afterwards, with the gil, items and AP of a win. Each player
@@ -167,7 +170,8 @@ shared and the room is told whose game it is.
   is shared again, with the new host.
 - **Who plays the fiends**: whoever presses "Play the fiends" in the room (SetState's role 1). The members' cards and the row
   "Fiends" show it. Several share them, slot by slot. When everybody wants them the host plays the party; when nobody does,
-  the fiends act on their own, as in Co-op. A wish that changes during a battle counts from the next one.
+  the fiends act on their own, as in Co-op. A wish that changes during a battle counts from the next one. (Players of other
+  games have no such button: see the next section.)
 - **A fiend's turn**: its player gets a window with its moves (MP, reach; a grey one cannot be used now) and, for the picked
   one, its targets. While the pointer is over the window the number keys pick too, and Backspace goes back. "Act on instinct"
   leaves the choice to the fiend. So does a turn whose time is up, a fiend with nothing to choose from, and a move that the
@@ -185,6 +189,47 @@ shared and the room is told whose game it is.
   mod claims nothing of it, and a party that falls while somebody is on the way has no answer yet.
 - **Long messages**: only a Start is longer than 8 KiB. From the host's Go to its End none can count, so one that long is not
   even looked at then: a look costs by the length, and 33 KiB of them at the relay's limit took more than a slow game has.
+
+## Shared battles with the desktop mod's and the web version's players
+
+A Co-op or Fiend Master room may have both in it, whoever hosts. Nobody is sent away, and nobody leaves, for playing
+another game.
+
+- **Who plays what.** FFXU's players know each other by their announce (channel 0xF0). Whose first Pose comes without one
+  plays another game. A host waits for a newcomer's first word for up to 5 seconds, and shares no battle meanwhile.
+- **By which rules.** As the desktop mod's host does it (its `Session.ParityRules`): a battle has the rules that every
+  game in the room knows, by the capability bytes of their Poses, who watches too. All of today's know both parity rules
+  and the hash without cues (0x83 in the Start). With an older one in the room they are fewer: 0x03, 0x01, or none, and
+  then the games may well drift apart, which the hashes tell. Who has sent no Pose after those 5 seconds counts as one
+  without any. A guest plays by whatever of these the host's Start says.
+- **Who has the fiends.** The other games have no button to ask for them. So where nobody asked, FFXU's host gives them to
+  the first of those players whose game says that it can play them (or the one whom the room's `fiend_master` names), and
+  a host of another game always gives them to one player, with the whole party for itself. Among FFXU's players nobody is
+  made to.
+- **What is played otherwise** as soon as one player in a battle plays another game (`alike` in `lib/battle.lua`; who only
+  watches does not count):
+  - *Wakka's reels.* The other games take no result of Attack, Status or Aurochs Reels, whose first spin the game leaves
+    empty. So FFXU neither takes nor sends one then. But the game of the player who spun has played it already, while all
+    others wait and count a miss: **with any of those three the games go apart**, which the hashes tell, and the host's
+    result counts. It is the same among the desktop mod's own players. Element Reels count as ever.
+  - *A second menu in one turn* of the same character (a Switch out and in again) is the host's to answer, with the
+    instinct.
+  - *When the host goes*, the others go on with the next host, and FFXU cannot: it plays on alone, and tells them so, so
+    that they do not wait for its characters.
+- **What is not the same, and known:**
+  - *A Game Over.* An FFXU host says that the battle is over once its player has closed the Game Over screen, a desktop
+    host as the screen appears: with FFXU as the host the others wait until then. Such an End has no save to compare (hash
+    0). In a Fiend Master room the desktop mod never has a Game Over, while FFXU and the web version go by the Start's
+    rule for it, which hosts set only for the story battles that may be lost: so a lost Fiend Master battle ends in two
+    ways there.
+  - *Waiting for Go.* A guest asks to be let go when the host's Go has not come 120 seconds after the Start; FFXU itself
+    ends the wait at 300. That can come first when the link was lost or the host changed meanwhile, since those stop the
+    mod's clock: then the others hear "left the battle" in place of the question.
+  - *The battle data* cannot be compared: the other games do not say by what data they play. File mods of either side that
+    change battles show only as games that drift apart.
+  - *Not played with FFXU in the room*, since it does not claim them: latecomers and their cry (Rally), pursuers, the full
+    party, taking over for who is away, duels. The other games' hosts leave them out by themselves. A duel's Start between
+    two others is declined.
 
 ## Visible fiends
 
@@ -206,18 +251,19 @@ alone, in a room of shared battles the host's is everybody's. Nobody has random 
 
 ## Playing with the desktop mod's players: the rules this mod keeps
 
-- It creates and joins **Wander** rooms, and where FFXU can share battles **Co-op** and **Fiend Master** rooms (below). Hunt
-  rooms are listed in grey; a line under the list says that they need a later version of the mod.
+- It creates and joins **Wander** rooms, and where FFXU can share battles **Co-op** and **Fiend Master** rooms (above), whoever
+  made them. Hunt rooms are listed in grey; a line under the list says that they need a later version of the mod. A shared room
+  that FFXU makes has `[FFXU]` at the end of its name: an FFXU from before this version joins only those from the list.
 - It claims in its Poses what is said above, and nothing it cannot do.
 - It drops channels 9 and 10 (duels, blitzball duels) unread and sends nothing on them, nor on channel 3 (battles) out of a room
   of shared battles.
-- FFXU's own channel is 0xF0: each FFXU member sends one sticky announce there after joining ("FFXU", u8 version, u8 n and
-  n feature names, u8 length and a data hash: what this FFXU can share, and the digest of its battle data). Other clients
-  ignore it. Version 2 names shared battles "coop2": they go by the desktop mod's rules since then. An FFXU from before says
+- FFXU's own channel is 0xF0: each FFXU member sends one sticky announce there after joining, before its first Pose ("FFXU",
+  u8 version, u8 n and n feature names, u8 length and a data hash: what this FFXU can share, and the digest of its battle
+  data). Other clients ignore it, and nobody has to send one. Version 2 names shared battles "coop2": they go by the desktop mod's rules since then. An FFXU from before says
   "coop" and played some turns otherwise, so neither shares a battle with the other, and the room says why.
 - A room of a mode this FFXU cannot play is left **at once**, before the announce: a code can lead into one, and a host may turn
-  a room into one. A room of shared battles is left after 5 seconds when a member who was there has not announced FFXU
-  (`lib/ffxu_announce.lua`).
+  a room into one. An FFXU from before this version leaves a room of shared battles after 5 seconds when somebody in it has not
+  announced FFXU; this one stays.
 - What others send is bounded a frame. The mod may be stopped after 20,000 steps in one call, and each of its five frame
   handlers has that budget for itself. The most seen: the core 18,800, with everything on at once (chat, marks, the host's role
   on offer, a room of 16 and a shared battle of Overdrives) and one member flooding it; visible fiends and Hunt 11,200,
@@ -266,4 +312,5 @@ alone, in a room of shared battles the host's is everybody's. Nobody has random 
 Tests: the EditMode classes `Multiplayer*Tests`. `tools/tests/net_relay_tests.sh Multiplayer` runs them all with a real relay on
 this machine; the `FFXU_TEST_*_VECTORS` variables name the relay's and the desktop mod's shared vectors. `tools/mp-pair.sh`
 plays live on this machine's own relay: `--bot` and `--two` in a Wander room, `--coop` and `--fiends` a whole shared battle of
-two players whose games are compared at every turn.
+two players whose games are compared at every turn. `tools/tests/mp_cross_smoke.sh --with-ffxu --room coop` has the web version's
+own code in the other seat.

@@ -20,6 +20,10 @@
 //! itself (natives `0x70f1` and `0x70f2` clear and fill it): the Magus Sisters' menus are made so before each of their
 //! turns, of commands their records say nothing of. So what stands in that list now is the actor's too ([`listed`]). The
 //! script runs in every game of the battle, so the list is the same in all.
+//!
+//! **A monster's command.** The game has no menu for one, so each implementation has its own, and they fill the targets
+//! differently: ours as the cursor would, the desktop mod's and the web version's by a rule of their own ([`offhand`]). All
+//! play the same bytes, whoever chose, so both forms are taken as they come.
 
 use ffx_battle::ability::bridge::{PARTY_EXTRA, ms_get_chr_command_flag};
 use ffx_battle::actor::bridge::{
@@ -160,8 +164,31 @@ fn own_move(mem: &mut impl Mem, actor: u32, entry: &Entry) -> Result<i32, Unfit>
             || mem.read::<u16>(data.wrapping_add(0x70)) == id);
     let r = known(mem, id).filter(|&r| own && !opens(mem, r)).ok_or(Unfit::Command)?;
     pay(mem, actor, r, 0)?;
-    aim(mem, actor, id, r, entry.targets)?;
+    if !offhand(mem, actor, r, entry.targets) {
+        aim(mem, actor, id, r, entry.targets)?;
+    }
     Ok(0)
+}
+
+/// Whether these are the targets the desktop mod's own fiend menu gives a move (its `FiendMenu.Mask`, public domain; the web
+/// version's are the same): the monster itself for a move without targets or on itself; all of one side who stand for a
+/// move on a whole side; else one of them, for a move on a group too. For a move that raises those who are down in place
+/// of those who stand. It asks neither the cursor nor the battle's script who can be picked.
+fn offhand(mem: &impl Mem, actor: u32, record: u32, targets: u32) -> bool {
+    let flags: u16 = mem.read(record.wrapping_add(TARGETS));
+    let spread = flags >> 2 & 3;
+    if flags & 1 == 0 || spread == 3 {
+        return targets == 1 << actor;
+    }
+    let [own, other] = sides(actor);
+    let slots = if flags & 2 != 0 { other } else { own };
+    let there = (0..0x1c).filter(|&i| {
+        let a = ms_get_chr(mem, i);
+        let on = |o: u32| byte(mem, a, o) != 0;
+        slots >> i & 1 != 0 && on(0xdd2) && on(0xdc8) && on(0xdcc) == (flags & 0x40 != 0)
+    });
+    let set = there.fold(0, |m, i| m | 1 << i);
+    targets != 0 && if spread == 2 { targets == set } else { targets.is_power_of_two() && targets & set != 0 }
 }
 
 /// A party member's or an aeon's command, as the menu's windows give it; the most gil that may go with it.
@@ -282,16 +309,20 @@ fn offered(mem: &mut impl Mem, actor: u32, id: u16, record: u32) -> bool {
         })
 }
 
-/// What `MsCheckUseCommand` asks, without the debug switches: overdrive, silence, MP. The MP, on top of `spent`.
+/// What `MsCheckUseCommand` asks, without the debug switches: overdrive, silence, MP. The MP, on top of `spent`. Of a
+/// monster only the overdrive: it pays no MP, and other games let a silenced one choose its magic, which the game itself
+/// then stops in every one of them.
 fn pay(mem: &mut impl Mem, actor: u32, record: u32, spent: i32) -> Result<i32, Unfit> {
     let a = ms_get_chr(mem, actor);
     let full = byte(mem, a, 0x5bc) >= byte(mem, a, 0x5bd) && mem.read::<u16>(a.wrapping_add(0x616)) & 0x400 == 0;
-    let silent = byte(mem, a, 0x609) != 0 && mem.read::<u32>(record.wrapping_add(FLAGS)) & MAGIC != 0;
-    if (byte(mem, record, OVERDRIVE) != 0 && !full) || silent {
+    if byte(mem, record, OVERDRIVE) != 0 && !full {
         return Err(Unfit::Cost);
     }
     if ms_get_ram_chr_monster(actor) != 0 {
         return Ok(0);
+    }
+    if byte(mem, a, 0x609) != 0 && mem.read::<u32>(record.wrapping_add(FLAGS)) & MAGIC != 0 {
+        return Err(Unfit::Cost);
     }
     let mp = ms_get_command_mp(mem, actor, record);
     if mem.read::<i32>(a.wrapping_add(0x5d4)) >= spent + mp { Ok(mp) } else { Err(Unfit::Cost) }
@@ -495,6 +526,7 @@ pub(super) mod tests {
         for i in [1, 3, 4, 5, 6, 8, 0xf, 0x10, 0x11, 0x14, 0x15, 0x16] {
             put(e, i, 0x10, 1u8);
             put(e, i, 0xdc8, u8::from(!matches!(i, 1 | 8 | 0xf..=0x11)));
+            put(e, i, 0xdd2, 1u8);
             put(e, i, 0xdd4, 1u8);
             put(e, i, 0xdd9, 1u8);
             put(e, i, 0x5d0, 100i32);
@@ -731,6 +763,61 @@ pub(super) mod tests {
         }
         ITEM_MEM2.set(&mut e.mem(), 0);
         assert_eq!(own(0x11, 0x3124, 1 << 0x11), Err(Command), "no lists");
+    }
+
+    /// The desktop mod and the web version have a fiend menu of their own, which fills the targets otherwise than ours. Every
+    /// game plays the bytes as they came, so both forms are good; and nothing else is.
+    #[test]
+    fn what_another_games_fiend_menu_gives_is_accepted() {
+        use Unfit::{Command, Cost, Target};
+        let _one = fresh();
+        let e = game();
+        stage(&e);
+        // 4 cannot be picked by the cursor, but is there
+        put(&e, 4, 0xdd9, 0u8);
+        let own = |targets| asked(&e, 0x14, &[(0x4000, 0, targets)], 0);
+        let is = |flags: u16| e.mem().write(TABLES + 2 * 0x8000 + 0x20 + TARGETS, flags);
+        let check = |flags: u16, good: &[u32], bad: &[u32]| {
+            is(flags);
+            good.iter().for_each(|&t| assert_eq!(own(t), Ok(()), "{flags:#x} at {t:#x}"));
+            bad.iter().chain(&[u32::MAX, 0x0fff_ffff, PARTY | FOES, 0x80_0000, 1 << 1, 1 << 0x1f]).for_each(|&t| {
+                assert_eq!(own(t), Err(Target), "{flags:#x} at {t:#x}");
+            });
+        };
+        let (me, seen) = (1u32 << 0x14, PARTY & !(1 << 4));
+        // no targets: ours says none, theirs itself
+        check(0x422, &[0, me], &[1 << 3, FOES]);
+        check(0x42f, &[me], &[0, 1 << 3, 1 << 0x15]);
+        // one of the other side, of its own, of either (of which theirs offers the first alone)
+        check(0x403, &[1 << 3, 1 << 4], &[0, me, 0x18]);
+        check(0x401, &[me, 1 << 0x16], &[0, 1 << 3]);
+        check(0x423, &[1 << 4, me], &[0]);
+        // a group: ours marks all of it, theirs the one that was picked
+        check(0x407, &[seen, 1 << 3, 1 << 4], &[0, 0x28, me]);
+        check(0x405, &[0x30_0000, 1 << 0x15, 0x40_0000], &[0, 0x50_0000]);
+        // a side: those the cursor can stand on, or all who stand
+        check(0x40b, &[seen, PARTY], &[0, 1 << 3, 0x18, FOES]);
+        check(0x409, &[FOES], &[0, me, 0x30_0000]);
+        // 5 is down: out of all of these, and what a move that raises is for
+        put(&e, 5, 0xdcc, 1u8);
+        check(0x40b, &[PARTY & !(1 << 5), seen & !(1 << 5)], &[PARTY, seen]);
+        check(0x403, &[1 << 3], &[1 << 5]);
+        check(0x443, &[1 << 5, 1 << 3], &[0, 1 << 4]);
+        check(0x44b, &[1 << 5, seen], &[0, PARTY, 1 << 3]);
+        put(&e, 5, 0xdcc, 0u8);
+        check(0x44b, &[seen], &[0, 1 << 5]);
+        // a silenced monster may be told to cast: the game stops it itself. Without the gauge no overdrive is chosen anywhere
+        put(&e, 0x14, 0x609, 1u8);
+        assert_eq!(asked(&e, 0x14, &[(0x3041, 0, 1 << 3)], 0), Ok(()));
+        is(0x423);
+        e.mem().write(TABLES + 2 * 0x8000 + 0x20 + OVERDRIVE, 1u8);
+        assert_eq!(own(1 << 3), Err(Cost));
+        put(&e, 0x14, 0x5bc, 100u8);
+        assert_eq!(own(1 << 3), Ok(()));
+        // only a monster's own moves, and of the party's commands nothing is freer than it was
+        assert_eq!(asked(&e, 0x14, &[(0x3052, 0, FOES)], 0), Err(Command));
+        assert_eq!(asked(&e, 3, &[(0x3114, 0x301f, 1 << 0x14)], 0), Err(Target), "half a group");
+        assert_eq!(asked(&e, 3, &[(0x3000, NONE, 1 << 4)], 0), Err(Target), "whom the cursor cannot pick");
     }
 
     #[test]

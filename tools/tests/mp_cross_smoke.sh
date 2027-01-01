@@ -5,7 +5,8 @@
 #   export FFXU_TEST_WEB_MP_DIR=DIR     the web client's ffx-mp folder, the one with session.mjs
 #   tools/tests/mp_cross_smoke.sh                        two web peers: room, Poses, marks, chat, a duel up to both Readies
 #   tools/tests/mp_cross_smoke.sh --with-ffxu [OPTIONS]  one FFXU player makes a room, and the web client joins it: this is
-#                                        tools/mp-pair.sh --bot with OPTIONS (--host, --player, --timeout...)
+#                                        tools/mp-pair.sh --bot with OPTIONS (--host, --player, --timeout...). With --room coop
+#                                        or --room fiends FFXU shares a battle there, and the web client plays its part of it
 #   tools/tests/mp_cross_smoke.sh --web-host [OPTIONS]   the web client makes a room and stays, for an FFXU player to join
 #                                        (--duel accept|challenge|off, --mode 1-4, --name N, --model N, --for SECONDS)
 #   tools/tests/mp_cross_smoke.sh --relay-only           only the relay, until Ctrl-C: for tools/mp-pair.sh --relay URL
@@ -18,7 +19,7 @@ set -euo pipefail
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 # shellcheck source=../mp-pair.sh
 source "$here/../mp-pair.sh" # $root, free_port, wait_port, end_pid
-usage() { sed -n '2,16p' "$here/mp_cross_smoke.sh" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '2,17p' "$here/mp_cross_smoke.sh" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 die() { printf 'mp_cross_smoke: %s\n' "$*" >&2; exit 2; }
 
 mode=smoke
@@ -74,7 +75,7 @@ if [[ $mode == with-ffxu ]]; then
     exec {log}>&-
     wait "$pair" || status=$?
     wait "$tee" || true # the log is whole
-    run=$(sed -n 's/.*mp-pair --bot, logs in //p' "$out/mp-pair.log" | head -n 1)
+    run=$(sed -n 's/.*mp-pair --bot.*, logs in //p' "$out/mp-pair.log" | head -n 1)
     [[ -n $run ]] || exit "$status" # refused before it began
     "$node" "$here/mp_cross_peer.mjs" judge "$run/bot.jsonl" PairA | tee "$out/judge.txt" || status=1
     echo "mp_cross_smoke: logs in $out and $run"

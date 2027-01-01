@@ -191,7 +191,8 @@ namespace FFXU.Tests
 
         // ---- a battle with a desktop game in it ----------------------------------------------------------------------------------
 
-        /// <summary>The gates are shut, so no such battle can begin yet: the mod is told that one player's game is no FFXU.</summary>
+        /// <summary>The mod is told that one player's game is no FFXU: what follows from that is tested here, and how it comes to know
+        /// it in MultiplayerMixedRoomTests.</summary>
         private static void WithADesktopGame(Table_ t)
         {
             foreach (var p in t.Players) p.Mod.Script.DoString("require('lib.battle').alike = function() return false end");
@@ -627,7 +628,7 @@ namespace FFXU.Tests
 
         // ---- an FFXU from before these rules --------------------------------------------------------------------------------------
 
-        private static byte[] Announced(byte version, params string[] features) => Bytes(w =>
+        internal static byte[] Announced(byte version, params string[] features) => Bytes(w =>
         {
             w.Write(new byte[] { 0x46, 0x46, 0x58, 0x55, version, (byte)features.Length });
             foreach (string name in features) FakeRelay.Str(w, name);

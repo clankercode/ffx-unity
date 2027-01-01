@@ -8,14 +8,13 @@ lobby.__index = lobby
 
 local WINDOW = "lobby"
 -- Can this game share battles, and seat players on fiends (main.lua says so with each connection)? Then there are Co-op and
--- Fiend Master rooms too: FFXU's own, which a tag in their name tells from other mods', since the room list says nothing of
--- who is in one.
+-- Fiend Master rooms too, those that players of the desktop mod and the web version made as well. FFXU's own have a tag in their
+-- name: the room list says nothing of who is in one, and an FFXU from before only joins those.
 lobby.coop, lobby.fiends = false, false
 lobby.TAG = " [FFXU]"
 -- How high the list of rooms is while each kind is picked to be made, where the kinds have a row: at 1280x720 the window is to
--- fit whole, with a notice and all. Under Co-op a line of text and the row of the turns take 54, under Fiend Master, whose text
--- has two lines, 72.
-local LIST_HIGH = { [Room.WANDER] = 156, [Room.COOP] = 102, [Room.FIENDS] = 84 }
+-- fit whole, with a notice and all. Under the two of shared battles a line of text and the row of the turns take 54.
+local LIST_HIGH = { [Room.WANDER] = 156, [Room.COOP] = 102, [Room.FIENDS] = 102 }
 -- How many avatars each of their rows has: all sixteen names stay on three lines, whichever is picked and bold.
 local AVATAR_ROWS = { 5, 6, 5 }
 -- The relay's limit for a room's name.
@@ -84,8 +83,7 @@ function lobby:changed() self.dirty = true end
 
 -- Is a room of the list one this version can play in?
 local function plays(room)
-  local shared = lobby.coop and room.mode == Room.COOP or lobby.fiends and room.mode == Room.FIENDS
-  return room.mode == Room.WANDER or shared and room.name:sub(-#lobby.TAG) == lobby.TAG
+  return room.mode == Room.WANDER or lobby.coop and room.mode == Room.COOP or lobby.fiends and room.mode == Room.FIENDS
 end
 lobby.plays = plays
 
@@ -238,8 +236,7 @@ function lobby:list_items(items)
   end
   for _, r in ipairs(app.rooms) do
     if not plays(r) then
-      items[#items + 1] = { "text", lobby.coop and "Grey rooms are for other games, or need a later version of this mod."
-        or "Grey rooms need a later version of this mod.", color = "muted" }
+      items[#items + 1] = { "text", "Grey rooms need a later version of this mod.", color = "muted" }
       break
     end
   end
@@ -287,8 +284,8 @@ function lobby:mode_items(items)
   elseif form.mode == Room.FIENDS then form.mode = Room.WANDER end -- (picked on an earlier connection)
   choice("mode", "mode", modes)
   if form.mode == Room.WANDER then return end
-  items[#items + 1] = { "text", form.mode == Room.COOP and "You fight the host's battles together, FFXU players only."
-    or "Some of you play the party, the others the fiends. FFXU players only.", color = "muted" }
+  items[#items + 1] = { "text", form.mode == Room.COOP and "You fight the host's battles together."
+    or "Some of you play the party, the others the fiends.", color = "muted" }
   choice("turns", "take_turns", { { id = "own", label = "Own characters", value = false },
     { id = "turns", label = "Take turns", value = true } })
 end
@@ -336,7 +333,8 @@ function lobby:room_items(items)
       on_click = function() self.app.want_fiends(not wants) end }
   end
   items[#items + 1] = { "row", "Players", room:players() .. " of " .. room.max_players }
-  items[#items + 1] = { "cards", cards, id = "members", max_height = 320 }
+  -- (a Fiend Master room has two rows more, and why no battle is shared may take two lines: the window still fits whole)
+  items[#items + 1] = { "cards", cards, id = "members", max_height = room.mode == Room.FIENDS and 288 or 320 }
   self:avatar_items(items)
   items[#items + 1] = { "button", "Leave the room", on_click = function() self.app.leave() end }
 end

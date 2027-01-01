@@ -9,6 +9,10 @@
 //   node mp_cross_peer.mjs bot --server 127.0.0.1:PORT [ffxmp-bot's options]
 //        stands in for ffxmp-bot in tools/mp-pair.sh: {"op":"join","code":"ABCD"} on stdin, JSON lines on stdout.
 //        Like host, it walks as --model (2, Yuna), so that there is a figure to see: 0 is "just my color ring".
+//        --battle coop|fiends: its Poses claim what the web client can do in a shared battle, and it plays its part of one: it
+//        reads the Start, is ready, and gives a command for whoever is its own at each turn that the host counts. (It has no
+//        game: so it has no hash of its own to say, attacks the first fiend whether that still stands or not, and leaves a
+//        fiend's move to the fiend.)
 //   node mp_cross_peer.mjs judge BOT.JSONL NAME
 //        did the web client read everything that player sent the bot?
 //   node mp_cross_peer.mjs codec < ASK.json > ANSWER.json
@@ -175,11 +179,67 @@ function sampleTeam(W, characters) {
 }
 
 const PEER_MODULES = ['codec', 'session', 'transport', 'chat', 'handover', 'wander', 'pose-caps', 'mapmark', 'fiend-wire', 'scene-mirror',
-  'coop', 'pvp-wire', 'pvp-flow', 'pvp-channel'];
+  'coop', 'coop-cmd', 'pvp-wire', 'pvp-flow', 'pvp-channel'];
 
-// A Pose as a page in a Wander room writes it.
+// Its part of the battles that the room's host shares, by the web client's own messages and its own rules of who may command
+// whom. Everything it hears is counted, and said in one line at the End.
+class Fighter {
+  constructor(peer, lib) { Object.assign(this, { peer, lib, battle: null }); }
+
+  tell(payload) { this.peer.relay(CHANNEL.battle, payload); }
+
+  async heard({ from, payload }) {
+    const { coop: C, 'coop-cmd': rules } = this.lib, { room } = this.peer, host = from === room?.host;
+    if (host && payload[0] === C.KIND.Start && payload.length > C.SIZES.reel) {
+      const s = await C.decodeStart(payload, (packed, size) => new Uint8Array(inflateRawSync(packed, { maxOutputLength: size })));
+      if (!s.ok) return print({ event: 'refused', why: s.reason ?? s.error ?? 'the web client does not read the Start' });
+      const mine = s.seats.flatMap((id, slot) => id === room.you ? [slot] : []);
+      this.battle = { id: s.battleId, mine, ledger: rules.cmdBattle({ battleId: s.battleId, seats: [...s.seats], flags: s.flags }),
+        hashes: 0, commands: 0, untaken: 0, seats: 0, dropped: 0 };
+      print({ event: 'start', battle: s.battleId, label: s.label, rules: s.rules, flags: s.flags, mine });
+      return this.tell(C.encodeSmall(C.KIND.Ready, s.battleId, 0, 0));
+    }
+    const b = this.battle;
+    if (!b) return;
+    if (payload.length === C.SIZES.cmd) {
+      const c = C.decodeCmd(payload);
+      b.commands++;
+      if (!c || b.ledger.receive(c, from, room.host) !== 'queued') b.untaken++;
+      return;
+    }
+    const m = payload.length === C.SIZES.small ? C.decodeSmall(payload) : null;
+    if (m?.battleId !== b.id) return;
+    if (m.kind === C.KIND.Dropped) b.dropped++;
+    if (!host) return;
+    if (m.kind === C.KIND.Go) { b.go = true; print({ event: 'go', battle: b.id }); }
+    if (m.kind === C.KIND.Seat) b.seats++;
+    if (m.kind === C.KIND.Hash && b.go) {
+      b.hashes++;
+      for (const actor of b.mine) if (actor <= 6 || actor >= 0x14) this.tell(C.encodeCmd({ battleId: b.id, turn: m.a, actor, block: this.move(actor), gil: 0 }));
+    }
+    if (m.kind === C.KIND.End) {
+      const { id, hashes, commands, untaken, seats, dropped } = b;
+      print({ event: 'end', battle: id, result: m.a, hash: m.b, hashes, commands, untaken, seats, dropped });
+      this.battle = null;
+    }
+  }
+
+  // The block of a menu's Attack at the first fiend's slot; for a fiend the one that leaves the choice to it.
+  move(actor) {
+    const block = new Uint8Array(0x48);
+    block[0] = actor;
+    if (actor > 6) return block;
+    block[3] = 1;
+    for (const at of [8, 0x18, 0x28]) { block[at] = 0xff; block[at + 2] = 0xff; }
+    block.set([0x00, 0x30], 8);
+    block[0x12] = 0x10;
+    return block;
+  }
+}
+
+// A Pose as a page in a Wander room writes it; p.fiends: as one that can play Fiend Master.
 function pose(lib, p) {
-  const caps2 = lib['pose-caps'].pageCaps2(null);
+  const { pageCaps2, CAPS2 } = lib['pose-caps'], caps2 = pageCaps2(null) | (p.fiends ? CAPS2.FiendMaster : 0);
   return lib.wander.encodePose({ tick: 0, facing: 0, speed: 0, anim: 0, state: 0, ...p }, { model: p.model ?? 0, gait: p.gait ?? -1,
     capabilities: p.caps ?? 0, capabilities2: caps2 });
 }
@@ -199,8 +259,11 @@ function readRelay(lib, m) {
         if (kind === KIND.Spawn) { const id = acceptSpawn(m.from, m.from, false, m.payload); return id == null ? null : { id }; }
         return readTargetedSet(m.payload);
       } catch { return null; }
-      case CHANNEL.battle: return m.payload.length === lib.coop.SIZES.small ? lib.coop.decodeSmall(m.payload)
-        : m.payload.length === lib.coop.SIZES.cmd ? lib.coop.decodeCmd(m.payload) : undefined;
+      case CHANNEL.battle: {
+        const { SIZES, decodeSmall, decodeCmd, decodeLimit, decodeReel } = lib.coop;
+        const reader = { [SIZES.small]: decodeSmall, [SIZES.cmd]: decodeCmd, [SIZES.limit]: decodeLimit, [SIZES.reel]: decodeReel }[m.payload.length];
+        return reader?.(m.payload); // (a Start is read where it is played: Fighter)
+      }
       default: return undefined; // the web client does not read it
     }
   })();
@@ -327,9 +390,10 @@ function walk(peer, lib, { center, radius, lap, room, model }) {
     if (!peer.room || !peer.settled) return;
     const turn = 2 * Math.PI * ((performance.now() - begun) / 1000 % lap) / lap, x = cx + radius * Math.cos(turn), z = cz + radius * Math.sin(turn);
     const facing = Math.atan2(Math.cos(turn), -Math.sin(turn)), speed = 2 * Math.PI * radius / lap;
-    const caps = peer.duel === 'off' ? 0 : lib.coop.POSE_CAP.Pvp | lib.coop.POSE_CAP.ParityRules | lib.coop.POSE_CAP.ParityRules2;
+    const { Pvp, ParityRules, ParityRules2 } = lib.coop.POSE_CAP;
+    const caps = (peer.duel === 'off' ? 0 : Pvp) | (peer.duel === 'off' && !peer.fighter ? 0 : ParityRules | ParityRules2);
     peer.session.send({ type: peer.T.Relay, channel: CHANNEL.pose, target: 0, flags: STICKY,
-      payload: pose(lib, { tick: tick++, room, x, y: cy, z, facing, speed, gait: speed, caps, model }) });
+      payload: pose(lib, { tick: tick++, room, x, y: cy, z, facing, speed, gait: speed, caps, model, fiends: peer.fighter?.fiends }) });
     if (tick % 150 === 1) peer.session.send({ type: peer.T.Relay, channel: CHANNEL.mark, target: 0, flags: 0,
       payload: lib.mapmark.writeMark({ op: 0, style: 0, ttl_s: 8, seq: ++seq & 0xffff, room, x, y: cy, z, snap_kind: 0, snap_id: 0 }) });
     peer.playDuel();
@@ -382,11 +446,18 @@ function untilStopped(peer, timer, seconds) {
 
 async function bot(args) {
   const o = options(args, { server: '', name: 'WebBot', color: '0x4cc3f7ff', 'presence-sim': true, room: '0', center: '0,0,0', radius: '150',
-    lap: '12', model: '2', linger: '', hide: '', features: '', 'handover-answer': 'silent', duel: 'off' });
+    lap: '12', model: '2', linger: '', hide: '', features: '', 'handover-answer': 'silent', duel: 'off', battle: 'off' });
+  if (!['off', 'coop', 'fiends'].includes(o.battle)) wrong('--battle is coop, fiends or off');
   if (!ANSWERS.includes(o['handover-answer'])) wrong(`--handover-answer is one of ${ANSWERS.join(', ')}`);
   const url = loopback(`ws://${o.server}/ffxmp`), where = place(o), lib = await web(...PEER_MODULES);
+  const said = report(lib, new Set(o.hide.split(',').map(name => name.trim())));
+  let row = Promise.resolve(); // (a Start takes a moment to read, and what follows it waits)
   const peer = new Peer(lib, { name: o.name, color: Number(o.color) >>> 0, answer: o['handover-answer'], duel: o.duel,
-    heard: report(lib, new Set(o.hide.split(',').map(name => name.trim()))) });
+    heard: m => {
+      said(m);
+      if (m.type === lib.codec.TYPE.Relayed && m.channel === CHANNEL.battle) row = row.then(() => peer.fighter?.heard(m)).catch(e => { peer.fault ??= e; });
+    } });
+  if (o.battle !== 'off') peer.fighter = Object.assign(new Fighter(peer, lib), { fiends: o.battle === 'fiends' });
   peer.connect(url);
   untilStopped(peer, walk(peer, lib, where), 0);
   for await (const line of createInterface({ input: process.stdin })) {
@@ -625,7 +696,7 @@ function rules(lib, { seats, host, take_turns: turns, me, asks, points }) {
 }
 
 async function codec() {
-  const lib = await web('wander', 'pose-caps', 'mapmark', 'fiend-wire', 'scene-mirror', 'coop', 'coop-cmd', 'coop-limit', 'pvp-wire');
+  const lib = await web('wander', 'pose-caps', 'mapmark', 'fiend-wire', 'scene-mirror', 'coop', 'coop-cmd', 'coop-host', 'coop-limit', 'pvp-wire');
   const kinds = codecs(lib), ask = JSON.parse(readFileSync(0, 'utf8')), wrote = [];
   const read = [];
   for (const { name, kind, hex: text } of ask.cases ?? []) {
@@ -640,7 +711,10 @@ async function codec() {
       wrote.push({ name: `${kind} ${i + 1}`, kind, fields: await reader(bytes), hex: hex(bytes) });
     }
   }
-  process.stdout.write(plain({ read, wrote, rules: (ask.rules ?? []).map(asked => rules(lib, asked)) }));
+  // (which parity rules a web host's battle has with these others in the room, when it knows both itself)
+  const both = lib.coop.POSE_CAP.ParityRules | lib.coop.POSE_CAP.ParityRules2;
+  const rooms = (ask.rooms ?? []).map(others => lib['coop-host'].parityRules({ local: both, others }));
+  process.stdout.write(plain({ read, wrote, rooms, rules: (ask.rules ?? []).map(asked => rules(lib, asked)) }));
 }
 
 const [role, ...rest] = process.argv.slice(2);

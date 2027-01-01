@@ -252,6 +252,7 @@ done
 gives 2 "a relay on this machine only" "${p[@]}" bot --server relay.example:4000
 gives 2 "set FFXU_TEST_WEB_MP_DIR" "${p[@]}" smoke --relay ws://127.0.0.1:4000/ffxmp
 gives 2 "no such option" "${p[@]}" bot --what 1
+gives 2 "--battle is coop, fiends or off" "${p[@]}" bot --server 127.0.0.1:4000 --battle hunt
 gives 2 "--center is x,y,z" "${p[@]}" bot --server 127.0.0.1:4000 --center 1,2
 for model in 65536 1.5 -1 yuna; do
     gives 2 "--model is" "${p[@]}" bot --server 127.0.0.1:4000 "--model=$model"
