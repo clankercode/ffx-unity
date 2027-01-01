@@ -104,6 +104,9 @@ local MOST = 12000
 -- What is asked for besides when there is something to do: main.lua's last message may go past its limit, which is a little
 -- more than a frame in a room has.
 local OVER = 600
+-- And when there is nothing: needs() itself, some 370 steps when main.lua asks it, for which IDLE, tick()'s own, has no room.
+-- (OVER has it. Without this a flood that lib/battle.lua never sees, of roles, brought a frame to 18,005 steps.)
+local ASKED = 250
 
 -- o.room: a lib/room.lua room. o.sync: ffxu.battle_sync, or nil. o.overdrives: ffxu.overdrive_sync, or nil.
 -- o.send(message): true when the link took it. o.clock(): milliseconds that only go up. o.up(): is the relay heard, now?
@@ -114,7 +117,7 @@ local OVER = 600
 -- (ffxu.battle_sync.begin) and does not begin it. o.hold(): from now on we hold ffxu.battle_sync, whoever of the mod had it
 -- before.
 function battle.new(o)
-  local self = setmetatable({ room = o.room, sync = o.sync, overdrive_sync = o.overdrives or nil, send = o.send,
+  local self = setmetatable({ idle = IDLE, room = o.room, sync = o.sync, overdrive_sync = o.overdrives or nil, send = o.send,
     now_ms = o.clock, up = o.up, say = o.say, log = o.log,
     pulse = o.pulse or function() end, changed = o.changed or function() end, renew = o.renew or function() end,
     refused = o.refused or function() end, hold = o.hold or function() end, names = o.names or function() return {} end, counter = 0, host_waits = 0, asides = 0, modes = {} }, battle)
@@ -1688,7 +1691,8 @@ function battle:needs(now)
   end
   if done and not (unread and self.settling) then n = n + self:taking(done) end
   if first then n = n + first.cost end
-  if done or said or b and b.near[1] then n = n + OVER end
+  self.idle = IDLE
+  if done or said or b and b.near[1] then n = n + OVER else n, self.idle = n + ASKED, IDLE + ASKED end
   return math.min(n, MOST)
 end
 
@@ -1696,7 +1700,7 @@ end
 function battle:tick(now, work, most)
   if not self.open then return work end
   local room = self.room
-  work = work + IDLE
+  work = work + self.idle
   self.ms = self.clock:tick(now, room.pending ~= nil or not self.up(), self.late)
   -- What our own game told keeps the room that was set aside for it: it plays on meanwhile, and our menu has to be shut before
   -- the next one's turn. And a battle that begins never fits beside the look, for which needs() cannot ask (MOST): so the look
