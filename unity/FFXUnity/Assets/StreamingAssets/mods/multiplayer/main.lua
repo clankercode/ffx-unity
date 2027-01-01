@@ -353,10 +353,10 @@ extras = Extras.new{ room = room, send = send, avatars = avatars, quiet = quiet,
   },
   fights = { sync = ffxu.battle_sync, overdrives = ffxu.overdrive_sync, battle = battle, lender = lender,
     shown = function() return lobby.open end,
-    say = function(text)
-      say(text)
-      ffxu.log(text)
-      ffxu.ui.toast(text)
+    say = function(duel_news) -- (a name of its own: ModdingToastFitTests.cs knows by it what the toast can say)
+      say(duel_news)
+      ffxu.log(duel_news)
+      ffxu.ui.toast(duel_news)
     end } }
 -- (while no fiends walk about, a room that asks for them takes nobody's random battles away)
 follow = Follow.new(room, { encounters = quiet:share("follow"), fiends_active = function() return extras:fiends_walk() end,

@@ -679,6 +679,43 @@ namespace FFXU.Tests
                     "Out of step since turn 4: the games no longer show the same battle. The host's result counts.",
                     "The games ended this battle differently: the host's result counts.",
                 },
+                // What lib/duel_fight.lua tells the player (its tell_player). A reason of FFXU's own stands for all of its kind.
+                [("multiplayer/main.lua", "duel_news")] = new[]
+                {
+                    // begin: the challenger's Start is not made or not played (ModHost.Duel.cs, SharedBattle.Duel.cs, PvpStart.cs)
+                    "The duel could not start: in a battle.", "The duel could not start: a menu is open.",
+                    "The duel could not start: there is no player character.",
+                    "The duel could not start: the game is not running.",
+                    "The duel could not start: a shared battle runs.",
+                    "The duel could not start: the last shared battle is not over yet.",
+                    "The duel could not start: the live save is another player's.",
+                    "The duel could not start: this mod does not hold the shared battle.",
+                    "The duel could not start: the mod has no open link (ffxu.net.connect).",
+                    "The duel could not start: Supercharge is on.",
+                    "The duel could not start: the file mod Hard mode replaces game files.",
+                    "The duel could not start: this game cannot play duels.",
+                    "The duel could not start: this FFXU cannot share Overdrives.",
+                    "The duel could not start: character 3 has another weapon now.",
+                    // split, tell_instinct, tick: while it is fought
+                    "Out of step since turn 4: the two games no longer show the same duel.",
+                    "Your time is up: your character acts on instinct.",
+                    "You are out of the duel: its Overdrives are not shared any more.",
+                },
+            };
+
+        /// <summary>
+        /// The toasts whose text starts with an expression, a player's name: by the file and the call's whole argument as it is
+        /// written, what it can say. Any other argument is a problem, one with other words after the same name too.
+        /// </summary>
+        private static readonly Dictionary<(string File, string Argument), string[]> NameFirstToasts =
+            new Dictionary<(string, string), string[]>
+            {
+                // a challenge: a short name, the widest, and what lib/duel_ui.lua calls a player whose name it never had
+                [("multiplayer/lib/duel_ui.lua", "self:name(what.other) .. \" challenges you to a duel.\"")] = new[]
+                {
+                    "Yuna challenges you to a duel.", "The other player challenges you to a duel.",
+                    WideName + " challenges you to a duel.",
+                },
             };
 
         /// <summary>
@@ -744,6 +781,26 @@ namespace FFXU.Tests
                 "Out of step since turn 4: the games no…",
             ["The games ended this battle differently: the host's result counts."] =
                 "The games ended this battle differently:…",
+            ["The duel could not start: there is no player character."] = "The duel could not start: there is no…",
+            ["The duel could not start: the game is not running."] = "The duel could not start: the game is not…",
+            ["The duel could not start: a shared battle runs."] = "The duel could not start: a shared battle…",
+            ["The duel could not start: the last shared battle is not over yet."] =
+                "The duel could not start: the last shared…",
+            ["The duel could not start: the live save is another player's."] = "The duel could not start: the live save is…",
+            ["The duel could not start: this mod does not hold the shared battle."] =
+                "The duel could not start: this mod does…",
+            ["The duel could not start: the mod has no open link (ffxu.net.connect)."] =
+                "The duel could not start: the mod has no…",
+            ["The duel could not start: the file mod Hard mode replaces game files."] =
+                "The duel could not start: the file mod…",
+            ["The duel could not start: this game cannot play duels."] = "The duel could not start: this game…",
+            ["The duel could not start: this FFXU cannot share Overdrives."] = "The duel could not start: this FFXU…",
+            ["The duel could not start: character 3 has another weapon now."] = "The duel could not start: character 3 has…",
+            ["Out of step since turn 4: the two games no longer show the same duel."] =
+                "Out of step since turn 4: the two games…",
+            ["You are out of the duel: its Overdrives are not shared any more."] =
+                "You are out of the duel: its Overdrives…",
+            [WideName + " challenges you to a duel."] = "WWWWWWWWWWWWWWWWW…",
         };
 
         private static readonly Regex ToastCall = new Regex(@"ffxu\.ui\.toast\s*\(", RegexOptions.CultureInvariant);
@@ -753,8 +810,8 @@ namespace FFXU.Tests
         /// <summary>
         /// Every <c>ffxu.ui.toast</c> call in the bundled mods' Lua, as (mod id, text): a literal as it is written, and for
         /// one built at run time each text <see cref="DynamicToasts"/> knows it can say, or <see cref="NamedVariableToasts"/>
-        /// when all of it is in a variable. A call this test cannot read goes to
-        /// <paramref name="problems"/>, so a new one is asked about.
+        /// when all of it is in a variable, or <see cref="NameFirstToasts"/> when it starts with a name. A
+        /// call this test cannot read goes to <paramref name="problems"/>, so a new one is asked about.
         /// </summary>
         private static List<(string Mod, string Text, string Where)> BundledToasts(List<string> problems)
         {
@@ -783,6 +840,13 @@ namespace FFXU.Tests
                     if (variable.Success && NamedVariableToasts.TryGetValue((rel, variable.Groups["name"].Value), out string[] said))
                     {
                         foreach (string text in said) list.Add((mod, text, where));
+                        continue;
+                    }
+                    string[] nameFirst = NameFirstToasts.Where(t => t.Key.File == rel && rest.StartsWith(t.Key.Argument + ")", StringComparison.Ordinal))
+                        .Select(t => t.Value).FirstOrDefault();
+                    if (nameFirst != null)
+                    {
+                        foreach (string text in nameFirst) list.Add((mod, text, where));
                         continue;
                     }
                     if (!LuaString(rest, out string literal, out int used))
@@ -869,6 +933,27 @@ namespace FFXU.Tests
         }
 
         /// <summary>
+        /// A toast that starts with a player's name is read only as the whole argument this test knows, in its own file: other
+        /// words after the name, more after the words, and the same call in another file are each a problem.
+        /// </summary>
+        [Test]
+        public void AToastThatStartsWithANameIsReadOnlyWithTheWordsThisTestKnows()
+        {
+            const string known = "ffxu.ui.toast(self:name(what.other) .. \" challenges you to a duel.\")";
+            var list = new List<(string Mod, string Text, string Where)>();
+            var problems = new List<string>();
+            ReadToasts("multiplayer/lib/duel_ui.lua", new[] { known }, list, problems);
+            Assert.That(problems, Is.Empty);
+            Assert.That(list.Select(t => t.Text), Is.EqualTo(new[]
+                { "Yuna challenges you to a duel.", "The other player challenges you to a duel.", WideName + " challenges you to a duel." }));
+            list.Clear();
+            ReadToasts("multiplayer/lib/duel_ui.lua", new[] { known.Replace("a duel", "a long duel"), known.Replace("\")", "\" .. why)") }, list, problems);
+            ReadToasts("multiplayer/main.lua", new[] { known }, list, problems);
+            Assert.That(list, Is.Empty);
+            Assert.That(problems, Has.Count.EqualTo(3));
+        }
+
+        /// <summary>
         /// B370's follow-up (a), the bundled mods: every toast their Lua can raise shows whole on the pickup feed's row,
         /// as the feed's own font draws it (a mod's toast is drawn regular), or is one this test has listed with how it
         /// reads when cut (<see cref="CutAndListed"/>), and that reading fits the row. A text cut any other way fails
@@ -915,8 +1000,9 @@ namespace FFXU.Tests
             TestContext.Out.WriteLine($"{texts} toast texts, {cut} cut, {listed} listed");
             // 80 since lane B611's no-auto-life toast for a shared battle; 157 since the multiplayer mod is bundled (build 298):
             // 77 texts of its six ffxu.ui.toast calls, four that start with a literal and two that say a variable; 158 since
-            // Supercharge and a file mod stand for what keeps battles from being shared (lane mp-autobattle-step-aside)
-            Assert.That(texts, Is.EqualTo(158), "the bundled toast texts this test reads (157 since the multiplayer mod's six calls, and one more)");
+            // Supercharge and a file mod stand for what keeps battles from being shared (lane mp-autobattle-step-aside); 178
+            // since duels (lane mp-duel-flow-and-open): 17 texts of what a duel tells the player, and 3 of a challenge
+            Assert.That(texts, Is.EqualTo(178), "the bundled toast texts this test reads, call by call (158 before duels, 17 of a duel's news, 3 of a challenge)");
             Assert.That(problems, Is.Empty);
         }
 
