@@ -19,6 +19,10 @@ Owner reports, build 304 (`b0d26c48`), Remastered, game speed 2×. Read only the
    > "dress train definitely gets a bit weird, don't think i've moved since prior bug reports but the train definitely
    > did (see screenshot)"
    Screenshot shows the entire train has crept/swept far off to Yuna's left despite her standing completely still.
+4. `.scratch/owner-2027-01-01b/reports/2027-01-01_1910_nagi00_a/` — `nagi00_a` (Build 305 `138a753b`, Remastered, 2×,
+   Calm Lands battle arena, Wedding Yuna `c121` lying KO'd on the ground, log `ffx ragdoll-cloth: c002 -> c121 7 chain(s)`):
+   > "yuna's dress physics going a bit nuts here (for the wedding dress train)"
+   Screenshot shows KO'd Wedding Yuna lying on the grass with the train bunched/twisted weirdly around her body.
 
 ## What is known
 
