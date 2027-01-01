@@ -24,7 +24,7 @@ namespace FFXU.Tests
         }
 
         [TearDown]
-        public void RemoveFolder() { _api = null; if (Directory.Exists(_dir)) Directory.Delete(_dir, true); }
+        public void RemoveFolder() { try { MultiplayerModLoads.Unload(); } finally { _api = null; if (Directory.Exists(_dir)) Directory.Delete(_dir, true); } }
 
         private static string Bundled => Path.Combine(Application.streamingAssetsPath, "mods");
         /// <summary>Another mod API for the mod than its own, for a test of an FFXU that lacks a call.</summary>
@@ -33,16 +33,10 @@ namespace FFXU.Tests
         /// <summary>A host with the mod's libraries in a mod's sandbox and <paramref name="main"/> in place of its main.lua.</summary>
         private ModHost Load(string main, IModServices services = null, ModState state = null)
         {
-            string folder = Path.Combine(_dir, "mods", Id);
-            Directory.CreateDirectory(Path.Combine(folder, "lib"));
-            foreach (string file in Directory.GetFiles(Path.Combine(Bundled, Id, "lib"), "*.lua"))
-                File.Copy(file, Path.Combine(folder, "lib", Path.GetFileName(file)), true);
-            File.WriteAllText(Path.Combine(folder, ModManifest.FileName), System.Text.RegularExpressions.Regex.Replace(
-                File.ReadAllText(Path.Combine(Bundled, Id, ModManifest.FileName)), "(?m)^api = [0-9]+", m => _api == null ? m.Value : "api = " + _api));
-            File.WriteAllText(Path.Combine(folder, "main.lua"), main);
+            string manifest = System.Text.RegularExpressions.Regex.Replace(
+                File.ReadAllText(Path.Combine(Bundled, Id, ModManifest.FileName)), "(?m)^api = [0-9]+", m => _api == null ? m.Value : "api = " + _api);
             var host = new ModHost(services ?? new ModNetServices(), state ?? new ModState { Map = 7, Update = 1 }, id => id == Id, () => 0);
-            host.LoadAll(Path.Combine(_dir, "mods"));
-            Assert.That(host.Find(Id).Running, Is.True, host.Find(Id).Error);
+            MultiplayerModLoads.Load(host, _dir, main, manifest);
             return host;
         }
 

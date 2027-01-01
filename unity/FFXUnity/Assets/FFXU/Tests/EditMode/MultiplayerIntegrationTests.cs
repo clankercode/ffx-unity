@@ -19,22 +19,15 @@ namespace FFXU.Tests
         [SetUp]
         public void MakeFolder() => _dir = Path.Combine(Path.GetTempPath(), "ffxu-mp-integration-" + Guid.NewGuid().ToString("N"));
         [TearDown]
-        public void RemoveFolder() { if (Directory.Exists(_dir)) Directory.Delete(_dir, true); }
+        public void RemoveFolder() { try { MultiplayerModLoads.Unload(); } finally { if (Directory.Exists(_dir)) Directory.Delete(_dir, true); } }
 
         private static string Bundled => Path.Combine(Application.streamingAssetsPath, "mods");
 
         /// <summary>The mod's libraries in its sandbox, with <paramref name="main"/> in place of its main.lua.</summary>
         private MoonSharp.Interpreter.Script Libraries(string main)
         {
-            string folder = Path.Combine(_dir, "mods", Id);
-            Directory.CreateDirectory(Path.Combine(folder, "lib"));
-            foreach (string file in Directory.GetFiles(Path.Combine(Bundled, Id, "lib"), "*.lua"))
-                File.Copy(file, Path.Combine(folder, "lib", Path.GetFileName(file)), true);
-            File.Copy(Path.Combine(Bundled, Id, ModManifest.FileName), Path.Combine(folder, ModManifest.FileName), true);
-            File.WriteAllText(Path.Combine(folder, "main.lua"), main);
             var host = new ModHost(new ModNetServices(), new ModState { Map = 7, Update = 1 }, id => id == Id, () => 0);
-            host.LoadAll(Path.Combine(_dir, "mods"));
-            Assert.That(host.Find(Id).Running, Is.True, host.Find(Id).Error);
+            MultiplayerModLoads.Load(host, _dir, main);
             return host.Find(Id).Script;
         }
 
@@ -100,8 +93,7 @@ function said() local s = table.concat(asked, ' ') asked = {} return s end
                 RemoteFigures.ClockForTest = () => Now;
                 Host = new ModHost(Game, State, id => id == Id, () => Now / 1000) { StoreFolder = Path.Combine(dir, "stores"), MonotonicMs = () => Now };
                 Host.NetOpen = (address, hello) => Link = new NetLink(Dialer, hello, () => 1000, () => 0.5, false);
-                Host.LoadAll(Path.Combine(dir, "mods"), Bundled);
-                Assert.That(Mod.Running, Is.True, Mod.Error);
+                MultiplayerModLoads.Load(Host, dir);
                 Assert.That(Host.RunAction(Id, "window"), Is.Null);
                 Frames(2, 250);
                 var window = Window("lobby");
@@ -185,7 +177,7 @@ function said() local s = table.concat(asked, ' ') asked = {} return s end
             long steps = host.Find(Id).Budget.Steps;
             host.UnloadAll();
             TestContext.Out.WriteLine($"the mod loads in {steps} steps");
-            Assert.That(steps, Is.LessThan(ModBudget.FreeSteps * 9 / 10));
+            Assert.That(steps, Is.GreaterThan(5000).And.LessThan(ModBudget.FreeSteps * 9 / 10), "under 5,000 it is not the real mod that was loaded");
         }
     }
 }

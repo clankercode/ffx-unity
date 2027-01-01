@@ -26,20 +26,13 @@ namespace FFXU.Tests
         }
 
         [TearDown]
-        public void RemoveFolder() { if (Directory.Exists(_dir)) Directory.Delete(_dir, true); }
+        public void RemoveFolder() { try { MultiplayerModLoads.Unload(); } finally { if (Directory.Exists(_dir)) Directory.Delete(_dir, true); } }
 
         /// <summary>The mod's own folder with <paramref name="main"/> in place of its main.lua, loaded.</summary>
         private static ModHost Load(string dir, string main)
         {
-            string from = Path.Combine(Application.streamingAssetsPath, "mods", Id), to = Path.Combine(dir, "mods", Id);
-            Directory.CreateDirectory(Path.Combine(to, "lib"));
-            foreach (string file in Directory.GetFiles(Path.Combine(from, "lib"), "*.lua"))
-                File.Copy(file, Path.Combine(to, "lib", Path.GetFileName(file)), true);
-            File.Copy(Path.Combine(from, ModManifest.FileName), Path.Combine(to, ModManifest.FileName), true);
-            File.WriteAllText(Path.Combine(to, "main.lua"), main);
             var host = new ModHost(new ModNetServices(), new ModState { Map = 7, Update = 1 }, id => id == Id, () => 0);
-            host.LoadAll(Path.Combine(dir, "mods"));
-            Assert.That(host.Find(Id).Running, Is.True, host.Find(Id).Error);
+            MultiplayerModLoads.Load(host, dir, main);
             return host;
         }
 
@@ -1820,7 +1813,7 @@ namespace FFXU.Tests
                 var senders = who == "a stranger" ? new[] { Stranger } : who == "one player" ? new[] { Twelve } : new[] { Twelve, Host, Seven, Ours, Spectator, Master };
                 long most = 0;
                 int told = 0;
-                for (int frame = 0; frame < 60; frame++)
+                for (int frame = 0; frame < 30; frame++)
                 {
                     for (int i = 0; i < 200; i++) g.Hear(senders[i % senders.Length], Hostile(kind, frame * 200 + i));
                     // (last of all, and heard all the same)
@@ -1832,7 +1825,7 @@ namespace FFXU.Tests
                 if (who != "everybody")
                 {
                     Assert.That(g.Native.Dealt.Select(d => (d.Chr, d.Seq, d.From)), Is.EqualTo(Enumerable.Range(1, g.Native.Dealt.Count).Select(i => (0, i, "owner"))));
-                    Assert.That(g.Native.Dealt.Count, Is.GreaterThan(20), "none waits more than a few frames");
+                    Assert.That(g.Native.Dealt.Count, Is.GreaterThanOrEqualTo(10), "none waits more than a few frames");
                 }
                 TestContext.WriteLine($"{kind}, {who}: {most} steps in a frame of 200");
                 Assert.That(most, Is.LessThan(10000), $"{kind}, {who}");

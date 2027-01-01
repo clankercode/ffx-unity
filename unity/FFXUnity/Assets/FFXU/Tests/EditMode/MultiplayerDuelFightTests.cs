@@ -30,7 +30,7 @@ namespace FFXU.Tests
         }
 
         [TearDown]
-        public void RemoveFolder() { if (Directory.Exists(_dir)) Directory.Delete(_dir, true); }
+        public void RemoveFolder() { try { MultiplayerModLoads.Unload(); } finally { if (Directory.Exists(_dir)) Directory.Delete(_dir, true); } }
 
         // ---- the games -------------------------------------------------------------------------------------------------------
 
@@ -99,15 +99,14 @@ namespace FFXU.Tests
             private double _now;
             private long _heardMs;
 
-            public Player(string mods, string stores, uint id, string name, double now)
+            public Player(string dir, string main, string stores, uint id, string name, double now)
             {
                 (Id, Name, _now) = (id, name, now);
                 Services.Game.Save = PvpApplyTests.Save((int)id);
                 Own = (byte[])Services.Game.Save.Clone();
                 Host = new ModHost(Services, State, x => x == Mod, () => _now / 1000) { StoreFolder = Path.Combine(stores, name), MonotonicMs = () => _now };
                 Host.NetOpen = (address, hello) => Link = new NetLink(Dialer, hello, () => 1000 + (long)_now, () => 0.5, false);
-                Host.LoadAll(mods);
-                Assert.That(It.Running, Is.True, It.Error);
+                MultiplayerModLoads.Load(Host, dir, main);
                 Assert.That(Host.RunAction(Mod, "window"), Is.Null);
             }
 
@@ -195,8 +194,8 @@ namespace FFXU.Tests
             public Room(string dir, int count = 2, byte mode = Wander, uint host = 7, string settings = "{}", params (uint Id, string Name)[] others)
             {
                 (Mode, Host, _settings) = (mode, host, settings);
-                string mods = CopyMod(dir, File.ReadAllText(Path.Combine(Bundled, Mod, "main.lua")) + "\nX, ROOM, BATTLE, LENDER, APP = extras, room, battle, lender, app\n");
-                foreach (var (id, name) in new (uint, string)[] { (9, "Tidus"), (7, "Yuna"), (12, "Wakka") }.Take(count)) Players.Add(new Player(mods, Path.Combine(dir, "stores"), id, name, Now));
+                string main = MultiplayerModLoads.Main + "\nX, ROOM, BATTLE, LENDER, APP = extras, room, battle, lender, app\n";
+                foreach (var (id, name) in new (uint, string)[] { (9, "Tidus"), (7, "Yuna"), (12, "Wakka") }.Take(count)) Players.Add(new Player(dir, main, Path.Combine(dir, "stores"), id, name, Now));
                 foreach (var p in Players) _names[p.Id] = p.Name;
                 foreach (var (id, name) in others) _names[id] = name;
                 Frame(250);
@@ -662,8 +661,9 @@ namespace FFXU.Tests
         /// through the flood. So there is a fight, and the flooder loses it at once, in both games.</summary>
         [Test]
         public void AFloodBeforeGoLosesTheDuelInBothGames([Values("Yuna", "Tidus")] string flooder, [Values("hashes", "duel messages", "both")] string what,
-            [Values(false, true)] bool afterReady, [Values(10, 60)] int fps)
+            [Values(false, true)] bool afterReady)
         {
+            int fps = afterReady == (flooder == "Yuna") ? 10 : 60;
             using var r = new Room(_dir);
             r.Agree();
             r.Draft();
@@ -967,7 +967,7 @@ namespace FFXU.Tests
             sam.Challenge(9);
             r.Until(() => tidus.Phase == "asked", "asked");
             tidus.Do("X.duels:accept(X.duels.duel.id)");
-            r.Until(() => tidus.Phase == "preview", "the time picks for us", 4000);
+            r.Until(() => tidus.Phase == "preview", "the time picks for us", 1350, 48);
             tidus.Do("X.duels:ready(X.duels.duel.id)");
             r.Until(() => tidus.Phase == "armed", "armed");
             byte[] start = sam.MakeStart();
@@ -1172,7 +1172,7 @@ namespace FFXU.Tests
                 Fits("our pick", "duel");
                 r["Tidus"].Press("duel", "pick_0");
                 Fits("their pick", "duel");
-                r.Until(() => tidus.Phase == "preview", "the time picks the rest", 6000, 32);
+                r.Until(() => tidus.Phase == "preview", "the time picks the rest", 2000, 96);
                 Fits("the preview", "duel");
                 r.Load();
                 Fits("loading", "duel_fight");

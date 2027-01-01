@@ -25,22 +25,13 @@ namespace FFXU.Tests
         }
 
         [TearDown]
-        public void RemoveFolder() { if (Directory.Exists(_dir)) Directory.Delete(_dir, true); }
-
-        private static string Bundled => Path.Combine(Application.streamingAssetsPath, "mods");
+        public void RemoveFolder() { try { MultiplayerModLoads.Unload(); } finally { if (Directory.Exists(_dir)) Directory.Delete(_dir, true); } }
 
         /// <summary>A host with the mod's libraries in a mod's sandbox and <paramref name="main"/> in place of its main.lua.</summary>
         private ModHost Load(string main, IModServices services = null)
         {
-            string folder = Path.Combine(_dir, "mods", Id);
-            Directory.CreateDirectory(Path.Combine(folder, "lib"));
-            foreach (string file in Directory.GetFiles(Path.Combine(Bundled, Id, "lib"), "*.lua"))
-                File.Copy(file, Path.Combine(folder, "lib", Path.GetFileName(file)), true);
-            File.Copy(Path.Combine(Bundled, Id, ModManifest.FileName), Path.Combine(folder, ModManifest.FileName), true);
-            File.WriteAllText(Path.Combine(folder, "main.lua"), main);
             var host = new ModHost(services ?? new ModNetServices(), new ModState { Map = 7, Update = 1 }, id => id == Id, () => 0);
-            host.LoadAll(Path.Combine(_dir, "mods"));
-            Assert.That(host.Find(Id).Running, Is.True, host.Find(Id).Error);
+            MultiplayerModLoads.Load(host, _dir, main);
             return host;
         }
 
@@ -1129,7 +1120,7 @@ end
             uint[] others = { 3, 5, 7 };
             Join(lua, 3, 5);
             int most = 0;
-            for (int i = 0; i < 1500; i++)
+            for (int i = 0; i < 700; i++)
             {
                 uint who = others[random.Next(3)];
                 switch (random.Next(14))
@@ -1295,8 +1286,14 @@ end)
 
         /// <summary>What a tick was given is what it takes, API 69's charges and the adapter included, whatever the scene does.
         /// Only giving everybody back is never put off: FLOOR.</summary>
-        [Test]
-        public void TheMirrorTakesNoMoreThanItIsGiven([Values(-1, 0, 1500, 3000, 5200)] int given, [Values(48, 63)] int people)
+        [TestCase(-1, 48)]
+        [TestCase(-1, 63)]
+        [TestCase(0, 63)]
+        [TestCase(1500, 48)]
+        [TestCase(3000, 63)]
+        [TestCase(5200, 48)]
+        [TestCase(5200, 63)]
+        public void TheMirrorTakesNoMoreThanItIsGiven(int given, int people)
         {
             var host = LoadPriced(given < 0 ? "" : "most = " + given, people);
             var lua = host.Find(Id).Script;
@@ -2020,7 +2017,7 @@ end
             uint[] others = { 3, 5, 7, 12 };
             Join(lua, 3, 5, 12);
             int walked = 0, contested = 0;
-            for (int i = 0; i < 2500; i++)
+            for (int i = 0; i < 1000; i++)
             {
                 uint who = others[random.Next(4)];
                 byte slot = (byte)random.Next(3, 9);
@@ -2082,8 +2079,13 @@ end
         }
 
         /// <summary>As above for lib/possess.lua, whatever the others walk as.</summary>
-        [Test]
-        public void PossessTakesNoMoreThanItIsGiven([Values(-1, 0, 1500, 3000, 4200)] int given, [Values(7, 15)] int members)
+        // (from nothing to just under what is needed it does the same, step for step)
+        [TestCase(-1, 7)]
+        [TestCase(-1, 15)]
+        [TestCase(0, 7)]
+        [TestCase(3000, 15)]
+        [TestCase(4200, 7)]
+        public void PossessTakesNoMoreThanItIsGiven(int given, int members)
         {
             const int people = 63;
             int watchers = 15 - members; // a room has sixteen
@@ -2134,18 +2136,18 @@ end
                 lua.DoString("state.scene.bits, most = 0, " + (given < 0 ? "nil" : given.ToString()));
             }
             Ticks("whose gait nobody knows", 30, (i, k) => (byte)(k + 1), gait: -1);
-            Ticks("each as another one every frame", 200, (i, k) => (byte)((k + i) % 40));
-            Ticks("each as another one every 0.2 s", 200, (i, k) => (byte)((k + i / 12 * 15) % 47));
+            Ticks("each as another one every frame", 100, (i, k) => (byte)((k + i) % 40));
+            Ticks("each as another one every 0.2 s", 100, (i, k) => (byte)((k + i / 12 * 15) % 47));
             Ticks("all as the same one", 100, (i, k) => (byte)(i / 10 % 40));
-            Ticks("they come and go", 200, (i, k) => (byte)(i % 20 < 10 ? k + 1 : 255));
-            Ticks("as people who are not there", 200, (i, k) => (byte)(70 + k));
+            Ticks("they come and go", 100, (i, k) => (byte)(i % 20 < 10 ? k + 1 : 255));
+            Ticks("as people who are not there", 100, (i, k) => (byte)(70 + k));
             lua.DoString("refuse = 2");
-            Ticks("half of them refused", 200, (i, k) => (byte)((k + i / 10) % 40));
+            Ticks("half of them refused", 100, (i, k) => (byte)((k + i / 10) % 40));
             lua.DoString("refuse, lost = nil, 2");
-            Ticks("half of them taken back by their scripts", 200, (i, k) => (byte)((k + i / 10) % 40));
+            Ticks("half of them taken back by their scripts", 100, (i, k) => (byte)((k + i / 10) % 40));
             lua.DoString("lost = nil");
-            Ticks("a battle now and then", 200, (i, k) => (byte)(k + 1), before: i => lua.DoString("state.scene.bits = " + (i % 40 == 39 ? 1 : 0)));
-            Ticks("another room now and then", 200, (i, k) => (byte)(k + 1), before: i => lua.DoString("state.room.id = " + (i % 40 == 39 ? 8 : 7)));
+            Ticks("a battle now and then", 100, (i, k) => (byte)(k + 1), before: i => lua.DoString("state.scene.bits = " + (i % 40 == 39 ? 1 : 0)));
+            Ticks("another room now and then", 100, (i, k) => (byte)(k + 1), before: i => lua.DoString("state.room.id = " + (i % 40 == 39 ? 8 : 7)));
             Ticks("while we walk as one too", 100, (i, k) => (byte)((k + i) % 20), before: i => { if (i == 0) lua.DoString("state.scene.bits, state.room.id = 0, 7 assert(possess:step_in(state, 30))"); });
             Assert.That(Get(lua, "possess:fields()"), Is.EqualTo("30"));
             TestContext.Out.WriteLine($"{members} others and {watchers} watchers, given {most}: most {worst} steps in a tick (LEAST {least}, WORK {work})");

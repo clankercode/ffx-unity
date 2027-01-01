@@ -39,12 +39,14 @@ namespace FFXU.Tests
         [TearDown]
         public void RemoveFolder()
         {
-            FieldFloor.ForTest = null;
-            RemoteFigures.ResetForTest();
-            if (Directory.Exists(_dir)) Directory.Delete(_dir, true);
+            try { MultiplayerModLoads.Unload(); }
+            finally
+            {
+                FieldFloor.ForTest = null;
+                RemoteFigures.ResetForTest();
+                if (Directory.Exists(_dir)) Directory.Delete(_dir, true);
+            }
         }
-
-        private static string Bundled => Path.Combine(Application.streamingAssetsPath, "mods");
 
         // ---- the game, made up ---------------------------------------------------------------------------------------------
 
@@ -156,20 +158,15 @@ end
             public Player(string dir, bool sides = false, Action<Game> before = null, bool connect = true)
             {
                 before?.Invoke(Game);
-                string folder = Path.Combine(dir, "mods", Id);
-                Directory.CreateDirectory(Path.Combine(folder, "lib"));
-                foreach (string file in Directory.GetFiles(Path.Combine(Bundled, Id, "lib"), "*.lua")) File.Copy(file, Path.Combine(folder, "lib", Path.GetFileName(file)), true);
-                File.Copy(Path.Combine(Bundled, Id, ModManifest.FileName), Path.Combine(folder, ModManifest.FileName), true);
-                string main = File.ReadAllText(Path.Combine(Bundled, Id, "main.lua"));
+                string main = MultiplayerModLoads.Main;
                 Assert.That(main, Does.Contain("Extras.new{ "));
                 Assert.That(main, Does.Contain(OwnClaims));
                 if (sides) main = Sides + main.Replace("Extras.new{ ", "Extras.new{ " + Deps).Replace(OwnClaims, "claims = function() return CLAIMS[1], CLAIMS[2] end,");
-                File.WriteAllText(Path.Combine(folder, "main.lua"), main + "\nX, ROOM, AVATARS, FOLLOWING, LEAVE, BATTLE = extras, room, avatars, follow, leave, battle\n");
+                main += "\nX, ROOM, AVATARS, FOLLOWING, LEAVE, BATTLE = extras, room, avatars, follow, leave, battle\n";
                 RemoteFigures.ClockForTest = () => Now;
                 Host = new ModHost(Game, State, id => id == Id, () => Now / 1000) { StoreFolder = Path.Combine(dir, "stores"), MonotonicMs = () => Now };
                 Host.NetOpen = (address, hello) => Link = new NetLink(Dialer, hello, () => _linkMs, () => 0.5, false);
-                Host.LoadAll(Path.Combine(dir, "mods"));
-                Assert.That(Mod.Running, Is.True, Mod.Error);
+                MultiplayerModLoads.Load(Host, dir, main);
                 Stand(0);
                 if (!connect) return;
                 Assert.That(Host.RunAction(Id, "window"), Is.Null);
@@ -1036,7 +1033,7 @@ end
         /// A room of sixteen in which three members send all the relay lets them (300 messages and 1 MiB a second each) on one
         /// channel, or on all: every handler stays under its budget, the link stays open, and the frame after it is quiet.
         /// </summary>
-        [Test]
+        [Test, Pairwise]
         public void AFloodStaysUnderTheStepsInEveryHandler([ValueSource(nameof(Floods))] string flood, [Values] bool sides, [Values(16, 50)] int ms)
         {
             using var p = new Player(_dir, sides) { Echo = true };

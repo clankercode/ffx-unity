@@ -264,7 +264,7 @@ namespace FFXU.Tests
                 Assert.That(s.Save.Length, Is.EqualTo(BattleStart.SaveSize), "round " + n);
                 // what was read is a Start that can be written, and reads the same
                 var again = StartCodec.Read(Body(s), out why);
-                Assert.That(again?.Save, Is.EqualTo(s.Save), "round " + n + ": " + why);
+                Assert.That(again != null && again.Save.AsSpan().SequenceEqual(s.Save), Is.True, "round " + n + ": " + why); // (NUnit takes some 20 ms to compare two saves)
             }
             Assert.That(read, Is.GreaterThan(100), "changed seeds and seats are other Starts");
             Assert.That(refused, Is.GreaterThan(2900));

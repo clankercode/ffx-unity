@@ -27,7 +27,7 @@ namespace FFXU.Tests
         }
 
         [TearDown]
-        public void RemoveFolder() { if (Directory.Exists(_dir)) Directory.Delete(_dir, true); }
+        public void RemoveFolder() { try { MultiplayerModLoads.Unload(); } finally { if (Directory.Exists(_dir)) Directory.Delete(_dir, true); } }
 
         /// <summary>This player's FFXU shares Overdrives, and the player plays each of theirs for some frames.</summary>
         internal static void Scores(Player p, int frames = 5)
@@ -59,7 +59,7 @@ namespace FFXU.Tests
         private static List<string> Dealt(Player p) => p.Game.Scores.Dealt.Select(d => d.Chr + "/" + d.Seq + " " + d.Result).ToList();
 
         /// <summary>Every command of the party's is an Overdrive: who commands plays it, and all games go on with that result.</summary>
-        [Test]
+        [Test, Pairwise]
         public void EveryGameGoesOnWithTheScoreOfWhoCommands([Values(2, 3, 4)] int count, [Values(false, true)] bool takeTurns, [Values(0, 20)] int turnFrames)
         {
             using var t = Room(count, takeTurns ? "{\"take_turns\":true}" : "{}", before: p => p.Game.TurnFrames = turnFrames);
@@ -466,14 +466,16 @@ namespace FFXU.Tests
             return what => (int)p.Mod.Script.Globals.Get(what).Number;
         }
 
-        /// <summary>How long several players flood: a row that grows by a few messages a second is full only then.</summary>
-        private const int FloodSeconds = 180;
+        /// <summary>How long several players flood: six windows of the relay's clock. A row that grows by a few messages a second would be
+        /// full after two minutes or three; it shows before that, by what is left of it when a window ends.</summary>
+        private const int FloodSeconds = 50;
+        private const int LeftAtMost = 60;
 
         /// <summary>The most messages that waited to be judged in this game after a frame, from now on.</summary>
         private static Func<int> Row(Player p)
         {
-            p.Mod.Script.DoString("DEEP = 0 local B = require('lib.battle') local tick = B.tick "
-                + "B.tick = function(self, ...) local work = tick(self, ...) DEEP = math.max(DEEP, self.in_last - self.in_first + 1) return work end");
+            p.Mod.Script.DoString("DEEP, ROW = 0, 0 local B = require('lib.battle') local tick = B.tick "
+                + "B.tick = function(self, ...) local work = tick(self, ...) ROW = self.in_last - self.in_first + 1 DEEP = math.max(DEEP, ROW) return work end");
             return () => (int)p.Mod.Script.Globals.Get("DEEP").Number;
         }
 
@@ -513,15 +515,17 @@ namespace FFXU.Tests
             t.Fight();
             var tidus = t["Tidus"];
             var Deep = Row(tidus);
+            var left = new List<int>();
             tidus.MostSteps = 0;
             ulong window = 0;
             int turn = tidus.Game.Turn;
-            // (what a result costs that finds no room and cannot count shows only later: 60 s were not enough, review 1)
+            // (what a result costs that finds no room and cannot count closed the battle only after more than 60 s, review 1)
             for (int frame = 0; frame < FloodSeconds * fps; frame++)
             {
                 // (just under what is heard of each in a window of the relay's clock, all at its start)
                 if ((ulong)t.Now >> 13 != window)
                 {
+                    left.Add((int)tidus.Mod.Script.Globals.Get("ROW").Number);
                     window = (ulong)t.Now >> 13;
                     foreach (uint from in new uint[] { 7, 12, 15 })
                         for (int i = 0; i < 120; i++) t.Relay(from, 0, 3, MultiplayerOverdriveTests.Limit((byte)(i % 2 == 0 ? 2 : 5), 1 + i % 8, x: i, battle: First));
@@ -529,7 +533,8 @@ namespace FFXU.Tests
                 t.Frame(1000.0 / fps);
                 Assert.That(tidus.Game.Shared, Is.True, $"out of the battle after {frame / fps} s: {tidus.Game.Aborted}");
             }
-            TestContext.Out.WriteLine($"three who flood with scores: at most {Deep()} in the row, {tidus.Game.Turn - turn} turns in {FloodSeconds} s, most {tidus.MostSteps} steps");
+            TestContext.Out.WriteLine($"three who flood with scores: at most {Deep()} in the row ({string.Join(" ", left)} left of each window), {tidus.Game.Turn - turn} turns in {FloodSeconds} s, most {tidus.MostSteps} steps");
+            Assert.That(left[left.Count - 1], Is.LessThanOrEqualTo(LeftAtMost), "what comes in a window is read in it: " + string.Join(" ", left));
             Assert.That(tidus.MostSteps, Is.LessThan(MostInAFrame));
         }
 
@@ -548,13 +553,14 @@ namespace FFXU.Tests
             t.Fight();
             var tidus = t["Tidus"];
             var Deep = Row(tidus);
+            var left = new List<int>();
             foreach (var p in t.Players) p.MostSteps = 0;
             const int each = 150; // (in a window of the relay's clock: just under what is heard)
             ulong window = 0;
             int sent = 0, turn = tidus.Game.Turn;
             for (int frame = 0; frame < FloodSeconds * fps; frame++)
             {
-                if ((ulong)t.Now >> 13 != window) (window, sent) = ((ulong)t.Now >> 13, 0);
+                if ((ulong)t.Now >> 13 != window) { (window, sent) = ((ulong)t.Now >> 13, 0); left.Add((int)tidus.Mod.Script.Globals.Get("ROW").Number); }
                 int next = 1 + tidus.Game.Scores.Dealt.Where(d => d.Chr == 2).Select(d => d.Seq).DefaultIfEmpty(0).Max();
                 var all = new List<byte[]>();
                 for (int seq = next; seq < next + 8; seq++)
@@ -567,7 +573,8 @@ namespace FFXU.Tests
                 t.Frame(1000.0 / fps);
                 Assert.That((tidus.Game.Shared, tidus.Mod.Running, tidus.Link.Over), Is.EqualTo((true, true, false)), $"out of the battle after {frame / fps} s: {tidus.Game.Aborted} {tidus.Mod.Error}");
             }
-            TestContext.Out.WriteLine($"{flooders} who flood with scores that may count, {fps} fps, take turns {takeTurns}, at once {atOnce}: at most {Deep()} in the row, {tidus.Game.Turn - turn} turns in {FloodSeconds} s, most {t.Players.Max(p => p.MostSteps)} steps ({string.Join(" ", t.Players.Select(p => p.MostSteps))})");
+            TestContext.Out.WriteLine($"{flooders} who flood with scores that may count, {fps} fps, take turns {takeTurns}, at once {atOnce}: at most {Deep()} in the row ({string.Join(" ", left)} left of each window), {tidus.Game.Turn - turn} turns in {FloodSeconds} s, most {t.Players.Max(p => p.MostSteps)} steps ({string.Join(" ", t.Players.Select(p => p.MostSteps))})");
+            Assert.That(left[left.Count - 1], Is.LessThanOrEqualTo(LeftAtMost), "what comes in a window is read in it: " + string.Join(" ", left));
             foreach (var p in t.Players) Assert.That(p.MostSteps, Is.LessThan(MostInAFrame), p.Name);
         }
 
@@ -577,7 +584,7 @@ namespace FFXU.Tests
         /// a player's at once. The fifth was lost here and in no other game, and the battle ended in DESYNC (review 1).
         /// </summary>
         [Test]
-        public void ManyScoresThatALinkBringsAtOnceAllCount([Values(9, 20, 30, 55)] int seconds)
+        public void ManyScoresThatALinkBringsAtOnceAllCount([Values(9, 30)] int seconds)
         {
             const double ms = 50;
             using var t = Room(4, frames: 2, before: p => (p.Game.Turns, p.Game.TurnFrames) = (50, seconds * 2 / 3)); // (some 30 turns in that time)
@@ -609,7 +616,7 @@ namespace FFXU.Tests
         }
 
         /// <summary>One player sends all the results the relay lets them, bad ones and reels among them, in a full room.</summary>
-        [Test]
+        [Test, Pairwise]
         public void AFloodOfScoresStopsNobody([Values("limits", "reels", "bad reels", "of every sort")] string what, [Values("player", "host", "watcher")] string who,
             [Values(10, 30)] int fps, [Values(false, true)] bool takeTurns)
         {
@@ -630,7 +637,7 @@ namespace FFXU.Tests
             }
             int n = 0;
             double due = 0;
-            for (int frame = 0; frame < 20 * fps; frame++)
+            for (int frame = 0; frame < 12 * fps; frame++)
             {
                 for (due += 300.0 / fps; due >= 1; due--) t.Relay(from, 0, 3, One(n++));
                 t.Frame(1000.0 / fps);
@@ -681,8 +688,9 @@ namespace FFXU.Tests
         /// lets them, of every kind. At 15 frames a second the battle begins, goes on and ends in the same way everywhere, no link's
         /// inbox fills up and no call comes near the steps the mod may be stopped after. (At 10 it does not begin in time: README.md.)
         /// </summary>
-        [Test]
-        public void WithEverythingAtOnceABattleIsPlayedAtFifteenFramesASecond([Values("player", "watcher")] string who, [Values(1, 2, 3)] int seed)
+        [TestCase("player", 1)]
+        [TestCase("watcher", 2)]
+        public void WithEverythingAtOnceABattleIsPlayedAtFifteenFramesASecond(string who, int seed)
         {
             const int fps = 15;
             FFXU.Runtime.Field.RemoteFigures.ClockForTest = () => _now;

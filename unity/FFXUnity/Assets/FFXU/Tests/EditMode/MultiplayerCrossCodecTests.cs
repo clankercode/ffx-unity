@@ -157,7 +157,7 @@ OURS = {
         }
 
         [TearDown]
-        public void ForgetLua() => _lua = null;
+        public void ForgetLua() { _lua = null; MultiplayerModLoads.Unload(); }
 
         /// <summary>What the mod reads in a payload, or nil with why.</summary>
         private DynValue Read(string kind, byte[] payload, out string why)

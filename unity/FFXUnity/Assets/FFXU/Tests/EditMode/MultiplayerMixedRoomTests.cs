@@ -33,8 +33,12 @@ namespace FFXU.Tests
         [TearDown]
         public void RemoveFolder()
         {
-            RemoteFigures.ResetForTest();
-            if (Directory.Exists(_dir)) Directory.Delete(_dir, true);
+            try { MultiplayerModLoads.Unload(); }
+            finally
+            {
+                RemoteFigures.ResetForTest();
+                if (Directory.Exists(_dir)) Directory.Delete(_dir, true);
+            }
         }
 
         /// <summary>A room of players whose games share Overdrives, as every desktop and web game does; <paramref name="others"/> play those.</summary>
@@ -85,7 +89,7 @@ namespace FFXU.Tests
         public void TheRulesOfACapabilityByteAreTheDesktops()
         {
             var host = new ModHost(new ModNetServices(), new ModState { Map = 7, Update = 1 }, id => id == Id, () => 0);
-            host.LoadAll(CopyMod(_dir, "Proto = require('lib.battle_proto')"));
+            MultiplayerModLoads.Load(host, _dir, "Proto = require('lib.battle_proto')");
             var lua = host.Find(Id).Script;
             for (int caps = 0; caps < 256; caps++)
                 Assert.That(lua.DoString("return Proto.rules_of(" + caps + ")").Number, Is.EqualTo((caps & 2) == 0 ? 0 : (caps & 4) == 0 ? 1 : 3), "0x" + caps.ToString("x2"));
@@ -169,7 +173,7 @@ namespace FFXU.Tests
                 settings: takeTurns ? "{\"take_turns\":true}" : "{}");
             byte pick = 0x30;
             foreach (var p in t.Players) p.Pick = pick++;
-            t.Frames(1000);
+            t.Frames(125, 128);
             foreach (var p in t.Players) Assert.That(p.Text, Does.Contain("Battles are shared.").And.Contain("Leave the room"), p.Name + ", after a quarter of a minute");
             t.Fight();
             Equal(t, 0x83);
@@ -360,7 +364,7 @@ namespace FFXU.Tests
         public void DuelsAreOpenWhereThisGameCanFightThem([Values(true, false)] bool able, [Values(CoopMode, FiendMode)] byte mode)
         {
             using var t = Room(2, Others(("Tidus", (0xC6, 0x53))), mode, before: p => p.Game.Duels = able);
-            t.Frames(400);
+            t.Frames(134, 48);
             Assert.That(Lua(t["Yuna"], "ROOM().routed[9] ~= nil"), Is.EqualTo(able ? "true" : "false"), "is the duels' channel heard?");
             Assert.That(Lua(t["Yuna"], "ROOM().routed[10] ~= nil"), Is.EqualTo("false"));
             int sent = t["Yuna"].Sent(0x06).Count(x => x.Substring(2, 2) is "09" or "0a");

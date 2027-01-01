@@ -27,13 +27,12 @@ namespace FFXU.Tests
         }
 
         [TearDown]
-        public void RemoveFolder() { if (Directory.Exists(_dir)) Directory.Delete(_dir, true); }
+        public void RemoveFolder() { try { MultiplayerModLoads.Unload(); } finally { if (Directory.Exists(_dir)) Directory.Delete(_dir, true); } }
 
         private Script Libraries(string main)
         {
             var host = new ModHost(new ModNetServices(), new ModState { Map = 7, Update = 1 }, id => id == Id, () => 0);
-            host.LoadAll(CopyMod(_dir, main));
-            Assert.That(host.Find(Id).Running, Is.True, host.Find(Id).Error);
+            MultiplayerModLoads.Load(host, _dir, main);
             return host.Find(Id).Script;
         }
 
@@ -524,7 +523,7 @@ namespace FFXU.Tests
             t.Until(() => t.Of(1).Count == 1, "the Start");
             double start = t.Now;
             t.Until(() => t["Yuna"].Game.Loaded, "she has loaded", 2000);
-            t.Until(() => t.Now - start > 119000, "nearly two minutes", 9000);
+            t.Until(() => t.Now - start > 119000, "nearly two minutes", 9000, 100);
             Assert.That((t["Yuna"].Game.Shared, t.Of(9).Count), Is.EqualTo((true, 0)), "she waits");
             t.Until(() => t.Of(9).Count == 1, "she asks to be let go of", 200);
             Assert.That(t.Now - start, Is.InRange(120000, 120600));
@@ -535,12 +534,12 @@ namespace FFXU.Tests
         [Test]
         public void AGoAfterNearlyTwoMinutesStillBeginsTheBattle()
         {
-            using var t = new Table_(_dir, 2, before: p => { if (p.Name == "Tidus") p.Game.LoadFrames = 7000; });
+            using var t = new Table_(_dir, 2, before: p => { if (p.Name == "Tidus") p.Game.LoadFrames = 1120; });
             t.Until(() => t.Players.All(p => p.Game.Role != null), "armed");
             t["Tidus"].Game.Encounter();
             t.Until(() => t.Of(1).Count == 1, "the Start");
             double start = t.Now;
-            t.Until(() => t.Of(3).Count == 1, "Go", 9000);
+            t.Until(() => t.Of(3).Count == 1, "Go", 9000, 100);
             Assert.That(t.Now - start, Is.InRange(110000, 114000), "as long as the longest the desktop's notes tell of");
             t.Until(() => t.Players.All(p => p.Game.Over), "it is played by both to the end");
             t.Same();
