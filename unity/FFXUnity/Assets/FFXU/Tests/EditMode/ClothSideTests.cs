@@ -576,6 +576,94 @@ namespace FFXU.Tests.EditMode
             finally { Object.DestroyImmediate(b.Root); }
         }
 
+        [TestCase(1)]
+        [TestCase(2)]
+        [TestCase(4)]
+        public void AFeatherAtTheEdgeOfABreathingArmDoesNotSnap(int speed)
+        {
+            var (b, map) = WeddingBothSprays();
+            try
+            {
+                var specs = ClothChainDriver.BuildSpecsFromRigMap(b.Driver, map, b.Rig);
+                var cloth = ClothChainDriver.Create(b.Driver, b.Rig, b.View, specs)!;
+                var arm = b.ByName[CanonicalRig.LeftUpperArm];
+                var spine = b.ByName[CanonicalRig.Spine];
+                var tips = new[] { b.ByName["sprayL1"], b.ByName["sprayR1"] };
+                var fore = b.ByName[CanonicalRig.LeftLowerArm];
+                var hand = b.ByName[CanonicalRig.LeftHand];
+                float foreR = 0.2f * Vector3.Distance(fore.position, hand.position);
+                float dt = speed / 60f, worst = 0f, back = 0f, clearance = float.PositiveInfinity;
+                var last = new Vector3[2];
+                var move = new Vector3[2];
+                for (int f = 0; f < 480; f++)
+                {
+                    float t = f * dt;
+                    spine.localRotation = Quaternion.Euler(Mathf.Sin(t * 2f), 0f, 0f);
+                    arm.localRotation = Quaternion.Euler(4f * Mathf.Sin(t * 2f), 0f, 5f * Mathf.Cos(t));
+                    cloth.Tick(null, 0, dt, 1f, f == 0, null, b.Root.transform);
+                    for (int i = 0; i < tips.Length; i++)
+                    {
+                        Vector3 delta = tips[i].position - last[i];
+                        if (f > 30)
+                        {
+                            worst = Mathf.Max(worst, (delta - move[i]).magnitude);
+                            if (Vector3.Dot(delta, move[i]) < 0f)
+                                back = Mathf.Max(back, Mathf.Min(delta.magnitude, move[i].magnitude));
+                        }
+                        last[i] = tips[i].position;
+                        move[i] = delta;
+                    }
+                    for (int k = 0; k <= 16; k++)
+                    {
+                        Vector3 q = Vector3.Lerp(tips[0].parent.position, tips[0].position, k / 16f);
+                        clearance = Mathf.Min(clearance, Vector3.Distance(q, Closest(q, fore.position, hand.position)) / foreR);
+                    }
+                }
+                TestContext.WriteLine($"x{speed} peak change {worst:F4}, reversal {back:F4}, clearance {clearance:F3}");
+                Assert.GreaterOrEqual(clearance, 0.85f, "a slow forearm must not pass through the spray");
+                Assert.Less(back, 0.012f * speed, "no full-speed there and back");
+                Assert.Less(worst, 0.04f * speed, "the tip reverses much faster than the arm");
+            }
+            finally { Object.DestroyImmediate(b.Root); }
+        }
+
+        [Test]
+        public void AFeatherReturnsAfterASlowArmSweepAndStaysQuietThroughBreaths()
+        {
+            var (b, map) = WeddingBothSprays();
+            try
+            {
+                var specs = ClothChainDriver.BuildSpecsFromRigMap(b.Driver, map, b.Rig);
+                var cloth = ClothChainDriver.Create(b.Driver, b.Rig, b.View, specs)!;
+                var arm = b.ByName[CanonicalRig.LeftUpperArm];
+                var hand = b.ByName[CanonicalRig.LeftHand];
+                var spray = b.ByName["sprayL"];
+                var tip = b.ByName["sprayL1"];
+                const float dt = 1f / 60f;
+                for (int i = 0; i <= 120; i++) cloth.Tick(null, 0, dt, 1f, i == 0, null, b.Root.transform);
+                Vector3 rest = tip.position - spray.position;
+                // Stay below the idle hand-speed limit throughout the sweep, including the return.
+                int n = Mathf.CeilToInt(Vector3.Distance(arm.position, hand.position) * 45f * Mathf.Deg2Rad / (0.9f * dt));
+                Vector3 last = tip.position;
+                float step = 0f, error = 0f;
+                for (int i = 1; i <= 2 * n + 480; i++)
+                {
+                    int after = i - 2 * n;
+                    float angle = after <= 0 ? 45f * Mathf.Min(i, -after) / n : 2f * Mathf.Sin(after * dt * 2f);
+                    arm.localRotation = Quaternion.Euler(angle, 0f, 0f);
+                    cloth.Tick(null, 0, dt, 1f, false, null, b.Root.transform);
+                    step = Mathf.Max(step, (tip.position - last).magnitude);
+                    last = tip.position;
+                    if (after > 300) error = Mathf.Max(error, Vector3.Angle(rest, tip.position - spray.position));
+                }
+                string measured = $"breathing up to {error:F2} deg off rest, largest step {step:F3}";
+                TestContext.WriteLine(measured);
+                Assert.Less(error, 8f, measured);
+                Assert.Less(step, 0.08f, measured);
+            }
+            finally { Object.DestroyImmediate(b.Root); }
+        }
+
         [Test]
         public void AnArmPressedIntoASprayNeverPushesItPastItsCone()
         {

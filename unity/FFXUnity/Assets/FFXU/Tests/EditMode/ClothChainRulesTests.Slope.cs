@@ -393,6 +393,7 @@ namespace FFXU.Tests.EditMode
             var now = SlopeTrain(0f, Facing.Downhill, 15f, 1, 0f, null, Ramps, stand: 3f, lastS: 4f);
             TestContext.WriteLine($"without the slope rules: {Describe(was)}");
             TestContext.WriteLine($"with them: {Describe(now)}");
+            Assert.Greater(now.TurnBehind, 7f, "static contact must not arrest a half-turn in front of the legs");
             Assert.AreEqual(Describe(was), Describe(now));
             Assert.AreEqual(was.Path, now.Path, "every joint is where it was, to the last bit");
         }
@@ -727,7 +728,8 @@ namespace FFXU.Tests.EditMode
                 var drv = WeddingTrainDriver(b, out _);
                 var root = b.Root.transform;
                 drv.Tick(null, 0, 1f / 60f, 1f, cut: true, null, root);
-                for (int f = 0; f < 60; f++) drv.Tick(null, 0, 1f / 60f, 1f, cut: false, null, root);
+                for (int f = 0; f < 240; f++) drv.Tick(null, 0, 1f / 60f, 1f, cut: false, null, root);
+                Assert.IsTrue(drv.SheetHeld, "measure the settled sheet's anchor checks");
                 long bytes = Allocations.LeastBytes(() =>
                 {
                     long before = AllocCounter.TotalBytes();

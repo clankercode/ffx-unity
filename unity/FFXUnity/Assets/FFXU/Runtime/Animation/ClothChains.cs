@@ -150,6 +150,8 @@ namespace FFXU.Runtime.Animation
             /// <summary>Lane B585 (owner report 0207_hiku19, the wings twitch): how far the body pushed each link's rest
             /// tip last tick (the pushed rest tip less the unpushed one).</summary>
             public readonly Vector3[] PrevRestPush;
+            public readonly float[] SprayBlocked;
+            public readonly Vector3[] SprayRest;
             // Lane B438: each link's origin at the last step, so a frame's substeps move the origin along its path.
             public readonly Vector3[] PrevOrigin;
             // Lane B438: each joint's bind-pose place in the chain root's parent space. A link's authored side of a leg,
@@ -162,6 +164,13 @@ namespace FFXU.Runtime.Animation
             public bool OnSeam;
             /// <summary>Lane B594: a panel's authored root-to-hem direction in its root's parent space (zero: none).</summary>
             public Vector3 AuthoredLean;
+            // The same line in model space, and the first grounded link and its successors' world contacts.
+            public Vector3 FloorLean;
+            public Quaternion LastFrame = Quaternion.identity;
+            public readonly Vector3[] Anchors;
+            public Vector3 HeldRoot;
+            public int FirstRest;
+
             // Lane B568 (RestFromPose): each link's posed local rotation, and the one the spring left it at last tick
             // (a bone nothing re-posed still holds that: its pose is then the last one captured).
             public readonly Quaternion[] PoseRest;
@@ -271,6 +280,8 @@ namespace FFXU.Runtime.Animation
                 FootSloped = new bool[LinkCount];
                 LieN = new Vector3[LinkCount];
                 LieW = new float[LinkCount];
+                Anchors = new Vector3[LinkCount];
+                FirstRest = LinkCount;
                 GripAt = new Vector3[LinkCount];
                 GripMove = new Vector3[LinkCount];
                 SkinR = new float[n];
@@ -286,6 +297,8 @@ namespace FFXU.Runtime.Animation
                 PrevRestVel = new Vector3[LinkCount];
                 RestPrimed = new bool[LinkCount];
                 PrevRestPush = new Vector3[LinkCount];
+                SprayBlocked = spec.BodyCollision ? new float[LinkCount] : Array.Empty<float>();
+                SprayRest = spec.BodyCollision ? new Vector3[LinkCount] : Array.Empty<Vector3>();
                 PrevOrigin = new Vector3[LinkCount];
                 PoseRest = new Quaternion[LinkCount];
                 Written = new Quaternion[LinkCount];
@@ -1250,6 +1263,7 @@ namespace FFXU.Runtime.Animation
             // Lane B585: a drawing lift still on comes off first (a pooled actor is not ticked again until it is reused)
             UnliftForDraw();
             for (int c = 0; c < _chains.Length; c++) _chains[c].Initialized = false;
+            _canRest = _held = _realFloor = _drawnPending = false;
             _gripPrimed = _liftHeld = _noted = false;
             LastMaxAngleDeg = 0f;
         }
@@ -1259,7 +1273,11 @@ namespace FFXU.Runtime.Animation
         /// ragdoll transforms are current). Zero allocations.
         /// </summary>
         public void Tick(Actor? actor, ushort slot, float dt, float alpha, bool cut,
-            Effects.ClothView? clothView, Transform? actorRoot)
+            Effects.ClothView? clothView, Transform? actorRoot) =>
+            Tick(actor, slot, dt, alpha, cut, clothView, actorRoot, Rooms3D.WalkMeshFloor.Reading, Rooms3D.DrawnFloor.Reading);
+
+        internal void Tick(Actor? actor, ushort slot, float dt, float alpha, bool cut,
+            Effects.ClothView? clothView, Transform? actorRoot, bool readingWalk, bool readingDrawn)
         {
             // Lane B585: last frame's drawing lift comes off first: nothing below reads the lifted joints
             UnliftForDraw();
@@ -1273,6 +1291,20 @@ namespace FFXU.Runtime.Animation
             if (++_floorTick == 0) _floorTick = 1;
             // Lane B514: the floor under the character's feet (the root stands on it), once a tick for every chain
             _hasFloor = _hasDrape && actorRoot != null && Rooms3D.WalkFloor.TryPlaneUnder(actorRoot.position, out _floor);
+            // Both floor readers are asynchronous. Until they publish, a train would start
+            // buried its entire free length below the feet. Do not integrate that as a fall.
+            bool secondFloor = _drawnPending && Rooms3D.WalkFloor.HasDrawn && actorRoot != null
+                && (actorRoot.position - _standAt).sqrMagnitude < 0.0001f && actorRoot.rotation == _standRotation;
+            bool firstFloor = _hasFloor && (!_realFloor || secondFloor) && !ContinueFromPose;
+            _drawnPending = readingDrawn && (!_realFloor || cut || (_drawnPending && actorRoot != null
+                && (actorRoot.position - _standAt).sqrMagnitude < 0.0001f && actorRoot.rotation == _standRotation));
+            _realFloor = _hasFloor || (_realFloor && !cut);
+            if (!_hasFloor && _seams != null && FabricSeams && actorRoot != null && !Rooms3D.WalkFloor.Off
+                && (readingWalk || readingDrawn))
+            {
+                _floor = new Plane(Vector3.up, actorRoot.position);
+                _hasFloor = true;
+            }
             // Lane B577: a ragdoll's root lies on the ground it fell on (RagdollDirector puts it at the body's floor), so
             // where no walk floor is published (a battle) that ground is the floor its cloth rests on.
             bool ragdolled = Ragdolled && RagdollAware;
@@ -1338,8 +1370,18 @@ namespace FFXU.Runtime.Animation
             // the cloth at three quarters of game time at x4/60 fps and half at x4/30 fps.
             float stepDt = Mathf.Clamp(dt, 0f, MaxStepSeconds);
             _stepDt = stepDt;
-            if (cut || !_slopedNear) _noted = false;
-            if (_hasDrape) SnapshotBody();
+            _seedSheet = _seams != null && TrackStand(actorRoot, stepDt, cut || firstFloor);
+            if (cut || _seedSheet || !_slopedNear) _noted = false;
+            if (_hasDrape)
+            {
+                SnapshotBody();
+                float reach = 2f * stepDt * (_hipsBone != null ? MeanScale(_hipsBone) : 1f);
+                _armsStill = !SprayPushOld && !_ragdollStep && _leftHand != null && _rightHand != null
+                    && !cut && stepDt > 1e-6f && (_pLHand - _lastLHand).sqrMagnitude < reach * reach
+                    && (_pRHand - _lastRHand).sqrMagnitude < reach * reach;
+                _lastLHand = _pLHand;
+                _lastRHand = _pRHand;
+            }
             LastSeamMove = 0f;
             // Lane B577: a ragdoll's body lying still (its hips and chest hardly move this step)
             _bodyStill = false;
@@ -1366,6 +1408,7 @@ namespace FFXU.Runtime.Animation
                 if (mode == ClothMode.Off)
                 {
                     st.Initialized = false;
+                    if (st.OnSeam) _held = false;
                     continue;
                 }
 
@@ -1378,7 +1421,7 @@ namespace FFXU.Runtime.Animation
                 // Physics mode (or Game mode fallback when actor has no active PS2 cloth segments):
                 if (st.Spec.RestFromPose) CapturePoseRest(st);
                 if (JumpTrace > 0f) JumpSnap(st, 1);
-                StepPhysics(st, stepDt, cut, mode == ClothMode.Game ? clothView : null, slot, alpha);
+                StepPhysics(st, stepDt, cut || (_seedSheet && st.OnSeam), mode == ClothMode.Game ? clothView : null, slot, alpha);
                 if (JumpTrace > 0f) JumpSnap(st, 2);
                 if (st.Spec.RestFromPose) MarkWritten(st);
                 RigReadAudit.NoteClothChain(gameMode: mode == ClothMode.Game && clothView != null);
@@ -1388,13 +1431,14 @@ namespace FFXU.Runtime.Animation
             // Lane B594: the panels that share skin are one sheet: before the skin and floor passes, which keep the cloth
             // out of the legs and the ground wherever the seams put it. Only this pass keeps its moves as velocity, and
             // not on a cut (the chains were just snapped).
-            if (SeamsThisTick(stepDt)) SolveFabricSeams(stepDt, keepVelocity: !cut);
+            bool seams = SeamsThisTick(stepDt) || _seedSheet;
+            if (seams) SolveFabricSeams(stepDt, keepVelocity: !cut && !_seedSheet);
             if (stepped != null && stepDt > 1e-6f && SkinLegs)
             {
                 CollideSkin();
                 // Lane B594: the skin pass turns each panel's links on their own; the sheet is joined again (positions
                 // only, as the skin pass moves them)
-                if (SeamsThisTick(stepDt)) SolveFabricSeams(stepDt, keepVelocity: false);
+                if (seams) SolveFabricSeams(stepDt, keepVelocity: false);
             }
             if (JumpTrace > 0f)
                 for (int c = 0; c < _chains.Length; c++)
@@ -1412,7 +1456,9 @@ namespace FFXU.Runtime.Animation
                 // (positions only). The seams have the last word, over the floor rest and the skin pass: their
                 // re-projection keeps every joint on the floor but not out of the legs; the census
                 // (ClothChainCensusTests) holds the leg depth.
-                if (SeamsThisTick(stepDt)) SolveFabricSeams(stepDt, keepVelocity: false);
+                if (seams && _held) HoldSheet();
+                if (seams) SolveFabricSeams(stepDt, keepVelocity: false);
+                if (seams && _canRest) CaptureSheet(_seedSheet);
                 if (_slopedNear) NoteGrip();
             }
             if (_slopeLinks == 0) _gripPrimed = _liftHeld = false;
@@ -1636,6 +1682,12 @@ namespace FFXU.Runtime.Animation
             bool asleep = !cut && st.Initialized && !spec.HairSpring && _bodyStill && st.Still >= RagdollSleepSeconds;
             float fastest = 0f, chainScale = 1f;
             Transform? rootParent = st.Transforms[0] != null ? st.Transforms[0].parent : null;
+            Quaternion frameTurn = Quaternion.identity;
+            if (spec.BodyCollision && spec.HairSpring && rootParent != null)
+            {
+                frameTurn = rootParent.rotation * Quaternion.Inverse(st.LastFrame);
+                st.LastFrame = rootParent.rotation;
+            }
             Matrix4x4 rootToWorld = rootParent != null ? rootParent.localToWorldMatrix : Matrix4x4.identity;
             for (int i = 0; i < st.LinkCount; i++)
             {
@@ -1709,6 +1761,7 @@ namespace FFXU.Runtime.Animation
                     st.PrevRest[i] = restTip;
                     st.PrevRestVel[i] = Vector3.zero;
                     st.RestPrimed[i] = false;
+                    if (spec.BodyCollision) st.SprayBlocked[i] = 0f;
                     Vector3 initTip = restTip;
                     Vector3 initDir = restDir;
                     if (ContinueFromPose && !cut && !st.Initialized)
@@ -1718,6 +1771,11 @@ namespace FFXU.Runtime.Animation
                         if (spec.HairSpring) st.Offset[i] = tip.position - restTip;
                         st.PrevOrigin[i] = origin;
                         continue;
+                    }
+                    if (st.OnSeam && _canRest && _seedSheet && spec.DrapeWithGravity)
+                    {
+                        LayPanel(st, i, origin, len, worldScale, ref initTip);
+                        initDir = (initTip - origin).normalized;
                     }
                     st.CurTip[i] = initTip;
                     st.PrevTip[i] = initTip;
@@ -1745,7 +1803,46 @@ namespace FFXU.Runtime.Animation
                         dir = dir.sqrMagnitude > 1e-10f ? dir.normalized : targetDir;
                         dir = ClampCone(targetDir, dir, spec.MaxAngleDeg);
                         resolvedTip = origin + dir * len;
-                        if (collides) CollideBody(st, i + 1, ref dir, ref resolvedTip, origin, authoredTip, targetDir, len, worldScale);
+                        // At grazing contact use the last cleared line, carried by the body,
+                        // as the side reference. The bind tip can cross the axis each breath.
+                        Vector3 side = authoredTip;
+                        bool sliding = false;
+                        if (_armsStill && spec.BodyCollision)
+                        {
+                            Vector3 was = frameTurn * (st.CurTip[i] - st.PrevOrigin[i]);
+                            side = origin + was;
+                            Vector3 change = resolvedTip - side;
+                            float limit = RestingSpraySpeed * worldScale * dt;
+                            // A returned arm can separate the carried tip from its collision-cleared
+                            // rest. Ignore a breath's brief reversal. For a sustained split slide
+                            // along the arm until the spring can pull directly towards rest again.
+                            Vector3 goal = st.SprayBlocked[i] > SprayDelay ? frameTurn * st.SprayRest[i] : restDir * len;
+                            if ((was - goal).sqrMagnitude > 0.16f * len * len
+                                && BlockingArm(side, origin + goal, worldScale, out var along))
+                            {
+                                st.SprayBlocked[i] += dt;
+                                if (st.SprayBlocked[i] > SprayDelay)
+                                {
+                                    st.SprayRest[i] = goal;
+                                    sliding = true;
+                                    change = (along * len + 0.5f * goal).normalized * len - was;
+                                    limit *= 1.5f;
+                                }
+                            }
+                            else
+                            {
+                                st.SprayBlocked[i] = 0f;
+                                if (restTip == authoredTip) side = authoredTip;
+                            }
+                            dir = (was + Vector3.ClampMagnitude(change, limit)).normalized;
+                            // As in later collision passes, let contact win. Don't snap a link
+                            // already pushed past the cone back into the arm on the next tick.
+                            float cone = sliding ? Mathf.Max(spec.MaxAngleDeg, Vector3.Angle(targetDir, was)) : spec.MaxAngleDeg;
+                            dir = ClampCone(targetDir, dir, cone);
+                            resolvedTip = origin + dir * len;
+                        }
+                        else if (spec.BodyCollision) st.SprayBlocked[i] = 0f;
+                        if (collides) CollideBody(st, i + 1, ref dir, ref resolvedTip, origin, side, targetDir, len, worldScale, sliding);
                         if (st.JumpTipCol != null)
                             st.JumpTipCol[i] = Mathf.Max(st.JumpTipCol[i], (resolvedTip - nextTip).magnitude / worldScale);
                     }
@@ -1874,6 +1971,8 @@ namespace FFXU.Runtime.Animation
                         // What the cone limit and the colliders took off becomes velocity (position-based).
                         Vector3 kept = resolvedTip - restTip;
                         st.Vel[i] += (kept - st.Offset[i]) / dt;
+                        if (_armsStill && spec.BodyCollision)
+                            st.Vel[i] = Vector3.ClampMagnitude(st.Vel[i], RestingSpraySpeed * worldScale);
                         st.Offset[i] = kept;
                     }
 
@@ -1966,7 +2065,7 @@ namespace FFXU.Runtime.Animation
         /// third of a unit for one tick and back; the spring holds its offset from that rest tip and reads its speed for
         /// inertia, so the drawn feather jumped with it and was kicked. The stepped tip still meets the body every tick.
         /// </summary>
-        private static void SmoothRestPush(ChainState st, int i, Transform? frame, Vector3 origin, Vector3 freeRest,
+        private void SmoothRestPush(ChainState st, int i, Transform? frame, Vector3 origin, Vector3 freeRest,
             ref Vector3 restDir, ref Vector3 restTip, float len, float worldScale, float dt, bool cut)
         {
             Vector3 pushW = restTip - freeRest;
@@ -1984,6 +2083,17 @@ namespace FFXU.Runtime.Animation
                 return;
             }
             Vector3 eased = EaseRestPush(prev, push, dt, RestPushSeconds);
+            // A change of the collision offset moves the spring's *equilibrium*, not its
+            // particle. Rebase the displacement and inertia history by the same amount.
+            // The actual tip still collides below, including on the first frame of contact.
+            if (st.Spec.BodyCollision && _armsStill)
+            {
+                Vector3 oldPush = frame != null ? frame.TransformVector(prev) : prev;
+                Vector3 newPush = frame != null ? frame.TransformVector(eased) : eased;
+                Vector3 change = ((freeRest + newPush - origin).normalized - (freeRest + oldPush - origin).normalized) * len;
+                st.Offset[i] -= change;
+                st.PrevRest[i] += change;
+            }
             st.PrevRestPush[i] = eased;
             if (eased == push || !IsFinite(eased)) return;
             Vector3 tip = freeRest + (frame != null ? frame.TransformVector(eased) : eased) - origin;
@@ -2091,7 +2201,10 @@ namespace FFXU.Runtime.Animation
 
         private Vector3 _bodyUp = Vector3.up, _drapeDown = Vector3.down;
         private bool _ragdollStep, _bodyStill, _hasLastBody;
-        private Vector3 _lastHips, _lastChest;
+        private Vector3 _lastHips, _lastChest, _lastLHand, _lastRHand;
+        private const float RestingSpraySpeed = 1f;
+        private const float SprayDelay = 1.5f;
+        private bool _armsStill, _seedSheet;
 
         /// <summary>Review B438: the longest step Tick takes (StateView3D passes game time below 0.25 s).</summary>
         internal const float MaxStepSeconds = 0.25f;
@@ -2380,7 +2493,7 @@ namespace FFXU.Runtime.Animation
         /// (<paramref name="authoredTip"/>) is on, then keeps the link inside its cone and at its length.
         /// </summary>
         private void CollideBody(ChainState st, int joint, ref Vector3 dir, ref Vector3 tip, Vector3 origin,
-            Vector3 authoredTip, Vector3 targetDir, float len, float worldScale)
+            Vector3 authoredTip, Vector3 targetDir, float len, float worldScale, bool sliding = false)
         {
             // Repeated (until nothing pushes): keeping the link's length after a push can carry the tip back into a capsule
             // it was just pushed out of (a feather pushed off the forearm lands on the length sphere again, partly inside;
@@ -2392,7 +2505,7 @@ namespace FFXU.Runtime.Animation
                 if (!ResolveBodyCapsules(st, joint, ref tip, origin, authoredTip, worldScale)) return;
                 Vector3 pushedDir = tip - origin;
                 if (pushedDir.sqrMagnitude <= 1e-10f) { tip = origin + dir * len; return; }
-                dir = pass == 0 ? ClampCone(targetDir, pushedDir.normalized, st.Spec.MaxAngleDeg) : pushedDir.normalized;
+                dir = pass == 0 && !sliding ? ClampCone(targetDir, pushedDir.normalized, st.Spec.MaxAngleDeg) : pushedDir.normalized;
                 tip = origin + dir * len;
             }
         }
@@ -2607,11 +2720,37 @@ namespace FFXU.Runtime.Animation
         /// <summary>Lane B577: links kept clear of the arm along their length (off only in tests that show the old rule).</summary>
         internal static bool ArmLinkClear = true;
 
+        // Only detour if the tip and its rest are on opposite sides of a nearby arm.
+        // Moving along the arm frees the tip to turn at fixed length without crossing it.
+        private bool BlockingArm(Vector3 tip, Vector3 rest, float scale, out Vector3 along)
+        {
+            along = Vector3.zero;
+            return (_leftArmBone != null && _leftLowerArm != null && Across(_pLArm, _pLFore, _pLHand, out along))
+                || (_rightArmBone != null && _rightLowerArm != null && Across(_pRArm, _pRFore, _pRHand, out along));
+
+            bool Across(Vector3 upper, Vector3 lower, Vector3 hand, out Vector3 direction)
+            {
+                direction = (upper - lower).normalized;
+                if (Opposite(upper, lower, UpperArmRadius((upper - lower).magnitude, scale))) return true;
+                direction = (lower - hand).normalized;
+                return Opposite(lower, hand, ForearmRadius((lower - hand).magnitude, scale));
+            }
+
+            bool Opposite(Vector3 a, Vector3 b, float radius)
+            {
+                Vector3 d = tip - ClosestOnSegment(tip, a, b);
+                return d.sqrMagnitude < 4f * radius * radius && Vector3.Dot(d, rest - ClosestOnSegment(rest, a, b)) < 0f;
+            }
+        }
+
+        private static float UpperArmRadius(float length, float scale) => Mathf.Clamp(length * 0.22f, 0.05f * scale, 0.9f * scale);
+        private static float ForearmRadius(float length, float scale) => Mathf.Clamp(length * 0.20f, 0.04f * scale, 0.8f * scale);
+
         private static bool PushOutArm(ref Vector3 tip, Vector3 origin, Vector3 authoredTip, Vector3 upper, Vector3 lower,
             Vector3 hand, float worldScale)
         {
             float upperLen = Vector3.Distance(upper, lower);
-            float upperR = Mathf.Clamp(upperLen * 0.22f, 0.05f * worldScale, 0.9f * worldScale);
+            float upperR = UpperArmRadius(upperLen, worldScale);
             bool pushed = PushOutCapsule(ref tip, origin, authoredTip, upper, lower, upperR);
             // Lane B577 (owner report bvyt09: the wedding feathers "clip through her arms when she runs"): the whole link
             // stays clear of the arm, as it does of the shin (B469). Only the tip was tested, so a feather whose root and
@@ -2620,7 +2759,7 @@ namespace FFXU.Runtime.Animation
             float foreLen = Vector3.Distance(lower, hand);
             if (foreLen > 1e-4f)
             {
-                float foreR = Mathf.Clamp(foreLen * 0.20f, 0.04f * worldScale, 0.8f * worldScale);
+                float foreR = ForearmRadius(foreLen, worldScale);
                 pushed |= PushOutCapsule(ref tip, origin, authoredTip, lower, hand, foreR);
                 if (ArmLinkClear) pushed |= PushLinkClearOfLimb(ref tip, origin, lower, hand, foreR);
             }
