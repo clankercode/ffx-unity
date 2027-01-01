@@ -282,6 +282,8 @@ def run(manifest_path, arguments):
         if result != 0:
             status = result
             selector = target_selector(test)
+            if result != 101:  # what a test program with failed tests exits with: this one crashed or was ended
+                print(f"error: test program ended with exit status {result}: `{selector}`", file=sys.stderr)
             print(f"error: test failed, to rerun pass `{selector}`", file=sys.stderr, flush=True)
             if failures_path:
                 with open(failures_path, "a", encoding="utf-8") as failures:

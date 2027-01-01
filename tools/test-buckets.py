@@ -16,13 +16,18 @@ What a bucket depends on:
   core         the whole Unity project, the plug-in, and the repository files its tests name (docs, native sources)
   multiplayer, cloth
                the folders listed in GLOBS, the bucket's tests, the test helpers they use, and every source file that
-               declares a type those tests name. Not followed further: a file that is only reached through another
-               runtime file is not an input (following everything reaches most of the project, and nothing would
-               ever be reused). tools/release.sh --full runs every bucket whatever the stamps say.
-  native       the crates' sources, Cargo files, headers, the carried patches, the ffx-rust pin and the build tools;
-               a tests/NAME.rs bucket leaves out the other tests/ files and the crate's own #[cfg(test)] modules
+               declares a type those tests name; for multiplayer also every file that declares a type those files name
+               (STEPS says why they differ). Not followed further: a file that is only reached through more runtime
+               files is not an input (following everything reaches most of the project, and nothing would ever be
+               reused). tools/release.sh --full runs every bucket whatever the stamps say.
+  every EditMode bucket
+               which of the environment variables that its tests need are set (FFX_GAME_DIR, ...): without them tests
+               skip themselves, and such a run proves nothing for one that has them
+  native       the crates' sources, Cargo files, the pinned toolchain, headers, the carried patches, the ffx-rust pin and
+               the build tools; a tests/NAME.rs bucket leaves out the other tests/ files and the crate's own #[cfg(test)]
+               modules
 
-Commands (--root DIR, --proven DIR, and for the Unity project --project head|tree, --above head|tree):
+Commands (--root DIR, --proven DIR, and for the Unity project --project head|tree, --above head|tree, --remote):
   list SUITE                       the buckets, in the order a release runs them
   filter BUCKET[,BUCKET]           the Unity filter that runs exactly these buckets (empty: everything)
   inputs SUITE BUCKET              the input files of a bucket
@@ -30,6 +35,8 @@ Commands (--root DIR, --proven DIR, and for the Unity project --project head|tre
   status SUITE                     "BUCKET proven|run TEXT" lines
   begin-editmode --filter F        keys of the buckets a run with this filter covers whole (nothing: none)
   prove-editmode --filter F --results XML --before KEYS
+  judge XML                        exit 1 when a complete results file says that a test or a suite failed
+  failed-tests XML                 the failed tests that may be run again alone; none when a suite failed by itself
   prove-native --before KEYS [--manifest JSON --failures FILE] [--doc] [--clippy]
   plugin-key | prove-plugin --before KEY --plugin FILE | plugin-current
   native-args BUCKET...            the tools/native.sh test argument lines that run these buckets
@@ -52,7 +59,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-VERSION = "1"  # part of every key: raise it when the meaning of a key changes
+VERSION = "2"  # part of every key: raise it when the meaning of a key changes
 PROJECT = "unity/FFXUnity/"
 ASSETS = PROJECT + "Assets/"
 FFXU = ASSETS + "FFXU/"
@@ -79,11 +86,21 @@ GLOBS = {
         FFXU + "Runtime/Shaders/Resources/ClassicCloth*", TESTS + "Cloth*"),
 }
 USES_PLUGIN = ("core", "multiplayer")
+# How many steps the types are followed from a named bucket's tests. 1: the files that declare a type the tests name.
+# 2: also the files that declare a type those files, or the bucket's folders in GLOBS, name. The two differ on purpose
+# (review R1, M3, over the releases since 298): multiplayer's folders change in nearly every release, so the wider key
+# costs it no reuse, and what Runtime/Modding/ calls directly (GameHost, Paths, NativeMethods...) makes it run again.
+# For cloth the second step takes in about 420 files in place of 130, and its stamp would have served 7 of 40 releases, not 21.
+STEPS = {"multiplayer": 2, "cloth": 1}
+# The variables that tests look for, by their names in the test sources: a new one counts without being listed here.
+# Strings that only look like one (shader keywords) are never set. WAYLAND_DISPLAY is left out: tools/unity.sh drops it
+# where there is no DISPLAY.
+VARIABLE = re.compile(r'"(FFXU?_[A-Z0-9_]+|DISPLAY)"')
 
 CORE_CRATE = "ffx-unity-core"
 CRATES = (CORE_CRATE, "ffx-import", "ffx-state-cs")  # tools/native.sh's default_crates
-NATIVE_COMMON = ("native/Cargo.toml", "native/Cargo.lock", "native/test_runner.py", "native/include/*",
-                 "docs/upstream/carried-patches.txt", "docs/upstream/*.patch", "tools/native.sh",
+NATIVE_COMMON = ("native/Cargo.toml", "native/Cargo.lock", "native/rust-toolchain.toml", "native/test_runner.py",
+                 "native/include/*", "docs/upstream/carried-patches.txt", "docs/upstream/*.patch", "tools/native.sh",
                  "tools/ffx-rust-source.sh") + tuple(f"native/{c}/*" for c in CRATES)
 PIN = "upstream/ffx-rust"
 
@@ -242,8 +259,9 @@ def bucket_of(full_name: str) -> list[str]:
 
 
 class EditMode:
-    def __init__(self, root: Path, proven: Path | None, project: str, above: str, plugin: str | None = None):
-        self.root, self.proven, self.plugin = root, proven, plugin
+    def __init__(self, root: Path, proven: Path | None, project: str, above: str, plugin: str | None = None,
+                 remote: bool = False):
+        self.root, self.proven, self.plugin, self.remote = root, proven, plugin, remote
         self.files = Contents(root, project, (PROJECT,))
         self.above_where, self._above = above, None
         checker = load("check_test_filter", HERE / "check-test-filter.py")
@@ -288,11 +306,36 @@ class EditMode:
                 seen.add(other)
                 if other.startswith(TESTS) and bucket_of_file(self, other) in (None, bucket):
                     todo.append(other)  # a helper of the tests: what it names is used too
+        for _ in range(1, STEPS[bucket]):
+            for name in [n for n in names | seen if n in self._sources.words]:
+                named = self._sources.named_by(name)
+                # the game's code can't use a type of the test assembly: there it is only the same word
+                seen |= named if name.startswith(TESTS) else {n for n in named if not n.startswith(TESTS)}
         helpers = [n for n in seen if n.startswith(TESTS)]
         return {**{n: self.files.ids[n] for n in names | seen}, **self.above_files(helpers)}
 
+    def environment(self, bucket: str) -> list[str]:
+        """The variables that this bucket's tests look for and that are set here: without them tests skip themselves."""
+        if self.remote:
+            return ["of another host"]  # it is given none of this machine's, and what it has itself isn't known here
+        ours = {f for full in self.in_bucket(bucket) for f in self.class_files[full]}
+        helpers = set(self.test_files) - set().union(*self.class_files.values())
+        names = {"FFX_GAME_DIR"}  # the runtime looks for the game itself, so a test need not name it
+        for text in self.files.texts(sorted(ours | helpers)).values():
+            names |= set(VARIABLE.findall(text))
+        found = []
+        for name in sorted(names):
+            value = os.environ.get(name, "")
+            if name == "FFX_GAME_DIR":  # the files that tools/find-game.sh asks for
+                there = all(os.path.isfile(os.path.join(value, f)) for f in ("FFX.exe", "data/FFX_Data.vbf"))
+            else:
+                there = not value.startswith("/") or os.path.exists(value)
+            if value:
+                found.append(name if there else name + " (nothing there)")
+        return found
+
     def key(self, bucket: str) -> str:
-        extra = ["filter " + bucket_filter([bucket])]
+        extra = ["filter " + bucket_filter([bucket]), *("variable " + v for v in self.environment(bucket))]
         if bucket in USES_PLUGIN:
             extra.append("plugin " + (self.plugin or plugin_identity(self.root / PLUGIN, self.proven)))
         return digest("editmode " + bucket, self.inputs(bucket), extra)
@@ -449,6 +492,46 @@ def pairs(text: str) -> dict[str, str]:
     return dict(line.split() for line in text.splitlines() if line.strip())
 
 
+def is_failed(element: ET.Element) -> bool:
+    return (element.get("result") or "").startswith("Failed")  # "Failed(Child)" on a run
+
+
+def run_failed(run: ET.Element) -> bool:
+    """Whether a run failed. Its `failed` count is of test cases only: a fixture's OneTimeTearDown that fails
+    (RealDataIsolation: the run changed the real data folder) fails its suite and the run and leaves the count at 0.
+    `Passed` is not asked for: a green run with ignored tests says `Skipped:Ignored`."""
+    return run.get("failed") != "0" or is_failed(run) or any(is_failed(s) for s in run.iter("test-suite"))
+
+
+def failed_by_themselves(run: ET.Element) -> list[ET.Element]:
+    """Suites whose failure is no test's: in their clean-up, or with no failed test in them to run again. A run that says
+    Failed with nothing failed in it counts too."""
+    if run_failed(run) and not any(is_failed(e) for e in run.iter() if e is not run):
+        return [run]
+    return [s for s in run.iter("test-suite")
+            if is_failed(s) and (s.get("site") == "TearDown" or not any(is_failed(c) for c in s.iter("test-case")))]
+
+
+def say_failed_by_themselves(run: ET.Element) -> bool:
+    found = failed_by_themselves(run)
+    # the suites around one only pass its failure on (site Child)
+    for suite in [s for s in found if s.get("site") != "Child"] or found[:1]:
+        lines = (suite.findtext("failure/message") or "no message").strip().splitlines()
+        said = next((line for line in lines if line.startswith("TearDown")), lines[0])
+        print(f"FAIL: {suite.get('fullname') or 'the run'} failed by itself, not one of its tests: {said.strip()[:300]}",
+              file=sys.stderr)
+    return bool(found)
+
+
+def read_results(path: str) -> ET.Element | None:
+    try:
+        run = ET.parse(path).getroot()
+    except (OSError, ET.ParseError) as error:
+        print(f"the results can't be read ({error}): {path}", file=sys.stderr)
+        return None
+    return run if run.tag == "test-run" else None
+
+
 def prove_editmode(args) -> int:
     before = pairs(args.before)
     if not before:
@@ -460,10 +543,11 @@ def prove_editmode(args) -> int:
         return 0
     counts = {k: int(run.get(k) or 0) for k in ("total", "passed", "failed", "inconclusive", "skipped")}
     bad = [c.get("fullname") for c in run.iter("test-case") if c.get("result") not in ("Passed", "Skipped")]
-    if run.tag != "test-run" or counts["total"] == 0 or counts["failed"] or counts["inconclusive"] or bad:
-        print(f"EditMode: no stamp: {counts['failed']} failed, {counts['inconclusive']} inconclusive of {counts['total']}")
+    if run.tag != "test-run" or counts["total"] == 0 or counts["inconclusive"] or bad or run_failed(run):
+        print(f"EditMode: no stamp: {counts['failed']} failed, {counts['inconclusive']} inconclusive of {counts['total']}, "
+              f"the run's result is {run.get('result')}")
         return 0
-    mode = EditMode(args.root, args.proven, args.project, args.above)
+    mode = EditMode(args.root, args.proven, args.project, args.above, remote=args.remote)
     covered = mode.covered(args.filter)
     for bucket, key in before.items():
         gone = mode.missing(bucket, run)
@@ -538,7 +622,7 @@ def native_args(native: Native, wanted: list[str]) -> list[str]:
 def suite(args):
     if args.suite == "editmode":
         plugin = "sources " + Native(args.root, args.project).key("plugin") if args.plugin_as_built else None
-        return EditMode(args.root, args.proven, args.project, args.above, plugin), list(EDITMODE)
+        return EditMode(args.root, args.proven, args.project, args.above, plugin, args.remote), list(EDITMODE)
     native = Native(args.root, args.project)
     return native, native.buckets()
 
@@ -551,6 +635,8 @@ def main(argv=None) -> int:
     parser.add_argument("--above", choices=("head", "tree"), default="tree", help="contents of the files above the project")
     parser.add_argument("--plugin-as-built", action="store_true",
                         help="EditMode keys with the plug-in that these sources build, whatever is installed now")
+    parser.add_argument("--remote", action="store_true",
+                        help="the EditMode tests run on another host (FFXU_UNITY_HOST), without this machine's variables")
     commands = parser.add_subparsers(dest="command", required=True)
     for name in ("list", "keys", "status", "inputs"):
         sub = commands.add_parser(name)
@@ -562,6 +648,8 @@ def main(argv=None) -> int:
     sub = commands.add_parser("prove-editmode")
     for option in ("--filter", "--results", "--before"):
         sub.add_argument(option, default="")
+    for name in ("judge", "failed-tests"):
+        commands.add_parser(name).add_argument("results")
     sub = commands.add_parser("prove-native")
     for option in ("--before", "--manifest", "--failures"):
         sub.add_argument(option, default="")
@@ -601,9 +689,21 @@ def main(argv=None) -> int:
                 if stamp.is_file():
                     print(name, "proven", "passed on these contents: " + " ".join(stamp.read_text().split()[:2]))
                 else:
-                    print(name, "run", "no passing run on these contents")
+                    having = mode.environment(name) if args.suite == "editmode" else []
+                    print(name, "run", "no passing run on these contents" + (" with " + ", ".join(having) if having else ""))
+    elif args.command == "judge":
+        run = read_results(args.results)
+        if run is None or run_failed(run):
+            if run is not None:
+                say_failed_by_themselves(run)
+            return 1
+    elif args.command == "failed-tests":
+        run = read_results(args.results)
+        if run is None or say_failed_by_themselves(run):
+            return 1
+        print("\n".join(c.get("fullname") for c in run.iter("test-case") if is_failed(c)))
     elif args.command == "begin-editmode":
-        mode = EditMode(args.root, args.proven, args.project, args.above)
+        mode = EditMode(args.root, args.proven, args.project, args.above, remote=args.remote)
         for name in mode.covered(args.filter):
             print(name, mode.key(name))
     elif args.command == "prove-editmode":

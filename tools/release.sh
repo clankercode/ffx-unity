@@ -67,7 +67,7 @@ log=$scratch/release-$n.log
 keep=$scratch/release-$n                      # each smoke check's output and player log
 player=$root/.build/release-$n
 box=${FFXU_RELEASE_BOX_DIR:-/data/shared/ffxu-runs/release-$n}
-progress=${FFXU_PROGRESS_ROOT:-/data/progress/ffxu}
+progress=$(realpath -m -- "${FFXU_PROGRESS_ROOT:-/data/progress/ffxu}")   # /proc names resolved paths, and find follows no link
 dest=$progress/$n-$slug
 
 # Published builds are PROGRESS/NNN-SLUG and nothing else: an early copy (preview-NNN-SLUG) sorts after them and has an
@@ -78,10 +78,11 @@ newest_published() {   # <f|d> <name>: that file or folder in the newest numbere
 }
 launcher() { if [[ -n ${FFXU_RELEASE_FFX_SH:-} ]]; then printf '%s\n' "$FFXU_RELEASE_FFX_SH"; else newest_published f ffx.sh; fi; }
 in_use() {   # <folder>: whether a running process has its program or its working folder in it
-    local at
+    local at dir
+    dir=$(realpath -m -- "$1") || return 0   # not to be resolved: leave it alone
     # one find for all of them: a readlink each took 14 s here, and one readlink for all stops at the first it can't read
     while IFS= read -r at; do
-        if [[ $at == "$1" || $at == "$1"/* ]]; then return 0; fi
+        if [[ $at == "$dir" || $at == "$dir"/* ]]; then return 0; fi
     done < <(find /proc/[0-9]*/exe /proc/[0-9]*/cwd -maxdepth 0 -printf '%l\n' 2>/dev/null || true)
     return 1
 }
@@ -328,7 +329,11 @@ if [[ -n ${FFXU_RELEASE_SKIP:-} ]]; then
 fi
 
 # What is proven already, by content (tools/test-buckets.py): a bucket that passed on HEAD's contents is not run again.
-buckets() { python3 -I tools/test-buckets.py --proven "$proven" --project head --above head --plugin-as-built "$@"; }
+buckets_where=()   # an editor on another host is given none of this machine's variables (FFX_GAME_DIR): keys of its own
+if [[ -n ${FFXU_UNITY_HOST:-} ]]; then buckets_where=(--remote); fi
+buckets() {
+    python3 -I tools/test-buckets.py --proven "$proven" --project head --above head --plugin-as-built "${buckets_where[@]}" "$@"
+}
 native_run=() editmode_run=() plan=()
 read_plan() {   # <suite>: fills ${suite}_run and adds to the plan's lines
     local out name state text
@@ -475,9 +480,27 @@ flake() {   # <which run> <test names...>
     done
     step "$which: rerun passed; flake logged in $keep/flakes.txt"
 }
+# What failed in a native test run's output: "test NAME" for each failed test, "whole WHAT" for each failure that no test
+# accounts for (a program that crashed or named none, the doc tests). With --no-fail-fast the other programs run on, so the
+# names that one program gives say nothing about another.
+native_failures() {   # <output>
+    awk '{ gsub(/\033\[[0-9;]*[A-Za-z]/, "") }
+        /^ +(Running|Doc-tests) / { listing = named = 0 }
+        /^failures:$/ { listing = 1; next }
+        /^test result:/ { listing = 0 }
+        listing && /^    [A-Za-z_][A-Za-z0-9_:]*$/ { print "test", $1; named++ }
+        /^error: test program ended with exit status / { sub(/^error: test program /, ""); print "whole", $0; said++; named++ }
+        /^error: test failed, to rerun pass / {
+            said++
+            if (!named) { sub(/^error: test failed, to rerun pass /, ""); print "whole", $0 }
+            listing = named = 0
+        }
+        /^error: (doctest failed|the doc tests failed)/ { print "whole the doc tests"; said++ }
+        END { if (!said) print "whole a run that names no failed program" }' "$1" | sort -u
+}
 native_tests() {   # <buckets...>
-    local out line name
-    local -a lines args failed
+    local out line name what
+    local -a lines args failed whole
     mapfile -t lines < <(buckets native-args "$@")
     (( ${#lines[@]} > 0 )) || fail "native test (no arguments for $*)"
     for line in "${lines[@]}"; do
@@ -488,11 +511,14 @@ native_tests() {   # <buckets...>
             continue
         fi
         cat "$out" >> "$log"
-        mapfile -t failed < <(awk '/^failures:$/ {f=1; next} f && /^    [A-Za-z_][A-Za-z0-9_:]*$/ {print $1}
-            /^test result:/ {f=0}' "$out" | sort -u)
-        # a program that was ended (out of memory, a crash) names no failed test of its own: that is never a flake
-        if grep -qE '^FAIL: (native-test reached its memory limit|the kernel ended)' "$out"; then failed=(); fi
+        failed=() whole=()
+        while read -r what name; do
+            if [[ $what == test ]]; then failed+=("$name"); else whole+=("$name"); fi
+        done < <(native_failures "$out")
+        if grep -qE '^FAIL: (native-test reached its memory limit|the kernel ended)' "$out"; then whole+=("out of memory"); fi
         rm -f -- "$out"
+        # none of these is ever a flake: there is no test to run again alone
+        (( ${#whole[@]} == 0 )) || fail "native test (no failed test accounts for: $(printf '%s; ' "${whole[@]}" | sed 's/; $//'))"
         (( ${#failed[@]} >= 1 && ${#failed[@]} <= 5 )) || fail native test
         step "native test: ${#failed[@]} failed (${failed[*]}); rerunning each alone once"
         for name in "${failed[@]}"; do
@@ -502,23 +528,18 @@ native_tests() {   # <buckets...>
     done
 }
 editmode_tests() {   # <bucket>: an editor of its own, so its memory is given back before the next bucket
-    local filter xml
-    local -a failed
+    local filter xml names rc=0
+    local -a failed=()
     filter=$(buckets filter "$1")
-    if tools/unity.sh test EditMode "$filter" >> "$log" 2>&1; then return 0; fi
+    tools/unity.sh test EditMode "$filter" >> "$log" 2>&1 || rc=$?
+    if (( rc == 0 )); then return 0; fi
+    (( rc != 137 )) || fail "unity EditMode $1 (cut into from outside: out of memory?)"
     xml=$(grep -a -oE 'EditMode results: [^ ]+\.xml' "$log" | tail -1 | cut -d' ' -f3)
     [[ -n $xml && -f $xml ]] || fail "unity EditMode $1"
-    mapfile -t failed < <(python3 -I - "$xml" <<'PY'
-import sys, xml.etree.ElementTree as ET
-try:
-    cases = list(ET.parse(sys.argv[1]).iter("test-case"))
-except ET.ParseError:
-    sys.exit()  # the editor died: nothing to rerun
-for c in cases:
-    if c.get("result") == "Failed":
-        print(c.get("fullname"))
-PY
-    )
+    # a fixture that failed by itself (the run changed the real data folder) has no test to run again: never a flake
+    names=$(buckets failed-tests "$xml" 2>> "$log") \
+        || fail "unity EditMode $1 ($(tail -n 1 "$log" | sed 's/^FAIL: //' | cut -c1-400))"
+    if [[ -n $names ]]; then mapfile -t failed <<< "$names"; fi
     (( ${#failed[@]} >= 1 && ${#failed[@]} <= 5 )) || fail "unity EditMode $1"
     filter=$(printf '%s\n' "${failed[@]}" | sed 's/[][\.*^$()+?{}|]/\\&/g; s/^/^/; s/$/$/' | paste -sd'|')
     step "EditMode $1: ${#failed[@]} failed (${failed[*]}); rerunning only those once"

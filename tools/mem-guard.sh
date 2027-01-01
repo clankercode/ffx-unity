@@ -2,12 +2,12 @@
 # Memory protection for the heavy jobs (docs/dev-tools.md, "Memory limits"). tools/unity.sh, tools/native.sh and
 # tools/release.sh source it ($root is the checkout):
 #
-#   mem_wait LABEL           wait until the machine has FFXU_MIN_AVAIL_MB (default 6144) of MemAvailable, and until the
+#   mem_wait LABEL           wait until the machine has FFXU_MIN_AVAIL_MB (default 8192) of MemAvailable, and until the
 #                            job another script started last has had FFXU_MEM_STAGGER seconds (default 30) to take its
 #                            memory: two slots that look at the same moment would both count the same free memory
 #   mem_capped KIND CMD...   mem_wait, then CMD through tools/capped.sh in a scope of its own with a hard limit
 #
-# KIND and its limit:  unity-test   FFXU_UNITY_TEST_MEM_MAX    8G     unity-build   FFXU_UNITY_BUILD_MEM_MAX   10G
+# KIND and its limit:  unity-test   FFXU_UNITY_TEST_MEM_MAX    10G    unity-build   FFXU_UNITY_BUILD_MEM_MAX   12G
 #                      native-test  FFXU_NATIVE_TEST_MEM_MAX   8G     native-build  FFXU_NATIVE_BUILD_MEM_MAX  10G
 # `infinity` takes a limit away (the shared slice's 18 GB stays). FFXU_MEM_SWAP_MAX (1G) is the scope's swap; the slice
 # allows none, so it only counts if the slice does. FFXU_MEM_HIGH is MemoryHigh, by default the same as the limit: with
@@ -16,6 +16,8 @@
 #
 # At the limit the kernel ends the run's largest process (the editor, a test program) and nothing else
 # (OOMPolicy=continue): Unity.Licensing.Client, which the first editor starts and every other editor uses, lives on.
+# Such a run exits 137 whatever the command itself said, and the file that FFXU_MEM_OOM_FILE names is made: a run that
+# the kernel cut into is no pass, however complete what it wrote looks.
 # Without a systemd user session the command runs without the cap, and says so.
 
 mem_available_mb() { awk '/^MemAvailable:/ { print int($2 / 1024); exit }' "${FFXU_MEMINFO:-/proc/meminfo}" 2>/dev/null; }
@@ -40,7 +42,7 @@ _mem_admit() {   # <seconds>: 0 when this script may start now
 }
 
 mem_wait() {   # <label>
-    local need=${FFXU_MIN_AVAIL_MB:-6144} poll=${FFXU_MEM_POLL:-5} stagger=${FFXU_MEM_STAGGER:-30} have waited=0 why
+    local need=${FFXU_MIN_AVAIL_MB:-8192} poll=${FFXU_MEM_POLL:-5} stagger=${FFXU_MEM_STAGGER:-30} have waited=0 why
     [[ $need != 0 ]] || return 0
     [[ $need =~ ^[0-9]+$ ]] || { printf 'FFXU_MIN_AVAIL_MB: a whole number of MB (0 = no check); got %q\n' "$need" >&2; return 2; }
     while :; do
@@ -78,8 +80,8 @@ mem_capped() {   # <kind> <command...>
     local kind=$1 max high swap=${FFXU_MEM_SWAP_MAX:-1G} name value unit=ffxu-$1-$$-$RANDOM
     shift
     case $kind in
-        unity-test) max=${FFXU_UNITY_TEST_MEM_MAX:-8G} ;;
-        unity-build) max=${FFXU_UNITY_BUILD_MEM_MAX:-10G} ;;
+        unity-test) max=${FFXU_UNITY_TEST_MEM_MAX:-10G} ;;
+        unity-build) max=${FFXU_UNITY_BUILD_MEM_MAX:-12G} ;;
         native-test) max=${FFXU_NATIVE_TEST_MEM_MAX:-8G} ;;
         native-build) max=${FFXU_NATIVE_BUILD_MEM_MAX:-10G} ;;
         *) printf 'mem_capped: unknown kind %s\n' "$kind" >&2; return 2 ;;
@@ -100,6 +102,18 @@ mem_capped() {   # <kind> <command...>
     "$root/tools/capped.sh" systemd-run --user --scope -q --collect --unit="$unit" --slice=ffxu.slice \
         -p "CPUQuota=${FFXU_CPU_QUOTA:-300%}" -p "MemoryHigh=$high" -p "MemoryMax=$max" -p "MemorySwapMax=$swap" \
         -p OOMPolicy=continue "$root/tools/mem-guard.sh" inside "$kind" "$max" "$unit" nice -n 15 "$@"
+}
+
+# Whether the kernel ended a process in the scope of one of these processes (only scopes that mem_capped made count).
+mem_oom_killed() {   # <pid...>
+    local pid group killed
+    for pid in "$@"; do
+        group=$(sed -n 's/^0:://p' "/proc/$pid/cgroup" 2>/dev/null || true)
+        [[ ${group##*/} == ffxu-*.scope ]] || continue
+        killed=$(awk '$1 == "oom_kill" { print $2 }' "/sys/fs/cgroup$group/memory.events" 2>/dev/null || true)
+        if (( ${killed:-0} > 0 )); then return 0; fi
+    done
+    return 1
 }
 
 # Inside the scope: run the command, then say what it used and whether the limit ended any of it.
@@ -125,7 +139,8 @@ if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
             printf 'FAIL: the kernel ended %s processes of %s, which was under its own memory limit (%s): all FFXU jobs together reached the 18 GB of ffxu.slice, or the machine ran out\n' \
                 "$killed" "$kind" "$max" >&2
         fi
-        (( status != 0 )) || status=137
+        status=137
+        if [[ -n ${FFXU_MEM_OOM_FILE:-} ]]; then : > "$FFXU_MEM_OOM_FILE"; fi
     fi
     exit "$status"
 fi

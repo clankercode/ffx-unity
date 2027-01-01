@@ -36,11 +36,12 @@ editor() {
 # in between leaves no stamp. A problem here is said and costs the stamp, never the run.
 editmode_before=""
 editmode_buckets() {   # <command> <its arguments...>
-    local project_is=tree above_is=tree
+    local project_is=tree above_is=tree where=()
     if [[ ${FFXU_UNITY_SOURCE:-tree} == head ]]; then project_is=head; fi
     # a remote run sends the files above the project from HEAD too; here they are the checkout's own
-    if [[ -n $remote_host ]]; then above_is=$project_is; fi
-    python3 -I "$root/tools/test-buckets.py" --root "$root" --proven "$proven" --project "$project_is" --above "$above_is" "$@"
+    if [[ -n $remote_host ]]; then above_is=$project_is where=(--remote); fi
+    python3 -I "$root/tools/test-buckets.py" --root "$root" --proven "$proven" --project "$project_is" --above "$above_is" \
+        "${where[@]}" "$@"
 }
 editmode_begin() {   # <mode> <filter>
     editmode_before=""
@@ -1307,7 +1308,7 @@ try_scripts_only_build() {
 
 main() {
     local cmd=${1:-} mode filter_args results watchdog status pre_csproj_inputs="" pre_editor_inputs=""
-    local build_mode pre_player_full pre_player_scripts rdir rresults
+    local build_mode pre_player_full pre_player_scripts rdir rresults editor_status cut
     local check_mode=${FFXU_UNITY_CHECK_MODE:-auto}
     [[ $check_mode =~ ^(auto|quick|editor)$ ]] || { printf 'FFXU_UNITY_CHECK_MODE: auto, quick or editor\n' >&2; exit 2; }
     mkdir -p "$scratch" "$shared/.scratch"
@@ -1586,6 +1587,9 @@ main() {
                         if [[ $still -ge $grace ]]; then
                             printf 'tools/unity.sh: the editor wrote %s but has not exited after %ss; ending it (PID %s)\n' \
                                 "$results" "$grace" "$pids" >&2
+                            : > "$results.hung"   # from here on the editor's exit status says nothing about the run
+                            # mem-guard.sh is ended with it, and can't say this any more
+                            if mem_oom_killed $pids; then : > "$results.oom"; fi
                             kill $pids 2>/dev/null || true; pause
                             pids=$(ours)
                             [[ -n $pids ]] && kill -9 $pids 2>/dev/null || true
@@ -1613,17 +1617,26 @@ main() {
                 remote_fetch_results "$remote_host" "$rdir" "$results"
                 remote_cleanup_head
             else
-                editor test "$project" --mode "$mode" "${filter_args[@]}" --output "$results" -- -nographics "${jobs_args[@]}" \
+                FFXU_MEM_OOM_FILE="$results.oom" \
+                    editor test "$project" --mode "$mode" "${filter_args[@]}" --output "$results" -- -nographics "${jobs_args[@]}" \
                     || status=$?
             fi
             if [[ -n $watchdog ]]; then
                 kill "$watchdog" 2>/dev/null || true
                 wait "$watchdog" 2>/dev/null || true
             fi
-            # A finished run whose editor had to be ended still has its results: judge by the file.
-            if [[ $status -ne 0 ]] && grep -q '</test-run>' -- "$results" 2>/dev/null; then
-                failed=$(grep -o '<test-run [^>]*' -- "$results" | grep -o 'failed="[0-9]*"' | grep -o '[0-9]*' || echo 1)
-                if [[ ${failed:-1} == 0 ]]; then status=0; fi
+            # Did the kernel (out of memory) or somebody else cut into the run? tools/mem-guard.sh leaves a file when it
+            # saw that; where it can't see (no scope, a remote host) it is an exit 137 that the watchdog didn't cause.
+            cut=0 editor_status=1
+            if [[ -e $results.oom || ( $status == 137 && ! -e $results.hung ) ]]; then cut=1; fi
+            rm -f -- "$results.oom" "$results.hung"
+            if (( cut )); then
+                status=137
+                printf 'FAIL: %s was cut into from outside (exit 137: out of memory, or ended by hand): its results do not count\n' "$what" >&2
+                results_verdict "$results" "$what" "$verdict_log" || true
+            # A finished run whose editor had to be ended still has its results: judge by the file (below).
+            elif [[ $status -ne 0 ]] && grep -q '</test-run>' -- "$results" 2>/dev/null; then
+                editor_status=$status status=0
             elif [[ $status -ne 0 ]]; then
                 # No complete results and the editor's own end: one FAIL line says so whatever its status (review of
                 # B566: a compile error came home as its status alone). A crash keeps its own line, and a run that
@@ -1639,6 +1652,9 @@ main() {
                 # The editor said all is well: its results XML must say so too. One that is missing, 0 bytes or
                 # unfinished is no pass (lane B566: a crashed editor came home as exit 0 with nothing to judge).
                 results_verdict "$results" "$what" "$verdict_log" || exit 1
+                # And neither a test nor a suite in it failed. Not by the `failed` count alone: that is of tests, and a
+                # fixture whose OneTimeTearDown fails (RealDataIsolation) leaves it at 0.
+                python3 -I "$root/tools/test-buckets.py" judge "$results" || status=$editor_status
             fi
             if [[ $status == 0 ]]; then editmode_prove "$filter" "$results"; fi
             if (( status == 0 )); then stamp_project_files "$pre_editor_inputs"; fi

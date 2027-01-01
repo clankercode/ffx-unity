@@ -436,6 +436,10 @@ case "$command" in
                             # One Cargo test run prints `Finished` once, before the unit tests; the
                             # doctest phase has no second one.
                             python3 -I "$repo/native/test_runner.py" filter-log "$work/doc.log" "    Finished "
+                            if (( doc_status != 0 )); then
+                                # in words too: a failed program keeps its exit status, which would hide this
+                                printf 'error: the doc tests failed (exit %s)\n' "$doc_status" >&2
+                            fi
                             if (( status == 0 )); then
                                 status=$doc_status
                             fi

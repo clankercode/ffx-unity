@@ -2028,18 +2028,32 @@ a run in a lane's worktree, a post-land check and a release all count for each o
 
 | Bucket | Tests | Runs again when one of these changes |
 |---|---|---|
-| EditMode `multiplayer` | `Multiplayer*`, `StartCodec*` | the bundled mods, `Runtime/Modding/`, MoonSharp, the battle sync and duel interop, `RemoteFigure*`, `MapMark*`, `BattleSides*`, `BattleHudView*`, the plug-in's sources, its tests and their helpers, and each file that declares a type those name |
-| EditMode `cloth` | `Cloth*` | `Runtime/Animation/Cloth*`, `Runtime/Effects/Cloth*`, `FloorTris*`, `WalkFloor*`, `WalkModel*`, its tests and their helpers, and each file that declares a type those name |
+| EditMode `multiplayer` | `Multiplayer*`, `StartCodec*` | the bundled mods, `Runtime/Modding/`, MoonSharp, the battle sync and duel interop, `RemoteFigure*`, `MapMark*`, `BattleSides*`, `BattleHudView*`, the plug-in's sources, its tests and their helpers, each file that declares a type those name, and each file that declares a type *these* name (two steps) |
+| EditMode `cloth` | `Cloth*` | `Runtime/Animation/Cloth*`, `Runtime/Effects/Cloth*`, `FloorTris*`, `WalkFloor*`, `WalkModel*`, its tests and their helpers, and each file that declares a type those name (one step) |
 | EditMode `core` | every other class | anything in the Unity project, the plug-in's sources, and the files above the project that its tests name |
-| native `unit`, `doc`, `clippy` | library, program and doc tests; the lint | any native source, the carried patches, the ffx-rust pin, the native tools |
+| native `unit`, `doc`, `clippy` | library, program and doc tests; the lint | any native source, the pinned toolchain (`native/rust-toolchain.toml`), the carried patches, the ffx-rust pin, the native tools |
 | native, one for each `ffx-unity-core/tests/NAME.rs` | that program | the same, without the other test programs and the library's own test modules |
 
 - **What a stamp needs.** A run that covers the whole bucket (a larger filter counts), no failed or inconclusive test, every
   test of the bucket in the results, and the same contents after the run as before it. Files are hashed as they are on disk:
   a run on uncommitted edits is proven for those edits only. Native stamps also need the game folder.
-- **The limit of the two named buckets.** Their inputs are followed one step from the tests, not through the runtime: a
-  change that reaches a multiplayer test only through a second runtime file does not run that bucket again. Following
-  everything would reach most of the project and reuse nothing. Use `--full` now and then, and after wide refactors.
+- **A failed suite is a failed run.** NUnit counts failed tests only: a fixture whose `OneTimeTearDown` fails
+  (`RealDataIsolation`: the run changed the machine's real data folder) leaves `failed="0"` and marks its suite and the run
+  `Failed`. `tools/unity.sh test` then says which suite, exits non-zero and leaves no stamp, and a release does not take it
+  for a flake. Green runs with ignored tests say `Skipped:Ignored` and count. That fixture also fails when a player that
+  uses the real data folder is running meanwhile, so **playing the early copy during the EditMode tests can fail the
+  release**: close it and start the release again (the buckets that passed are not run again).
+- **Skipped tests.** A test that lacks its environment variable skips itself, so an EditMode key also holds which of the
+  variables named in the bucket's tests are set (`FFX_GAME_DIR` always; `FFXU_TEST_WEB_MP_DIR`, `FFXU_HD_CENSUS_DIR`,
+  `DISPLAY` and the like), by name and never by value. A run without `FFX_GAME_DIR` proves nothing for a release that has
+  it, nor the other way round. An editor on another host (`FFXU_UNITY_HOST`) is given none of them, so its runs
+  have keys of their own: they count for each other, not for runs here.
+- **The limit of the two named buckets.** Their inputs are followed a fixed number of steps, not through the whole runtime:
+  a change that reaches a test only through more files does not run that bucket again. The difference is on purpose (`STEPS`).
+  `multiplayer` goes two steps, so that what `Runtime/Modding/` calls directly (`GameHost`, `Paths`, `NativeMethods`) counts;
+  its folders change in nearly every release, so the wider key loses no reuse. `cloth` stays at one: a second step takes about
+  420 files in place of 130, and its stamp would have served 7 of the 40 releases since 298 in place of 21. Use `--full` now and
+  then, and after wide refactors.
 - **Commands.** `python3 -I tools/test-buckets.py filter multiplayer` prints the filter for `tools/unity.sh test EditMode`;
   `inputs editmode cloth` lists what a bucket depends on; `coverage` checks that each test class is in exactly one bucket.
 - **Tests:** `bash tools/tests/release_pipeline_tests.sh` (stand-in editor and Cargo; no build slot, box or progress folder).
@@ -2051,23 +2065,25 @@ a hard limit, inside the shared `ffxu.slice` (18 GB for all of them together).
 
 | Variable | Default | |
 |---|---|---|
-| `FFXU_UNITY_TEST_MEM_MAX` | `8G` | an EditMode or PlayMode run |
-| `FFXU_UNITY_BUILD_MEM_MAX` | `10G` | a player build, `check`, `csproj`, `settings` |
+| `FFXU_UNITY_TEST_MEM_MAX` | `10G` | an EditMode or PlayMode run |
+| `FFXU_UNITY_BUILD_MEM_MAX` | `12G` | a player build, `check`, `csproj`, `settings` |
 | `FFXU_NATIVE_TEST_MEM_MAX` | `8G` | a native test run |
 | `FFXU_NATIVE_BUILD_MEM_MAX` | `10G` | a native build, clippy, compiling the tests |
 | `FFXU_MEM_HIGH` | the limit | `MemoryHigh`. Lower than the limit, a job between the two crawls for minutes instead of ending |
 | `FFXU_MEM_SWAP_MAX` | `1G` | the scope's swap. The slice allows none (`MemorySwapMax=0`), so this has no effect until that changes |
-| `FFXU_MIN_AVAIL_MB` | `6144` | no heavy job starts with less `MemAvailable`; it waits and says so. `0`: no check |
+| `FFXU_MIN_AVAIL_MB` | `8192` | no heavy job starts with less `MemAvailable`; it waits and says so. `0`: no check |
 | `FFXU_MEM_STAGGER` | `30` | seconds between two scripts' starts, so that both don't count the same free memory |
 
 Limits are sizes such as `8G` or `900M`, or `infinity`. At the limit the kernel ends the run's largest process, the run fails
 with `FAIL: unity-test reached its memory limit`, and the small processes beside it (`Unity.Licensing.Client`, which other
 editors share) live on. Each run ends with a line that says what it used; the number includes file cache, which the kernel
-takes back before it ends anything. Where `systemd-run --user` does not work, the command runs without the caps and says so.
+takes back before it ends anything. A run that the kernel cut into exits 137 whatever the editor said, and an EditMode run
+that ends so is no pass and leaves no stamp, even with complete results. Where `systemd-run --user` does not work, the command runs without the caps and says so.
 A remote editor (`FFXU_UNITY_HOST`) is not limited by this: its memory is the other host's.
 
-Measured on 2027-01-01: EditMode `core` holds 7.6 GB that can't be given back, close to its 8 GB; `cloth` used 4.2 GB with
-file cache, a player build holds 6.1 GB. Two such runs at once come near the slice's 18 GB, three don't fit in it.
+Measured up to 2027-01-01, file cache included unless it says otherwise: EditMode `core` holds 7.6 GB that can't be given
+back, whole EditMode runs peaked at 8.6-9.7 GB, `cloth` at 4.2 GB; a player build holds 6.1 GB and peaked at 9.8-11.6 GB.
+The limits are above those peaks. Two such jobs at once can reach the slice's 18 GB, three don't fit in it.
 
 ## Application icon (lane B450 exe-icon)
 
