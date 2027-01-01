@@ -84,6 +84,10 @@ fn a_stop_between_open_and_write_leaves_the_backup() {
     let dir_c = CString::new(dir).unwrap();
     let docs_c = CString::new(docs.to_str().unwrap()).unwrap();
     let mut error = [0; 512];
+    // game time goes by the updates alone, as fast as the machine makes them. SAFETY: set before the host starts any
+    // thread; this test binary has one test.
+    unsafe { std::env::set_var("FFXU_VIRTUAL_CLOCK", "1") };
+    let _slot = ffx_import::test_support::game_slot();
     let g = unsafe { ffxu_start(dir_c.as_ptr(), docs_c.as_ptr(), error.as_mut_ptr(), 512) };
     assert!(
         !g.is_null(),

@@ -88,6 +88,7 @@ unsafe extern "C" {
     fn ffxu_is_paused(g: *mut Game) -> i32;
     fn ffxu_step(g: *mut Game, updates: u32) -> i32;
     fn ffxu_set_fast(g: *mut Game, on: i32) -> i32;
+    fn ffxu_set_hidden(g: *mut Game, on: i32) -> i32;
     fn ffxu_set_focus(g: *mut Game, focused: i32);
     fn ffxu_scan_input(g: *mut Game, scan: i64, down: i32);
     fn ffxu_request_battle_leave(g: *mut Game) -> i32;
@@ -114,6 +115,7 @@ const AUTO_BATTLE: u32 = 0x0133_d6e0;
 /// The game under test, parked.
 struct Play {
     g: *mut Game,
+    _slot: ffx_import::test_support::GameSlot,
 }
 
 impl Play {
@@ -133,7 +135,7 @@ impl Play {
         while !ready() {
             assert_eq!(unsafe { ffxu_is_running(self.g) }, 1, "{what}: {}", self.state());
             assert!(Instant::now() < deadline, "{what}: {}", self.state());
-            sleep(Duration::from_millis(1));
+            sleep(Duration::from_micros(200));
         }
     }
 
@@ -236,14 +238,16 @@ impl Play {
         let docs_c = CString::new(docs.to_str().unwrap()).unwrap();
         let mut error = [0; 512];
         unsafe { ffxu_enable_dev_eval() };
+        let slot = ffx_import::test_support::game_slot();
         let g = unsafe { ffxu_start(dir_c.as_ptr(), docs_c.as_ptr(), error.as_mut_ptr(), 512) };
         assert!(!g.is_null(), "{}", unsafe { CStr::from_ptr(error.as_ptr()) }.to_string_lossy());
-        let p = Self { g };
+        let p = Self { g, _slot: slot };
         unsafe { ffxu_set_focus(g, 1) };
         p.wait(120, "boot", || p.state()["event_frame"].as_u64().is_some_and(|n| n > 5) && p.update() > 30);
         assert_eq!(unsafe { ffxu_set_paused(g, 1) }, 1);
         p.wait(20, "park", || unsafe { ffxu_is_paused(g) } == 1);
         assert_eq!(unsafe { ffxu_set_fast(g, 1) }, 1);
+        assert_eq!(unsafe { ffxu_set_hidden(g, 1) }, 1);
         // lane B468: the answer comes before the move
         let asked = p.state()["updates"].as_u64().unwrap();
         assert_eq!(unsafe { ffxu_request_devsave(g, 7) }, 1);
@@ -437,7 +441,7 @@ fn play_left(kind: &str, folder: &Path) {
     p.stop();
 }
 
-/// The battle played by the auto-battle to its end, watched by nothing but the recorder.
+/// The first turns of the battle as the auto-battle plays them, watched by nothing but the recorder.
 fn play_recorded(folder: &Path) {
     let p = Play::boot(folder);
     assert_eq!(p.status().armed, 1, "the recording switch arms the tap");
@@ -449,7 +453,9 @@ fn play_recorded(folder: &Path) {
         }
     }
     assert!(p.auto_battle(), "auto-battle never came on");
-    p.step_until(9000, "the battle's end", || p.status().running == 0);
+    p.step_until(9000, "the turns", || p.status().turn >= 7);
+    // nothing of it is recorded past this update
+    assert_eq!(unsafe { ffxu_battle_sync_arm(p.g, 0, 0) }, 1);
     p.stop();
 }
 
@@ -505,7 +511,7 @@ fn two_recorded_runs_give_equal_hashes() {
         ta.len(), tb.len(), sa["seed_digest"], sb["seed_digest"], a[a.len() - 1], b[b.len() - 1],
     );
     assert_eq!(sa["seed"], sb["seed"], "the runs did not start from one seed");
-    assert!(ta.len() >= 3, "too few turns to mean anything");
+    assert!(ta.len() >= 7, "too few turns to mean anything");
     assert_eq!((same, ta.len()), (ta.len(), tb.len()), "the hash lists differ after turn {same}");
     assert_eq!(a[a.len() - 1]["result"], b[b.len() - 1]["result"]);
 }

@@ -146,6 +146,7 @@ fn char_rename_renames_tidus_party_and_aeons_and_restores_defaults() {
     let c_docs = CString::new(docs.to_str().unwrap()).unwrap();
     let c_cache = CString::new(cache.to_str().unwrap()).unwrap();
     let mut err = [0 as c_char; 512];
+    let _slot = ffx_import::test_support::game_slot();
     let g = unsafe { ffxu_start(c_game.as_ptr(), c_docs.as_ptr(), err.as_mut_ptr(), 512) };
     assert!(
         !g.is_null(),

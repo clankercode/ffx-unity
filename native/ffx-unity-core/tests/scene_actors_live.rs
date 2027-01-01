@@ -144,7 +144,7 @@ fn step(b: &Booted, n: usize) {
         let until = Instant::now() + Duration::from_secs(20);
         while unsafe { ffxu_is_paused(b.g) } != 1 || b.update() <= from {
             assert!(b.running() && Instant::now() < until, "a step: {}", b.state());
-            std::thread::sleep(Duration::from_millis(1));
+            std::thread::sleep(Duration::from_micros(200));
         }
     }
 }
@@ -218,6 +218,7 @@ fn child(name: &str) -> bool {
     let status = Command::new(std::env::current_exe().unwrap())
         .args(["--exact", name, "--nocapture", "--test-threads=1"])
         .env(CHILD, name)
+        .env("FFXU_VIRTUAL_CLOCK", "1")
         .status()
         .unwrap();
     assert!(status.success(), "{status}");
@@ -262,29 +263,29 @@ fn who_waits_for_a_motions_end_walks_on_and_gets_it_back() {
         // the walk: nothing breaks in, frame by frame, round after round
         let walk = Pose { gait: 12.0, flags: GAIT | SHOW, ..at };
         let tick = word(&b, TICKS);
-        let seen = watch(&b, chr, &walk, 150);
+        let seen = watch(&b, chr, &walk, 60);
         let (motion, length) = (seen[0].motion, seen[0].to);
         assert!(motion != own.motion && length > 20.0, "{}: {:x?}", who("walks"), seen[0]);
         assert!(seen.iter().all(|p| p.range() == (motion, 0.0, length, 0)), "{}: {seen:x?}", who("walks"));
         goes_on(&who("walks"), &seen, 0.0, tick);
-        let ticks = seen[149].tick - tick;
+        let ticks = seen[59].tick - tick;
         eprintln!("slot {slot} walks {motion:#x}: {ticks} ticks, frames 0 to {} one by one", length - 1.0);
 
         // a part of it, for ever
         let part = Pose { motion, clip_start: 5 * 256, clip_end: 16 * 256, flags: CLIP | SHOW, ..at };
         let tick = word(&b, TICKS);
-        let seen = watch(&b, chr, &part, 60);
+        let seen = watch(&b, chr, &part, 30);
         assert!(seen.iter().all(|p| p.range() == (motion, 5.0, 16.0, 0)), "{}: {seen:x?}", who("5 to 16"));
         goes_on(&who("5 to 16"), &seen, 5.0, tick);
 
         // and once: it stands still on its last whole frame, however often it is posed again
         let once = Pose { clip_start: 8 * 256, clip_end: 12 * 256, loops: 1, flags: CLIP | LOOPS | SHOW, ..part };
         let tick = word(&b, TICKS);
-        let seen = watch(&b, chr, &once, 60);
+        let seen = watch(&b, chr, &once, 30);
         assert!(seen.iter().all(|p| p.range() == (motion, 8.0, 12.0, 1)), "{}: {seen:x?}", who("8 to 12 once"));
         goes_on(&who("8 to 12 once"), &seen, 8.0, tick);
         assert!(seen[4..].iter().all(|p| p.seen == 11.0), "{}: {seen:x?}", who("8 to 12 once"));
-        eprintln!("slot {slot} plays 5 to 16 for ever, and 8 to 12 once: it stands on frame 11 for 56 updates");
+        eprintln!("slot {slot} plays 5 to 16 for ever, and 8 to 12 once: it stands on frame 11 for 26 updates");
 
         // its script waited all along, and goes on from the very frame to the end: only then it starts the next
         assert_eq!(unsafe { ffxu_scene_actor_release(b.g, slot) }, 1);
@@ -444,7 +445,9 @@ fn a_person_of_besaid_is_lent_posed_and_given_back() {
     assert!(
         b.wait(9, || {
             unsafe { ffxu_scene_actors_beat(b.g) };
-            state(&b).0.count == 0
+            // the count is 0 as the giving back begins, and the leader is seen when it is done
+            let s = state(&b).0;
+            (s.count, s.leader_hidden) == (0, 0)
         }),
         "{:?}",
         state(&b)

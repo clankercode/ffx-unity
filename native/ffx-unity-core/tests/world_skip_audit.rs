@@ -102,6 +102,7 @@ fn one_audit_run() {
     let dir_c = CString::new(dir).unwrap();
     let docs_c = CString::new(docs.to_str().unwrap()).unwrap();
     let mut error = [0; 512];
+    let _slot = ffx_import::test_support::game_slot();
     let g = unsafe { ffxu_start(dir_c.as_ptr(), docs_c.as_ptr(), error.as_mut_ptr(), 512) };
     assert!(
         !g.is_null(),

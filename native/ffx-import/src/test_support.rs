@@ -56,6 +56,54 @@ fn skipped_to(test: &str, skips: Option<&Path>) {
     }
 }
 
+/// How many games the tests of one run play at once: each takes about 0.5 GB and 1.3 cores, and `tools/capped.sh` gives a
+/// run three cores. `FFXU_TEST_GAMES` is another number.
+const GAMES: usize = 2;
+/// One more plays while the machine has this much memory to spare (MB): the run is an eighth faster, and takes 1.4 GB at
+/// its most instead of 1 GB.
+const PLENTY_MB: u64 = 12_000;
+
+/// The places there are with `available` MB of free memory (unknown: none to spare).
+fn places(available: Option<u64>) -> usize {
+    GAMES + usize::from(available.is_some_and(|mb| mb >= PLENTY_MB))
+}
+
+/// `MemAvailable` of Linux's `/proc/meminfo`, in MB.
+fn available_mb(meminfo: &str) -> Option<u64> {
+    let line = meminfo.lines().find_map(|l| l.strip_prefix("MemAvailable:"))?;
+    line.split_whitespace().next()?.parse::<u64>().ok().map(|kb| kb / 1024)
+}
+
+/// A place among the games that run now, given back when dropped or when the process ends, however it ends.
+#[derive(Debug)]
+#[must_use]
+pub struct GameSlot {
+    _locked: std::fs::File,
+}
+
+/// Waits for a place to boot the game in. Whoever boots one takes it, a test's child process too: the places are locked
+/// files in the temporary folder, so they count over every process of a run.
+pub fn game_slot() -> GameSlot {
+    let asked = std::env::var("FFXU_TEST_GAMES").ok().and_then(|n| n.parse().ok()).filter(|&n| n > 0);
+    let now = || places(std::fs::read_to_string("/proc/meminfo").ok().as_deref().and_then(available_mb));
+    slot_in(&std::env::temp_dir(), || asked.unwrap_or_else(now))
+}
+
+/// `games` is asked at every round: memory comes and goes while one waits.
+fn slot_in(folder: &Path, games: impl Fn() -> usize) -> GameSlot {
+    loop {
+        for n in 0..games() {
+            let path = folder.join(format!("ffxu-test-game-{n}.lock"));
+            let file = std::fs::OpenOptions::new().create(true).append(true).open(&path);
+            let file = file.unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            if file.try_lock().is_ok() {
+                return GameSlot { _locked: file };
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -94,6 +142,34 @@ mod tests {
         assert_eq!(lines.len(), 128);
         assert!(lines.iter().all(|l| l.starts_with("t::worker_") && !l.is_empty()));
         let _ = std::fs::remove_file(&tmp);
+    }
+
+    #[test]
+    fn a_third_game_plays_only_with_memory_to_spare() {
+        let meminfo = |kb: u64| format!("MemTotal:       64000000 kB\nMemFree: 1 kB\nMemAvailable:   {kb} kB\n");
+        assert_eq!(available_mb(&meminfo(12_000 * 1024)), Some(12_000));
+        assert_eq!(available_mb("MemTotal: 1 kB\n"), None);
+        assert_eq!([None, Some(0), Some(11_999), Some(12_000)].map(places), [2, 2, 2, 3]);
+    }
+
+    #[test]
+    fn no_more_games_than_places() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let folder = std::env::temp_dir().join(format!("ffxu-test-slots-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let (now, most) = (AtomicUsize::new(0), AtomicUsize::new(0));
+        std::thread::scope(|s| {
+            for _ in 0..6 {
+                s.spawn(|| {
+                    let _place = slot_in(&folder, || 2);
+                    most.fetch_max(now.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                    now.fetch_sub(1, Ordering::SeqCst);
+                });
+            }
+        });
+        assert_eq!(most.into_inner(), 2);
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 
     #[test]

@@ -38,6 +38,7 @@ pub fn game_dir(test: &str) -> Option<PathBuf> {
 pub struct Booted {
     pub g: *mut Game,
     scratch: PathBuf,
+    _slot: ffx_import::test_support::GameSlot,
 }
 
 impl Booted {
@@ -53,9 +54,10 @@ impl Booted {
         let dir_c = CString::new(dir.to_str().unwrap()).unwrap();
         let docs_c = CString::new(docs.to_str().unwrap()).unwrap();
         let mut error = [0; 512];
+        let slot = ffx_import::test_support::game_slot();
         let g = unsafe { ffxu_start(dir_c.as_ptr(), docs_c.as_ptr(), error.as_mut_ptr(), 512) };
         assert!(!g.is_null(), "{}", unsafe { CStr::from_ptr(error.as_ptr()) }.to_string_lossy());
-        let b = Self { g, scratch };
+        let b = Self { g, scratch, _slot: slot };
         assert!(
             b.wait(120, || b.state()["event_frame"].as_u64().is_some_and(|n| n > 5) && b.update() > 30),
             "boot: {}",
@@ -84,17 +86,19 @@ impl Booted {
         (!self.running()).then(|| self.state()["stopped"].as_str().unwrap_or("stopped").to_owned())
     }
 
-    /// Waits up to `seconds` for `ready`; false on time out or when the game stopped.
+    /// Waits up to `seconds` for `ready`; false on time out or when the game stopped. It looks often: a game that is stepped
+    /// is waited for at every update.
     pub fn wait(&self, seconds: u64, mut ready: impl FnMut() -> bool) -> bool {
-        let deadline = Instant::now() + Duration::from_secs(seconds);
+        let start = Instant::now();
         while !ready() {
             if !self.running() {
                 return false;
             }
-            if Instant::now() >= deadline {
+            let waited = start.elapsed();
+            if waited >= Duration::from_secs(seconds) {
                 return false;
             }
-            sleep(Duration::from_millis(20));
+            sleep(Duration::from_micros(if waited < Duration::from_millis(50) { 200 } else { 5000 }));
         }
         true
     }

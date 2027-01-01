@@ -316,37 +316,6 @@ impl Pacing {
 // The host platform is process-lifetime, so these checks use one boot.
 /// Lane B69: hidden, the game keeps its update rate while the draw's leaves
 /// are skipped; shown again, nothing more is skipped.
-/// This process's CPU (utime + stime) per thread name over `span`, as
-/// "name %, ..." (% of one core), busiest first (lane B69's evidence).
-fn thread_cpu(span: Duration) -> String {
-    fn ticks() -> std::collections::HashMap<String, u64> {
-        let mut out = std::collections::HashMap::new();
-        for e in std::fs::read_dir("/proc/self/task").into_iter().flatten().flatten() {
-            let Ok(stat) = std::fs::read_to_string(e.path().join("stat")) else { continue };
-            let (Some(open), Some(close)) = (stat.find('('), stat.rfind(')')) else { continue };
-            let f: Vec<&str> = stat[close + 2..].split(' ').collect();
-            let t = f.get(11).and_then(|v| v.parse::<u64>().ok()).unwrap_or(0)
-                + f.get(12).and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
-            *out.entry(stat[open + 1..close].to_owned()).or_insert(0) += t;
-        }
-        out
-    }
-    let a = ticks();
-    let start = Instant::now();
-    sleep(span);
-    let b = ticks();
-    let dt = start.elapsed().as_secs_f64();
-    let mut rows: Vec<(String, f64)> = b
-        .iter()
-        .map(|(k, v)| (k.clone(), (v - a.get(k).copied().unwrap_or(0)) as f64 / dt))
-        .filter(|r| r.1 > 0.0)
-        .collect();
-    rows.sort_by(|x, y| y.1.total_cmp(&x.1));
-    let total: f64 = rows.iter().map(|r| r.1).sum();
-    let top: Vec<String> = rows.iter().take(5).map(|(k, v)| format!("{k} {v:.1}%")).collect();
-    format!("total {total:.1}% ({})", top.join(", "))
-}
-
 fn check_hidden(g: *mut Game, shown_rate: f64) {
     let state = || -> serde_json::Value {
         serde_json::from_str(&text(g, ffxu_hidden_state)).unwrap()
@@ -354,7 +323,6 @@ fn check_hidden(g: *mut Game, shown_rate: f64) {
     let n = |v: &serde_json::Value, k: &str| v[k].as_u64().unwrap();
     let before = state();
     assert_eq!(before["asked"], false);
-    let shown_cpu = thread_cpu(Duration::from_secs(2));
     assert_eq!(unsafe { ffxu_set_hidden(g, 1) }, 1);
     let first = unsafe { ffxu_snapshot_update(g) };
     wait_for(g, || unsafe { ffxu_snapshot_update(g) } >= first + 2);
@@ -365,9 +333,6 @@ fn check_hidden(g: *mut Game, shown_rate: f64) {
     let rate = (b - a) as f64 / start.elapsed().as_secs_f64();
     let hidden = state();
     eprintln!("hidden: {a} -> {b} ({rate:.1} updates/s, shown {shown_rate:.1}); {hidden}");
-    let hidden_cpu = thread_cpu(Duration::from_secs(2));
-    eprintln!("CPU % of a core by thread, shown: {shown_cpu}");
-    eprintln!("CPU % of a core by thread, hidden: {hidden_cpu}");
     assert!((24.0..=36.0).contains(&rate), "hidden kept the update rate: {rate}");
     assert!(n(&hidden, "frames") > n(&before, "frames") + 40);
     assert!(n(&hidden, "meshes") > n(&before, "meshes"), "mesh draws skipped");
@@ -413,6 +378,7 @@ fn headless_real_clock_and_besaid_devsave() {
     let dir = CString::new(dir).unwrap();
     let path = CString::new(docs.to_str().unwrap()).unwrap();
     let mut error = [0; 512];
+    let _slot = ffx_import::test_support::game_slot();
     let g = unsafe { ffxu_start(dir.as_ptr(), path.as_ptr(), error.as_mut_ptr(), 512) };
     assert!(
         !g.is_null(),
@@ -719,7 +685,7 @@ fn headless_real_clock_and_besaid_devsave() {
     assert_eq!(unsafe { ffxu_set_fast(g, 1) }, 1);
     let a = unsafe { ffxu_snapshot_update(g) };
     let start = Instant::now();
-    sleep(Duration::from_secs(2));
+    sleep(Duration::from_millis(500));
     let b = unsafe { ffxu_snapshot_update(g) };
     let fast_rate = (b - a) as f64 / start.elapsed().as_secs_f64();
     eprintln!("Besaid fast: {a} -> {b} ({fast_rate:.1} updates/s)");
@@ -735,12 +701,12 @@ fn headless_real_clock_and_besaid_devsave() {
     wait_for(g, parked);
     let held = update();
     let played = pacing.play_time();
-    sleep(Duration::from_secs(5));
+    sleep(Duration::from_secs(3));
     assert_eq!(update(), held);
     // The park counts as play time, as the original's Esc menu does.
     let parked_play = pacing.play_time() - played;
-    eprintln!("parked 5 s: play time +{parked_play} s");
-    assert!((3..=7).contains(&parked_play), "{parked_play}");
+    eprintln!("parked 3 s: play time +{parked_play} s");
+    assert!((2..=5).contains(&parked_play), "{parked_play}");
     assert!(unsafe { g.as_mut().unwrap() }.enqueue_boundary_job(|exec| {
         assert!(exec.is_main());
         Ok("boundary job completed".into())
@@ -840,15 +806,19 @@ fn headless_real_clock_and_besaid_devsave() {
     assert!(outcome.starts_with("eval write: 4 bytes"), "{outcome}");
     assert_eq!(word(header), was);
     // An update's step is taken before its boundary parks, so a park shows in
-    // the next update: after the 5 s park, and after each step(1)'s second.
+    // the next update: after the 3 s park, and after each step(1)'s second.
     let first = u32::try_from(held).unwrap();
     pacing.check_no_catch_up(&[first + 1, first + 8, first + 9]);
     // Play time goes on after the park (no freeze while app time catches up).
     let played = pacing.play_time();
-    sleep(Duration::from_millis(3200));
+    sleep(Duration::from_millis(2200));
     let after_play = pacing.play_time() - played;
-    eprintln!("after the park: play time +{after_play} s in 3.2 s");
-    assert!((2..=4).contains(&after_play), "{after_play}");
+    eprintln!("after the park: play time +{after_play} s in 2.2 s");
+    assert!((1..=3).contains(&after_play), "{after_play}");
+    // The real clock is checked. What follows asks for what happens and in which order, not when: no frame limit
+    // (107 updates a second in Besaid instead of 30), and nothing drawn.
+    assert_eq!(unsafe { ffxu_set_fast(g, 1) }, 1);
+    assert_eq!(unsafe { ffxu_set_hidden(g, 1) }, 1);
 
     use crate::abi::saves::{ffxu_request_load_pack, ffxu_save_book, ffxu_take_save_load};
     let anywhere = data.join("anywhere");
@@ -1112,11 +1082,9 @@ fn headless_real_clock_and_besaid_devsave() {
             // Start only once the opening runs, and never on the title itself.
             let (map, _) = state_map();
             opening |= map == 0x15d;
-            if map == 0x15d && tap.elapsed() > Duration::from_millis(700) {
+            if map == 0x15d && tap.elapsed() > Duration::from_millis(250) {
                 tap = Instant::now();
-                unsafe { ffxu_scan_input(g, 0x30, 1) };
-                sleep(Duration::from_millis(100));
-                unsafe { ffxu_scan_input(g, 0x30, 0) };
+                press(0x30);
             }
             sleep(Duration::from_millis(15));
         }

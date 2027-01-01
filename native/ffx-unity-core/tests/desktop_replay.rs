@@ -901,24 +901,27 @@ fn no_steam() {
 const PATIENCE: u64 = 120;
 
 /// The game under test, parked.
-struct Play(*mut Game);
+struct Play {
+    g: *mut Game,
+    _slot: ffx_import::test_support::GameSlot,
+}
 
 impl Play {
     fn state(&self) -> serde_json::Value {
         let mut bytes = vec![0; 16384];
-        let len = unsafe { ffxu_state(self.0, bytes.as_mut_ptr(), 16384) };
+        let len = unsafe { ffxu_state(self.g, bytes.as_mut_ptr(), 16384) };
         assert!((0..16384).contains(&len));
         serde_json::from_str(&unsafe { CStr::from_ptr(bytes.as_ptr()) }.to_string_lossy()).unwrap()
     }
 
     fn update(&self) -> i64 {
-        unsafe { ffxu_snapshot_update(self.0) }
+        unsafe { ffxu_snapshot_update(self.g) }
     }
 
     fn wait(&self, seconds: u64, what: &str, mut ready: impl FnMut() -> bool) {
         let deadline = Instant::now() + Duration::from_secs(seconds);
         while !ready() {
-            assert_eq!(unsafe { ffxu_is_running(self.0) }, 1, "{what}: {}", self.state());
+            assert_eq!(unsafe { ffxu_is_running(self.g) }, 1, "{what}: {}", self.state());
             assert!(Instant::now() < deadline, "{what}: {}", self.state());
             sleep(Duration::from_millis(1));
         }
@@ -927,8 +930,8 @@ impl Play {
     /// One update, parked before and after.
     fn step(&self) {
         let from = self.update();
-        assert_eq!(unsafe { ffxu_step(self.0, 1) }, 1);
-        self.wait(PATIENCE, "step", || unsafe { ffxu_is_paused(self.0) } == 1 && self.update() > from);
+        assert_eq!(unsafe { ffxu_step(self.g, 1) }, 1);
+        self.wait(PATIENCE, "step", || unsafe { ffxu_is_paused(self.g) } == 1 && self.update() > from);
     }
 
     fn step_until(&self, limit: u32, what: &str, mut ready: impl FnMut() -> bool) {
@@ -943,13 +946,13 @@ impl Play {
 
     fn brnd(&self) -> Vec<u32> {
         let mut out = vec![0u8; 68 * 4];
-        assert_eq!(unsafe { ffxu_eval_read(self.0, BRND, out.as_mut_ptr(), 68 * 4) }, 68 * 4);
+        assert_eq!(unsafe { ffxu_eval_read(self.g, BRND, out.as_mut_ptr(), 68 * 4) }, 68 * 4);
         out.as_chunks::<4>().0.iter().map(|w| u32::from_le_bytes(*w)).collect()
     }
 
     fn status(&self) -> Status {
         let mut s = Status::default();
-        assert_eq!(unsafe { ffxu_battle_sync_status(self.0, &mut s) }, 1);
+        assert_eq!(unsafe { ffxu_battle_sync_status(self.g, &mut s) }, 1);
         s
     }
 
@@ -957,7 +960,7 @@ impl Play {
         let (mut all, mut after, mut lost) = (Vec::new(), 0, 0);
         loop {
             let mut out = [Event::default(); 64];
-            let n = unsafe { ffxu_battle_sync_events(self.0, after, out.as_mut_ptr(), 64, &mut lost) };
+            let n = unsafe { ffxu_battle_sync_events(self.g, after, out.as_mut_ptr(), 64, &mut lost) };
             assert_eq!(lost, 0);
             let Some(last) = out[..usize::try_from(n).unwrap()].last() else { return all };
             after = last.seq;
@@ -978,9 +981,10 @@ impl Play {
         let docs = CString::new(docs.to_str().unwrap()).unwrap();
         let mut error = [0; 512];
         unsafe { ffxu_enable_dev_eval() };
+        let slot = ffx_import::test_support::game_slot();
         let g = unsafe { ffxu_start(dir.as_ptr(), docs.as_ptr(), error.as_mut_ptr(), 512) };
         assert!(!g.is_null(), "{}", unsafe { CStr::from_ptr(error.as_ptr()) }.to_string_lossy());
-        let p = Self(g);
+        let p = Self { g, _slot: slot };
         unsafe { ffxu_set_focus(g, 1) };
         p.wait(300, "boot", || p.state()["event_frame"].as_u64().is_some_and(|n| n > 5) && p.update() > 30);
         assert_eq!(unsafe { ffxu_set_paused(g, 1) }, 1);
@@ -998,14 +1002,14 @@ impl Play {
 
     fn byte(&self, addr: u32) -> u8 {
         let mut now = [0u8];
-        assert_eq!(unsafe { ffxu_eval_read(self.0, addr, now.as_mut_ptr(), 1) }, 1);
+        assert_eq!(unsafe { ffxu_eval_read(self.g, addr, now.as_mut_ptr(), 1) }, 1);
         now[0]
     }
 
     /// Puts `word` into the stream the monsters' draws come from here, before the next update.
     fn put_stream(&self, word: u32) {
         let addr = BRND + 4 * COSMETIC as u32;
-        assert_eq!(unsafe { ffxu_eval_write(self.0, addr, word.to_le_bytes().as_ptr(), 4) }, 1);
+        assert_eq!(unsafe { ffxu_eval_write(self.g, addr, word.to_le_bytes().as_ptr(), 4) }, 1);
         self.wait(PATIENCE, "the probe's write", || self.brnd()[COSMETIC] == word);
     }
 
@@ -1013,15 +1017,15 @@ impl Play {
     fn cheat(&self, cheats: &[Cheat], turn: u32) {
         for (addr, on) in Cheat::changes(cheats, turn) {
             let value = u8::from(on);
-            assert_eq!(unsafe { ffxu_eval_write(self.0, addr, [value].as_ptr(), 1) }, 1);
+            assert_eq!(unsafe { ffxu_eval_write(self.g, addr, [value].as_ptr(), 1) }, 1);
             self.wait(PATIENCE, "a cheat's write", || self.byte(addr) == value);
             eprintln!("  cheat {addr:#x} is {value} from turn {turn} on");
         }
     }
 
     fn stop(self) {
-        assert_eq!(unsafe { ffxu_set_paused(self.0, 0) }, 1);
-        assert_eq!(unsafe { ffxu_stop(self.0, 10.0) }, 1);
+        assert_eq!(unsafe { ffxu_set_paused(self.g, 0) }, 1);
+        assert_eq!(unsafe { ffxu_stop(self.g, 10.0) }, 1);
     }
 }
 
@@ -1100,7 +1104,7 @@ impl Play {
         while let Some((c, point)) = orders.due(now.turn) {
             let (block, len) = (c.block.as_ptr(), COMMAND as u32);
             let (turn, actor) = (c.turn, u32::from(c.actor));
-            let said = unsafe { ffxu_battle_sync_submit(self.0, now.battle, turn, actor, point, block, len, c.gil) };
+            let said = unsafe { ffxu_battle_sync_submit(self.g, now.battle, turn, actor, point, block, len, c.gil) };
             assert_eq!(said, 0, "the command of turn {turn} actor {actor} point {point} at turn {}", now.turn);
         }
     }
@@ -1108,14 +1112,14 @@ impl Play {
     /// Drives the battle up to its first update, with every party seat played elsewhere, and played by the Start's own
     /// `rules`.
     fn begin(&self, s: &DesktopStart, rules: u8, orders: &mut Orders) {
-        assert_eq!(unsafe { ffxu_battle_sync_arm(self.0, 1, 0) }, 1);
+        assert_eq!(unsafe { ffxu_battle_sync_arm(self.g, 1, 0) }, 1);
         let mut seats = [0u8; 0x1c];
         seats[..0x12].fill(REMOTE);
-        assert_eq!(unsafe { ffxu_battle_sync_seats(self.0, seats.as_ptr(), 0x1c) }, 1);
+        assert_eq!(unsafe { ffxu_battle_sync_seats(self.g, seats.as_ptr(), 0x1c) }, 1);
         let start = Start { rules: rules.into(), ..driven(s) };
         // the player's own save first, as every guest must (lane B611)
-        assert_eq!(unsafe { ffxu_request_save_borrow(self.0, s.block.as_ptr(), BLOCK as u32, 0) }, 1);
-        let said = unsafe { ffxu_battle_sync_drive_start(self.0, &start, s.block.as_ptr(), BLOCK as u32, 0) };
+        assert_eq!(unsafe { ffxu_request_save_borrow(self.g, s.block.as_ptr(), BLOCK as u32, 0) }, 1);
+        let said = unsafe { ffxu_battle_sync_drive_start(self.g, &start, s.block.as_ptr(), BLOCK as u32, 0) };
         assert_eq!(said, 0, "the drive refused the Start (rules {rules:#04x})");
         self.step_until(3000, "the driven battle's start", || {
             let refused = self.told(REFUSED);
@@ -1124,7 +1128,7 @@ impl Play {
         });
         let mut now = std::mem::MaybeUninit::<Start>::zeroed();
         let mut block = vec![0u8; BLOCK];
-        assert_eq!(unsafe { ffxu_battle_sync_start(self.0, now.as_mut_ptr(), block.as_mut_ptr(), BLOCK as u32) }, 1);
+        assert_eq!(unsafe { ffxu_battle_sync_start(self.g, now.as_mut_ptr(), block.as_mut_ptr(), BLOCK as u32) }, 1);
         let now = unsafe { now.assume_init() };
         assert_eq!((now.scene, now.brnd, now.rnd, now.rnd2), (start.scene, start.brnd, start.rnd, start.rnd2));
         assert_eq!(now.rules, start.rules, "the rules the battle is hashed under");
@@ -1134,7 +1138,7 @@ impl Play {
         self.step_until(3000, "the barrier", || !self.told(READY).is_empty());
         eprintln!("  streams the load moved here: {:?}", streams(&start.brnd, &self.brnd()));
         self.give(orders);
-        assert_eq!(unsafe { ffxu_battle_sync_go(self.0) }, 1);
+        assert_eq!(unsafe { ffxu_battle_sync_go(self.g) }, 1);
         self.step_until(600, "the battle after Go", || !self.told(BEGAN).is_empty());
         // ParityV1 puts the seed back here, and ParityV2's stream starts from it
         let restored = self.told(BEGAN)[0].b == 1;

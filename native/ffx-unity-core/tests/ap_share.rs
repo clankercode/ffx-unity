@@ -49,6 +49,7 @@ unsafe extern "C" {
     fn ffxu_request_results(g: *mut Game, buf: *mut c_char, cap: u32) -> i32;
     fn ffxu_save_availability(g: *mut Game) -> i32;
     fn ffxu_set_focus(g: *mut Game, focused: i32);
+    fn ffxu_set_hidden(g: *mut Game, on: i32) -> i32;
     fn ffxu_scan_input(g: *mut Game, scan: i64, down: i32);
     fn ffxu_battle_view(g: *mut Game, out: *mut Buf) -> i32;
     fn ffxu_set_paused(g: *mut Game, on: i32) -> i32;
@@ -74,7 +75,7 @@ fn wait_for(g: *mut Game, seconds: u64, what: &str, mut ready: impl FnMut() -> b
     while !ready() {
         assert_eq!(unsafe { ffxu_is_running(g) }, 1, "{what}: {}", text(g, ffxu_state));
         assert!(Instant::now() < deadline, "{what}: {}", text(g, ffxu_state));
-        sleep(Duration::from_millis(15));
+        sleep(Duration::from_millis(1));
     }
 }
 
@@ -287,6 +288,7 @@ fn ap_share_gives_reserve_and_active_party_ap_only_when_enabled() {
         std::env::set_var("FFXU_VIRTUAL_CLOCK", "1");
         ffxu_enable_dev_eval();
     }
+    let _slot = ffx_import::test_support::game_slot();
     let g = unsafe { ffxu_start(dir_c.as_ptr(), docs_c.as_ptr(), error.as_mut_ptr(), 512) };
     assert!(
         !g.is_null(),
@@ -311,6 +313,7 @@ fn ap_share_gives_reserve_and_active_party_ap_only_when_enabled() {
             && unsafe { ffxu_snapshot_update(g) } > 30
     });
     unsafe { ffxu_set_focus(g, 1) };
+    assert_eq!(unsafe { ffxu_set_hidden(g, 1) }, 1);
     // devsave 11 (Besaid falls): 5 joined party members (3 active + 2 reserve) and 3 unjoined (Auron, Rikku, Seymour).
     assert_eq!(unsafe { ffxu_request_devsave(g, 11) }, 1);
     // Lane B468: the answer comes before the move. `story` is the save block's, so it names
