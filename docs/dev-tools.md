@@ -2754,6 +2754,7 @@ tools/mp-pair.sh --bot              # one player, and the relay's test bot walki
 tools/mp-pair.sh --two              # two players: PairA makes a Wander room, PairB joins it by its code
 tools/mp-pair.sh --coop             # two players in a Co-op room, and one shared battle to its end
 tools/mp-pair.sh --fiends           # the same in a Fiend Master room: PairB has the fiends
+tools/mp-pair.sh --two --duel --devsave 109 --shot   # two players, and two duels of theirs
 tools/tests/mp_pair_tests.sh        # its own tests: no player, box or relay needed
 ```
 
@@ -2764,8 +2765,9 @@ tools/tests/mp_pair_tests.sh        # its own tests: no player, box or relay nee
 | `--mod DIR` | The mod to copy (this checkout's bundled `mods/multiplayer`). |
 | `--devsave N` | The developer save the players start on (7). |
 | `--relay URL` | A relay that already runs, `ws://127.0.0.1:PORT/ffxmp` or `tcp://127.0.0.1:PORT`. |
-| `--timeout S` | The whole wait, boots included (900). |
-| `--shot` | A picture of each player at the end, into the run folder. |
+| `--timeout S` | The whole wait, boots included (900; with `--duel` 2400). |
+| `--duel` | With `--two`, or with `--bot` for the web client: two duels, each side challenging once. |
+| `--shot` | A picture of each player at the end, into the run folder; with `--duel` also one in every part of a duel. |
 
 **It never contacts the public relay.** It starts its own on a free port of 127.0.0.1 and refuses any other `--relay`
 (exit 2). A player on another box reaches it through an ssh tunnel that listens on that box's own 127.0.0.1.
@@ -2780,12 +2782,16 @@ ended (a process that went, the mod's own error, the time):
 
 - each player is in the field, connected, and in the room;
 - `--bot`: the bot joined; at least three of the player's Poses reached it, all of them whole, naming the player's room,
-  with `caps` 0 and nothing in `caps2` but 0x20 (visible fiends); the player has the bot in its room, sees it where it
+  with `caps` 0 or 0x46 (duels, with both parity rules) and nothing in `caps2` but 0x20 (visible fiends); the player has the bot in its room, sees it where it
   stands and reads its Poses. A figure is asked for only of a bot whose Poses name a model. `ffxmp-bot`'s name none, which
   is "Ring only" to every client, so nobody is drawn for it and none is asked for;
 - `--two`: both are in the same room, each has the other in it, and each shows the other's figure;
 - `--coop` and `--fiends`: both may share battles, both played PairA's battle to its end, and every hash that they compared
   was equal.
+
+- `--duel`, besides: each of the two duels began with one Go, was decided and played to its end, each player's characters, gear,
+  items and gil were afterwards what they were before, and PairA gave the second one up. With `--two` both games compared their
+  hashes at every turn, all were equal, and both said the same of how each duel ended.
 
 "Shows its figure" means that the host took three poses or more for a visible figure in the player's room. It does not
 look at the picture: use `--shot` for that. While the mod has no figures, that step is left out and the line says
@@ -2801,6 +2807,10 @@ Who has not chosen after 5 s acts on instinct, and so do PairB's fiends. The oth
 Smarter Autobattle is on, and its own log line has to say that it stepped aside. On a busy box FFXU may stop it while it loads
 (its 100 ms load budget): then nothing of that was tried, and the line says `PASS (Smarter Autobattle did not run for PairA: ...)`.
 Only that stop is excused: a script error while it loads, no line of it at all, or an error or a stop later on is a FAIL.
+
+**A duel** (`--duel`) needs a save with the whole party, such as 109. PairA challenges, then the other does; the driver calls what
+the buttons of the mod's windows call, a few seconds apart. In the fight Confirm is pressed as above, so the room's 45 s a turn
+are not needed.
 
 **Logs:** `.scratch/mp-pair/runs/<stamp>/`: `steps.log` (each step with its second), `verdict.txt`, `relay.log`,
 `bot.jsonl`, `A.mod.log` and `B.mod.log` (the mod's lines), `A.run.log` and `B.run.log` (`tools/xleft.sh`'s output),
@@ -2856,6 +2866,12 @@ own MoonSharp to the web client's codecs and back, and the other way round: Pose
 battles, Overdrives, duels, and the battle Start. It also asks both sides who may command whom, and which reels they
 read. The rules that are known to differ are in its list `Known`, by name: a new difference fails, and so does one that
 is gone, until its line is taken out of the list. Nothing else has to change with it.
+
+**`--with-ffxu --duel`** has the web client agree on two duels with the live player: PairA's challenge, and one of its own. Its own
+check (`PvpStart.startProblem`) has to find nothing wrong with PairA's Start, and FFXU has to play the one that the web client's
+modules make. The web peer has no game: its characters act on instinct at every turn, it compares no hashes, and it gives the
+first duel up after six turns. Its team in the first duel is the player's own records under its characters' names, since FFXU
+has to load them; in the second it is made from the save in PairA's Start.
 
 **`--with-ffxu`** is `tools/mp-pair.sh --bot` with the web client in the bot's place, so its PASS means the same, and more:
 the web peer walks as Yuna (`--model 2` of `mp_cross_peer.mjs`), so the player has to show its figure too.

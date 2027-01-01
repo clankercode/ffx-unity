@@ -753,13 +753,13 @@ end
             Assert.That(p.Lua("X.duels.duel.phase"), Is.EqualTo("asked"));
             string put = "for i = 1, 400 do X.duel_box:put({0}, ('x'):rep(40)) end";
             p.Do(put.Replace("{0}", "12"));
-            Assert.That(p.Lua("X.duel_box.last - X.duel_box.first + 1 .. ' ' .. tostring(X.duel_box.burst)"), Is.EqualTo("8 false"), "of a third player eight wait");
+            Assert.That(p.Lua("X.duel_box.last - X.duel_box.first + 1 .. ' ' .. tostring(X.duel_box.burst ~= false)"), Is.EqualTo("8 false"), "of a third player eight wait");
             p.Do("for id = 100, 200 do X.duel_box:put(id, ('x'):rep(40)) end");
             Assert.That(p.Lua("X.duel_box.senders"), Is.EqualTo("16"));
             p.Frames(4);
             Assert.That(p.Lua("X.duels.duel.phase"), Is.EqualTo("asked"), "and the duel goes on");
             p.Do(put.Replace("{0}", "7"));
-            Assert.That(p.Lua("X.duel_box.last - X.duel_box.first + 1 .. ' ' .. tostring(X.duel_box.burst)"), Is.EqualTo("256 true"));
+            Assert.That(p.Lua("X.duel_box.last - X.duel_box.first + 1 .. ' ' .. tostring(X.duel_box.burst ~= false)"), Is.EqualTo("256 true"));
             p.Frame();
             Assert.That(p.Lua("X.duels.duel"), Is.EqualTo("nil"));
         }

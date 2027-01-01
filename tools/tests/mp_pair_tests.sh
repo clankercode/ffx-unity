@@ -107,6 +107,9 @@ judged() { # EXIT, THE LAST LINE'S START, MODE DIR FIGURES
     [[ $status == "$want" && $(tail -n 1 "$t/out") == "$says"* ]] || bad "wanted $want '$says', got $status: $(cat "$t/out")"
     ok
 }
+dir=$t; now=$(part_of A) && [[ -z $now ]] || bad "a player without a log is in a part of a duel: $now"; ok
+printf '[mod multiplayer] PAIR duel is %s\n' free draft > "$t/A.mod.log"; [[ $(part_of A) == draft ]] || bad "the part is $(part_of A)"; ok
+rm "$t/A.mod.log"; unset dir
 d=$t/logs
 canned "$d"; judged 0 'PASS' bot "$d" yes
 [[ $(tail -n 1 "$t/out") == PASS ]] || bad "a whole PASS says more: $(cat "$t/out")"; ok
@@ -119,8 +122,9 @@ say 'figure refused: model not supported yet' >> "$d/A.mod.log"
 judged 1 "FAIL: first missing step: PairA shows PairBot's figure (figure refused: model not supported yet)" bot "$d" yes
 say 'figure shown name=PairBot model=2 poses=3' >> "$d/A.mod.log"; judged 0 PASS bot "$d" yes
 grep -qx "ok: PairA shows PairBot's figure (model=2 poses=3)" "$t/out" || bad "the figure is not in the verdict: $(cat "$t/out")"; ok
+canned "$d"; for caps in 70; do sed -i "s/$(pose 133 0 0)/$(pose 133 $caps 32)/" "$d/bot.jsonl"; judged 0 PASS bot "$d" yes; done # duels: 0x46
 canned "$d"; echo '{"type":"Relayed","channel":1,"from":1,"payload_hex":"'"$(pose 133 2 0)"'"}' >> "$d/bot.jsonl"
-sed -i 's/^{"type":"Rel{/{/' "$d/bot.jsonl"; judged 1 'FAIL: first missing step: the Poses claim visible fiends at most (caps 2, caps2 0)' bot "$d" yes
+sed -i 's/^{"type":"Rel{/{/' "$d/bot.jsonl"; judged 1 'FAIL: first missing step: the Poses claim duels and visible fiends at most (caps 2, caps2 0)' bot "$d" yes
 canned "$d"; sed -i "s/$(pose 133 0 0)/$(pose 133 0 32)/" "$d/bot.jsonl"; judged 0 PASS bot "$d" yes
 for caps2 in 1 2 16 33 64; do
     canned "$d"; sed -i "s/$(pose 133 0 0)/$(pose 133 0 $caps2)/" "$d/bot.jsonl"; judged 1 'FAIL: first missing step: the Poses claim' bot "$d" yes

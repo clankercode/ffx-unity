@@ -12,6 +12,7 @@ FFXU's multiplayer mod, over an ffx-multiplayer relay. It is **off by default in
 - The others who are in the same room of the game walk there as figures with their names, and the window says where each
   member is. Arrows, pings and waypoints on the map; chat; a way to the host's room; visible fiends; others' scenes.
 - Shared battles, for the party's players and the fiends'.
+- Duels, three characters against three, also with players of the desktop mod and the web version.
 - A short cut of the network does not lose the room: FFXU's link resumes it. When the relay itself goes, the window names
   the room that went with it.
 
@@ -37,8 +38,10 @@ What is sent, in a room this version plays in and while the link is up:
 | Place: the room's number and its name, cut to 96 bytes | 2, not kept | on joining and on each change of room (again if the name is put right just after) |
 
 - What a Pose **claims** (its two capability bytes; a host turns rules of the room on by them) is only what this game can do now:
-  visible fiends (0x20) where FFXU can begin their battles, and Fiend Master (0x10) in a room of shared battles where
-  everybody plays FFXU. Never duels (0x40, 0x80) or blitzball duels (0x01, 0x02): no FFXU can play those yet.
+  visible fiends (caps2 0x20) where FFXU can begin their battles, Fiend Master (caps2 0x10) in a room of shared battles where
+  everybody plays FFXU, and duels (caps 0x40, with both parity rules, 0x02 and 0x04, which they are fought by) while this game
+  can fight one; 0x80 beside it says that its player takes none just now. Never blitzball duels (caps2 0x01, 0x02): no FFXU can
+  play those yet.
 - What is shown: a member in our room, as a figure with their name and colour (a dark colour is raised until the name can be
   read, there and in the chat). One who is in a battle, loading or without a character, or in another room, is hidden, and
   so is one whose link is lost or who is away: their card says which, and not "here", until they are back. Figures move by the relay's clock and are smoothed by FFXU. While our own link is being
@@ -186,6 +189,36 @@ shared and the room is told whose game it is.
 - **Long messages**: only a Start is longer than 8 KiB. From the host's Go to its End none can count, so one that long is not
   even looked at then: a look costs by the length, and 33 KiB of them at the relay's limit took more than a slow game has.
 
+## Duels
+
+Two players of a room fight each other, three characters against three, in a normal battle on the Calm Lands duel ground.
+Nothing is won or lost by it, and what is used up comes back.
+
+- **To challenge somebody**: open the multiplayer window in a room; "Duels" is beside it. Pick the fair grounds, then press
+  Challenge beside a name. Where that is grey a line says why: the other's game cannot duel, they take no duels right now, they
+  are busy. The other has 20 seconds to accept. "Accept duel challenges" off keeps others from asking you; you can still ask them.
+- **Who can duel whom**: anybody in Wander and Fiend Master rooms. In a Co-op room only the host can, with any guest. Nobody who
+  watches. Each player duels with their own save, so not while a borrowed one is loaded, and only from free roam.
+- **Fair grounds** is the sphere level both teams are cut to for this duel: off, 30, 50 (as it is at first), 70 or 100. Who is
+  below it fights as built. Saves are never changed.
+- **The draft**: the challenger picks, then the other twice, the challenger twice, the other once. A character that either side
+  picks is gone for both. Each pick has 15 seconds; then your front line is picked for you. "Pass" leaves a place empty: the
+  team fights with one less.
+- **Before the fight** both teams are shown with the figures they will fight with. It starts 3 seconds after both pressed Fight.
+- **The fight**: who picked a character commands it, and plays its Overdrives. The room's time for a turn counts here too: who
+  lets it run out acts on instinct. Both teams use the challenger's items. There are no aeons, no Switch and no auto-battle
+  (F4 and the mods that play one step aside).
+- **Forfeit**, in the little window of the fight, pressed twice, loses the duel; so do Flee, leaving the room and a game that
+  falls silent for two turns' time. Before both games have loaded it is no loss: the duel is called off.
+- **Afterwards** your own save is back as it was, whoever won: HP, MP, items, gear, gil and place. A card says who won.
+- In a room of shared battles the others play on by themselves meanwhile, and sharing goes on when the duel is over.
+
+How it is done: `lib/duels.lua` agrees on the duel on channel 9, by the desktop mod's rules: challenge, draft, both teams'
+records, both yeses. `lib/duel_fight.lua` carries its battle on channel 3: the challenger's Start, a Ready of each, the
+challenger's Go, which counts for both when the relay brings it back, then commands, hashes, Overdrive results and Dropped. FFXU
+fights and judges it (`ffxu.battle_sync`, mod API 73). There is no End, and no saves are compared. Both games compare their
+hashes at every turn; when they part the window says so, and the duel is played on.
+
 ## Visible fiends
 
 In a room whose settings ask for them (`overworld_fiends`), the random battles walk about as fiends, the same ones for
@@ -209,8 +242,9 @@ alone, in a room of shared battles the host's is everybody's. Nobody has random 
 - It creates and joins **Wander** rooms, and where FFXU can share battles **Co-op** and **Fiend Master** rooms (below). Hunt
   rooms are listed in grey; a line under the list says that they need a later version of the mod.
 - It claims in its Poses what is said above, and nothing it cannot do.
-- It drops channels 9 and 10 (duels, blitzball duels) unread and sends nothing on them, nor on channel 3 (battles) out of a room
-  of shared battles.
+- It drops channel 10 (blitzball duels) unread and sends nothing on it. Channel 9 (duels) is heard while this game can fight one,
+  and channel 3 (battles) in a room of shared battles; in any other only for a duel of ours, and only from the two who fight it.
+- Another player's duel in a room of shared battles is not ours to play: its Start is answered with Dropped 10.
 - FFXU's own channel is 0xF0: each FFXU member sends one sticky announce there after joining ("FFXU", u8 version, u8 n and
   n feature names, u8 length and a data hash: what this FFXU can share, and the digest of its battle data). Other clients
   ignore it. Version 2 names shared battles "coop2": they go by the desktop mod's rules since then. An FFXU from before says
@@ -218,10 +252,10 @@ alone, in a room of shared battles the host's is everybody's. Nobody has random 
 - A room of a mode this FFXU cannot play is left **at once**, before the announce: a code can lead into one, and a host may turn
   a room into one. A room of shared battles is left after 5 seconds when a member who was there has not announced FFXU
   (`lib/ffxu_announce.lua`).
-- What others send is bounded a frame. The mod may be stopped after 20,000 steps in one call, and each of its five frame
+- What others send is bounded a frame. The mod may be stopped after 20,000 steps in one call, and each of its six frame
   handlers has that budget for itself. The most seen: the core 18,800, with everything on at once (chat, marks, the host's role
   on offer, a room of 16 and a shared battle of Overdrives) and one member flooding it; visible fiends and Hunt 11,200,
-  blitzball duels 16,800, duels 12,500, scenes and Possess 15,100. The tests hold each to 18,000, and the core with everything
+  blitzball duels 16,800, duels with their battle 11,700, their windows 5,600, scenes and Possess 15,100. The tests hold each to 18,000, and the core with everything
   on to 18,800: floods in rooms of 8 and of 16, with chat and without, in and out of battles, a whole room walking through a
   door together, and a full room left and joined again. Of what waits to be read, only a member's newest update, link state
   and announce count, and only the room's newest settings and table of pings: a game that stood still for two minutes comes
@@ -243,9 +277,10 @@ alone, in a room of shared battles the host's is everybody's. Nobody has random 
 
 ## Not there yet
 
-- **Hunt** (`lib/hunt.lua`), **duels** (`lib/duels.lua`, channel 9), **blitzball duels** (`lib/blitz.lua`, channel 10) and **Rally**
-  (`lib/rally.lua`) are written and tested over made-up games, but cannot be played. Hunt rooms are not joined. The three
-  others wait for calls that no FFXU has, so nothing of them is claimed or sent.
+- **Hunt** (`lib/hunt.lua`), **blitzball duels** (`lib/blitz.lua`, channel 10) and **Rally** (`lib/rally.lua`) are written and tested
+  over made-up games, but cannot be played. Hunt rooms are not joined. The two others wait for calls that no FFXU has, so
+  nothing of them is claimed or sent.
+- Duels of one character, duels for stakes, and a rematch button.
 - Watching a room as a spectator, handing the host's role on, removing members and changing a room's settings as its host.
 
 ## Files
@@ -261,9 +296,11 @@ alone, in a room of shared battles the host's is everybody's. Nobody has random 
 - **Shared battles**: `lib/battle.lua` the rules, `lib/battle_proto.lua` their messages, `lib/seats.lua` and `lib/turns.lua` who
   commands whom and when, `lib/fiend_master.lua` and `lib/fiend_ui.lua` the fiends' players, `lib/battle_hud.lua` the battle's
   window, `lib/overdrive.lua`, `lib/rally.lua`.
-- **Beside the core**: `lib/fiends.lua`, `lib/hunt.lua`, `lib/scene_mirror.lua`, `lib/possess.lua`, `lib/duels.lua`, `lib/blitz.lua`.
+- **Duels**: `lib/duels.lua` from the challenge to both yeses, `lib/duel_fight.lua` their battle, `lib/duel_ui.lua` the windows.
+- **Beside the core**: `lib/fiends.lua`, `lib/hunt.lua`, `lib/scene_mirror.lua`, `lib/possess.lua`, `lib/blitz.lua`.
 
 Tests: the EditMode classes `Multiplayer*Tests`. `tools/tests/net_relay_tests.sh Multiplayer` runs them all with a real relay on
 this machine; the `FFXU_TEST_*_VECTORS` variables name the relay's and the desktop mod's shared vectors. `tools/mp-pair.sh`
 plays live on this machine's own relay: `--bot` and `--two` in a Wander room, `--coop` and `--fiends` a whole shared battle of
-two players whose games are compared at every turn.
+two players whose games are compared at every turn, `--two --duel` two duels of theirs. `tools/tests/mp_cross_smoke.sh --with-ffxu
+--duel` has the web version's own modules agree on duels with a live FFXU.

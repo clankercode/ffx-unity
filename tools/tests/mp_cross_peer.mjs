@@ -9,6 +9,9 @@
 //   node mp_cross_peer.mjs bot --server 127.0.0.1:PORT [ffxmp-bot's options]
 //        stands in for ffxmp-bot in tools/mp-pair.sh: {"op":"join","code":"ABCD"} on stdin, JSON lines on stdout.
 //        Like host, it walks as --model (2, Yuna), so that there is a figure to see: 0 is "just my color ring".
+//        --duel both (tools/mp-pair.sh --bot --duel): takes a duel, and challenges the player to another one after it. The web
+//        client's own check judges each Start ({"event":"start","problem":null}). There is no game here, so its characters act on
+//        instinct at every turn the player's game tells the hash of, and after TURNS of them it gives its first duel up.
 //   node mp_cross_peer.mjs judge BOT.JSONL NAME
 //        did the web client read everything that player sent the bot?
 //   node mp_cross_peer.mjs codec < ASK.json > ANSWER.json
@@ -18,7 +21,7 @@
 import { readFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { deflateRawSync, inflateRawSync } from 'node:zlib';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { isAbsolute, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -85,7 +88,7 @@ class Peer {
       me: () => this.room?.you ?? 0, inRoom: () => this.room != null, now: () => performance.now(),
       relay: lib['pvp-channel'].relayTo(this.session), mode: () => this.room?.mode ?? 0, host: () => this.room?.host ?? 0,
       member: id => this.session.members.get(id) ?? null,
-      buildRecords: picks => ({ state: 'ready', team: sampleTeam(lib['pvp-wire'], picks) }),
+      buildRecords: (picks, bracket) => this.records(picks, bracket),
       faulted: e => { this.fault ??= e; },
     });
   }
@@ -103,6 +106,9 @@ class Peer {
       session.send({ type: T.HostAnswer, scope: 0, epoch: m.epoch, offer: m.offer, answer, why, ctx: answer === 1 ? m.ctx : new Uint8Array() });
     } else if (m.type === T.ReplayDone) this.settled = true;
     else if (m.type === T.Relayed && m.channel === CHANNEL.duel) this.duels.onRelayed(m, !this.settled);
+    else if (m.type === T.Relayed && m.channel === CHANNEL.battle && this.duel === 'both' && this.settled) {
+      this.reading = (this.reading ?? Promise.resolve()).then(() => this.onBattle(m)).catch(e => { this.fault ??= e; });
+    } else if (m.type === T.Relayed && m.channel === CHANNEL.pose) (this.caps ??= new Map()).set(m.from, this.lib['pose-caps'].readPoseCaps(m.payload)?.caps ?? 0);
   }
 
   connect(url) {
@@ -141,11 +147,110 @@ class Peer {
     if (flow.phase === PHASE.Preview && this.said !== flow.id) { this.said = flow.id; this.duels.send(flow.ready()); }
     return flow.phase;
   }
+
+  // The team this peer shows. In a live game it has to load: so it is the player's own records under our characters' names, or,
+  // once a Start has brought a whole save, what the web client makes of that one.
+  records(picks, bracket) {
+    const { 'pvp-wire': W, 'pvp-records': R } = this.lib, { flow } = this.duels;
+    if (this.duel !== 'both') return { state: 'ready', team: sampleTeam(W, picks) };
+    if (this.save) return { state: 'ready', team: R.team(this.save, picks, bracket, () => ({ hp: 0, mp: 0, stats: new Uint8Array(8) }), () => null) };
+    const theirs = flow.myTeam === W.TEAM.A ? flow.recordsB : flow.recordsA;
+    return theirs ? { state: 'ready', team: twins(W, theirs, picks) } : { state: 'wait' };
+  }
+
+  // The battle of a duel, as far as it can be played without a game.
+  async onBattle(m) {
+    const { coop: C, 'pvp-flow': F } = this.lib, { flow } = this.duels, kind = m.payload[0];
+    if (kind === C.KIND.Start) {
+      const s = await this.judge(m.payload, 'theirs', start => flow.admitsStart(start.opponent?.duelId ?? 0, m.from) ? null : 'this game has not agreed to it');
+      if (!s) return;
+      this.save ??= s.save;
+      this.fight = { id: s.battleId, them: m.from, mine: [...flow.draft.picksB], gives: true };
+      flow.toFight();
+      return this.battle(C.encodeSmall(C.KIND.Ready, s.battleId));
+    }
+    const { fight } = this, small = fight && C.decodeSmall(m.payload);
+    if (!small || small.battleId !== fight.id) return;
+    if (kind === C.KIND.Go) fight.go = true;
+    else if (kind === C.KIND.Ready && fight.ours && !fight.said) { fight.said = true; this.battle(C.encodeSmall(C.KIND.Go, fight.id), EVERYONE); }
+    else if (kind === C.KIND.Dropped) this.over(small.a === F.DROP.DuelSilent ? 'silent' : 'dropped');
+    else if (kind === C.KIND.Hash && fight.go) {
+      if (fight.gives && small.a > TURNS) { this.battle(C.encodeSmall(C.KIND.Dropped, fight.id, 1, 0), EVERYONE); return this.over('given up'); }
+      for (const actor of fight.mine) {
+        const block = new Uint8Array(0x48);
+        block[0] = actor;
+        this.battle(C.encodeCmd({ battleId: fight.id, turn: small.a, actor, block, gil: 0 }));
+      }
+    }
+  }
+  battle(payload, target = 0) { this.relay(CHANNEL.battle, payload, 0, target); }
+  over(how) {
+    const { flow } = this.duels, now = performance.now();
+    print({ event: 'over', battle: this.fight.id, how });
+    this.fight = null;
+    this.fought = (this.fought ?? 0) + 1;
+    this.after = now;
+    flow.finish(this.lib['pvp-sync'].RESULT.BForfeits, now);
+    flow.dismiss();
+  }
+  // Is a Start the duel that both agreed on? The web client says so, and a line tells what it said. The Start, or null.
+  async judge(payload, whose, first = () => null) {
+    const { coop: C, 'pvp-flow': F } = this.lib, agreed = F.PvpStart.agreedOf(this.duels.flow);
+    const s = await C.decodeStart(payload, (packed, size) => new Uint8Array(inflateRawSync(packed, { maxOutputLength: size })));
+    const problem = !s.ok ? s.error : first(s) ?? F.PvpStart.startProblem({ ...s, saveBlock: s.save }, s.a, s.b, agreed);
+    print({ event: 'start', whose, battle: s.battleId, rules: s.rules, bytes: payload.length, problem: problem ?? null });
+    return problem ? null : s;
+  }
+  // Each frame: the second duel's challenge, and its Start when the countdown is over.
+  async playBattle() {
+    const { coop: C, 'pvp-flow': F, 'pvp-wire': W } = this.lib, { flow } = this.duels, now = performance.now();
+    if (this.duel !== 'both' || !this.fought || this.making) return;
+    const them = this.caps && [...this.caps].find(([id, caps]) => id !== this.room.you && F.supportsDuels(caps))?.[0];
+    if (this.fought === 1 && them && now - this.after > 20_000 && (flow.phase === F.PHASE.Idle || flow.phase === F.PHASE.Closed)) {
+      this.after = now - 10_000; // (the player's game may still be busy: then again in ten seconds)
+      flow.dismiss();
+      this.challenge(them);
+    }
+    if (!flow.startDue(now) || this.fight) return;
+    this.making = true;
+    const { picksA, picksB } = flow.draft, me = this.room.you, id = ((me & 0xffff) << 16 | 2) >>> 0;
+    const body = C.encodeStart({ battleId: id, label: F.STAGE_LABEL, flags: F.START_FLAGS_DUEL, seed: new Uint8Array(randomBytes(C.SEED_SIZE)),
+      save: F.PvpStart.startBlock(this.save, flow.recordsA), seats: F.PvpStart.seats(picksA, me, picksB, flow.accepter),
+      rules: F.PvpStart.rules(OUR_CAPS(C), this.caps.get(flow.accepter)), a: F.ENCOUNTER_A, b: F.ENCOUNTER_B,
+      opponent: W.blockToBytes(F.PvpStart.block(flow.bracket, picksA, flow.recordsB, flow.id, flow.recordsA)) }, raw => new Uint8Array(deflateRawSync(raw)));
+    if (await this.judge(body, 'ours')) {
+      this.fight = { id, them: flow.accepter, mine: [...picksA], ours: true };
+      this.battle(body);
+      flow.toFight();
+    }
+    this.making = false;
+  }
   challenge(id) {
     const { flow } = this.duels;
     if (!flow.compose(id)) throw new Error(`${this.name}: the web client composes no challenge now`);
     this.duels.send(flow.send(performance.now()));
   }
+}
+
+// Of its first duel the peer plays so many turns. And what its Pose claims when it duels.
+const TURNS = 6, OUR_CAPS = C => C.POSE_CAP.Pvp | C.POSE_CAP.ParityRules | C.POSE_CAP.ParityRules2;
+
+// Another player's team under other characters' names: what a game could load of it, it can load of this one.
+function twins(W, theirs, characters) {
+  const { SAVE, REC } = W, names = ['Tidus', 'Yuna', 'Auron', 'Kimahri', 'Wakka', 'Lulu', 'Rikku'];
+  const records = characters.map((chr, i) => {
+    const r = theirs.records[i % theirs.records.length], own = (gear, weapon) => {
+      const g = Uint8Array.from(gear);
+      g[SAVE.GEAR_OWNER] = chr;
+      if (weapon) { g[SAVE.GEAR_MODEL] = W.weaponModelRange(chr).min; g[SAVE.GEAR_MODEL + 1] = SAVE.WEAPON_MODEL_HI; }
+      return g;
+    };
+    const name = new Uint8Array(REC.NAME);
+    [...names[chr]].forEach((c, at) => { name[at] = c < 'a' ? c.charCodeAt(0) - 65 + 0x50 : c.charCodeAt(0) - 97 + 0x70; });
+    const weapon = own(r.weapon, true), armour = r.ownedArmour.length ? own(r.armour) : r.armour;
+    return { ...r, chr, name, weapon, armour, ownedWeapons: [weapon], ownedArmour: r.ownedArmour.length ? [armour] : [] };
+  });
+  return { ...theirs, records };
 }
 
 // Three characters nobody's save has: every byte is made here, and the web client's own check finds them fit to fight.
@@ -175,7 +280,7 @@ function sampleTeam(W, characters) {
 }
 
 const PEER_MODULES = ['codec', 'session', 'transport', 'chat', 'handover', 'wander', 'pose-caps', 'mapmark', 'fiend-wire', 'scene-mirror',
-  'coop', 'pvp-wire', 'pvp-flow', 'pvp-channel'];
+  'coop', 'pvp-wire', 'pvp-flow', 'pvp-channel', 'pvp-sync', 'pvp-records'];
 
 // A Pose as a page in a Wander room writes it.
 function pose(lib, p) {
@@ -327,12 +432,13 @@ function walk(peer, lib, { center, radius, lap, room, model }) {
     if (!peer.room || !peer.settled) return;
     const turn = 2 * Math.PI * ((performance.now() - begun) / 1000 % lap) / lap, x = cx + radius * Math.cos(turn), z = cz + radius * Math.sin(turn);
     const facing = Math.atan2(Math.cos(turn), -Math.sin(turn)), speed = 2 * Math.PI * radius / lap;
-    const caps = peer.duel === 'off' ? 0 : lib.coop.POSE_CAP.Pvp | lib.coop.POSE_CAP.ParityRules | lib.coop.POSE_CAP.ParityRules2;
+    const caps = peer.duel === 'off' ? 0 : OUR_CAPS(lib.coop);
     peer.session.send({ type: peer.T.Relay, channel: CHANNEL.pose, target: 0, flags: STICKY,
       payload: pose(lib, { tick: tick++, room, x, y: cy, z, facing, speed, gait: speed, caps, model }) });
     if (tick % 150 === 1) peer.session.send({ type: peer.T.Relay, channel: CHANNEL.mark, target: 0, flags: 0,
       payload: lib.mapmark.writeMark({ op: 0, style: 0, ttl_s: 8, seq: ++seq & 0xffff, room, x, y: cy, z, snap_kind: 0, snap_id: 0 }) });
     peer.playDuel();
+    peer.playBattle().catch(e => { peer.fault ??= e; });
   }, 1000 / 15);
 }
 
@@ -384,6 +490,7 @@ async function bot(args) {
   const o = options(args, { server: '', name: 'WebBot', color: '0x4cc3f7ff', 'presence-sim': true, room: '0', center: '0,0,0', radius: '150',
     lap: '12', model: '2', linger: '', hide: '', features: '', 'handover-answer': 'silent', duel: 'off' });
   if (!ANSWERS.includes(o['handover-answer'])) wrong(`--handover-answer is one of ${ANSWERS.join(', ')}`);
+  if (!['accept', 'off', 'both'].includes(o.duel)) wrong('--duel is accept, both or off');
   const url = loopback(`ws://${o.server}/ffxmp`), where = place(o), lib = await web(...PEER_MODULES);
   const peer = new Peer(lib, { name: o.name, color: Number(o.color) >>> 0, answer: o['handover-answer'], duel: o.duel,
     heard: report(lib, new Set(o.hide.split(',').map(name => name.trim()))) });

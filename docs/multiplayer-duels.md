@@ -1,8 +1,9 @@
 # Duels: the records, the level sync and the rules
 
 Lanes `mp-duel-records` and `mp-duel-engine`. What travels, what a character fights with, both teams in one save block, the
-rules both games have to agree on, and how the battle is started and ended. `lib/duels.lua` has the way from a challenge to
-the Start; it does not call the battle yet (`ffxu.battle_sync`, [modding.md](modding.md#duels)). The fight itself is native:
+rules both games have to agree on, and how the battle is started and ended. In the bundled multiplayer mod `lib/duels.lua` has
+the way from a challenge to the Start, `lib/duel_fight.lua` the messages of the battle and `lib/duel_ui.lua` the windows (its
+README, "Duels"); they call `ffxu.battle_sync` ([modding.md](modding.md#duels)). The fight itself is native:
 [multiplayer-duel-engine.md](multiplayer-duel-engine.md).
 
 Code: `Assets/FFXU/Runtime/Modding/Net/Pvp*.cs`. It is ported from the desktop multiplayer mod's pure duel code, which is in
