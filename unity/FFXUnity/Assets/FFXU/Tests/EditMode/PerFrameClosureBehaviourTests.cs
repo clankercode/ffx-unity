@@ -426,7 +426,8 @@ namespace FFXU.Tests.EditMode
         public void AQuickSaveWhosePictureNeverComesIsTheWriteItWas()
         {
             var g = new Given { Thumbnail = new TaskCompletionSource<byte[]?>().Task };
-            AssertSame(Done(Before(_beforeOwner, g), "before"), Done(Lane(_nowOwner, g), "now"), g);
+            Task<SaveEntry> before = Before(_beforeOwner, g), now = Lane(_nowOwner, g); // both wait at once
+            AssertSame(Done(before, "before"), Done(now, "now"), g);
         }
 
         [Test] // "undo a load": written once the load's read has answered, be that in bytes or in a failure

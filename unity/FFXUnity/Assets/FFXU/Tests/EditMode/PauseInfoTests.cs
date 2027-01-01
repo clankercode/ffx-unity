@@ -279,7 +279,7 @@ namespace FFXU.Tests.EditMode
                         {
                             string before = OldOnce(OldTail(path, lines, bytes), repeat);
                             byte[] after = TailBytes(path, lines, bytes, repeat);
-                            Assert.That(after, Is.EqualTo(Encoding.UTF8.GetBytes(before)), $"lines {lines}, bytes {bytes}, repeat {repeat}, fed {fed}");
+                            FFXU.Tests.Same.Items(after, Encoding.UTF8.GetBytes(before), $"lines {lines}, bytes {bytes}, repeat {repeat}, fed {fed}");
                         }
             }
             string empty = Path.Combine(_root, "empty.log");

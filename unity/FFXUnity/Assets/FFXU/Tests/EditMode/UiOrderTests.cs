@@ -260,8 +260,9 @@ namespace FFXU.Tests
                 .SelectMany(f => File.ReadAllLines(f).Select((line, i) => (f, i, line)))
                 .Where(x =>
                 {
+                    if (!x.line.Contains("ToFront") && !x.line.Contains("ToBack") && !x.line.Contains("PlaceInFront") && !x.line.Contains("PlaceBehind")) return false;
                     if (x.line.Contains("order:")) return false;
-                    int comment = x.line.IndexOf("//");
+                    int comment = x.line.IndexOf("//", System.StringComparison.Ordinal);
                     string code = comment >= 0 ? x.line.Substring(0, comment) : x.line;
                     return Regex.IsMatch(code, @"\b(BringToFront|SendToBack|PlaceInFront|PlaceBehind)\s*\(");
                 })

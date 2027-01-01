@@ -164,8 +164,8 @@ namespace FFXU.Tests
                     case 2: body = With(Bytes(Limit()), random.Next(1, 22), (byte)random.Next(256)); break;
                     default: body = With(Bytes(Reel()), random.Next(1, 302), (byte)random.Next(256)); break;
                 }
-                if (OverdriveSyncCodec.TryRead(body, out OverdriveLimit l, out _)) { limits++; Assert.That(Bytes(l), Is.EqualTo(body)); }
-                if (OverdriveSyncCodec.TryRead(body, out OverdriveReel r, out _)) { reels++; Assert.That(Bytes(r), Is.EqualTo(body)); }
+                if (OverdriveSyncCodec.TryRead(body, out OverdriveLimit l, out _)) { limits++; Same.Items(Bytes(l), body); }
+                if (OverdriveSyncCodec.TryRead(body, out OverdriveReel r, out _)) { reels++; Same.Items(Bytes(r), body); }
             }
             Assert.That(limits, Is.GreaterThan(1000));
             Assert.That(reels, Is.GreaterThan(1000));

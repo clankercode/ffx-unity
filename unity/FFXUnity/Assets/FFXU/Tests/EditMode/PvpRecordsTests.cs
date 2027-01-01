@@ -228,7 +228,7 @@ namespace FFXU.Tests
                 b[random.Next(b.Length)] ^= (byte)(1 << random.Next(8));
                 var back = OpponentBlock.Read(b, out string why);
                 if (back == null) Assert.That(why, Is.Not.Empty);
-                else Assert.That(PvpSamples.Written(back), Is.EqualTo(b));
+                else Same.Items(PvpSamples.Written(back), b);
             }
         }
 

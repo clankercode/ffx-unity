@@ -152,9 +152,9 @@ namespace FFXU.Tests.EditMode
         }
 
         /// <summary>
-        /// Lane B594: the wedding train on a body that stands 4 s, walks straight on at <paramref name="walkSpeed"/> units a
-        /// second (3 s), turns 90 degrees left over half a second still walking, walks on 1.5 s and stops in 0.15 s, then
-        /// stands 4 s. Game time; <paramref name="speed"/> 2 is ×2 (each drawn frame two game frames).
+        /// Lane B594: the wedding train on a body that stands 2.5 s, walks straight on at <paramref name="walkSpeed"/> units a
+        /// second (1.5 s), turns 90 degrees left over half a second still walking, walks on 1.5 s and stops in 0.15 s, then
+        /// stands 3.5 s (the slowest settles in 2.2 s, and its rest is the last second). Game time; <paramref name="speed"/> 2 is ×2 (each drawn frame two game frames).
         /// </summary>
         internal static TrainMotion WalkTurnStop(int speed, float walkSpeed = 15f, System.Action<int, float, ClothChainDriver>? each = null)
         {
@@ -181,7 +181,7 @@ namespace FFXU.Tests.EditMode
                     }
 
                 float dt = speed / 60f;
-                const float stand = 4f, walk = 3f, turn = 0.5f, walkOn = 1.5f, stopIn = 0.15f, after = 4f;
+                const float stand = 2.5f, walk = 1.5f, turn = 0.5f, walkOn = 1.5f, stopIn = 0.15f, after = 3.5f;
                 float tStop = stand + walk + turn + walkOn;
                 float total = tStop + stopIn + after;
                 int frames = Mathf.RoundToInt(total / dt);
@@ -308,6 +308,14 @@ namespace FFXU.Tests.EditMode
         /// top speed in hiku19 (113/s, B594's before clips).</summary>
         private static readonly float[] TrainWalkSpeeds = { 15f, 60f, 113f };
 
+        /// <summary>The walks of the two tests below: both judge the same six, each walked once.</summary>
+        private static TrainMotion Walked(int speed, float walk)
+        {
+            if (!_walked.TryGetValue((speed, walk), out var m)) _walked[(speed, walk)] = m = WalkTurnStop(speed, walk);
+            return m;
+        }
+        private static readonly Dictionary<(int Speed, float Walk), TrainMotion> _walked = new Dictionary<(int Speed, float Walk), TrainMotion>();
+
         [TestCase(1)]
         [TestCase(2)]
         public void TheWeddingTrainStretchesNoMoreThanFabric(int speed)
@@ -320,7 +328,7 @@ namespace FFXU.Tests.EditMode
             var fails = new List<string>();
             foreach (float v in TrainWalkSpeeds)
             {
-                var m = WalkTurnStop(speed, v);
+                var m = Walked(speed, v);
                 TestContext.WriteLine($"x{speed} walk {v}/s: {Describe(m)}");
                 if (m.LinkMax > 0.03f) fails.Add($"walk {v}: a link stretches {m.LinkMax:P1}");
                 if (m.SeamMax > 0.2f) fails.Add($"walk {v}: the sheet between panels stretches {m.SeamMax:P0} ({m.Worst})");
@@ -338,7 +346,7 @@ namespace FFXU.Tests.EditMode
             var fails = new List<string>();
             foreach (float v in TrainWalkSpeeds)
             {
-                var m = WalkTurnStop(speed, v);
+                var m = Walked(speed, v);
                 TestContext.WriteLine($"x{speed} walk {v}/s: {Describe(m)}");
                 if (m.Overshoots > 1) fails.Add($"walk {v}: {m.Overshoots} overshoots (swing {m.Swing:F1})");
             }

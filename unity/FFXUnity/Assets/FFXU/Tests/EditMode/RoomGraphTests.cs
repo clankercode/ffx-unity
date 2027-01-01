@@ -25,6 +25,8 @@ namespace FFXU.Tests
         [TearDown]
         public void TearDown()
         {
+            // outside play mode Unity never tells the view it is destroyed, so its 3D scene is ended here
+            if (_host != null && _host.TryGetComponent(out RoomGraphView made)) made.Scene3DForTest.Dispose();
             if (_host != null) UnityEngine.Object.DestroyImmediate(_host);
             if (!string.IsNullOrEmpty(_tempDir) && Directory.Exists(_tempDir))
             {

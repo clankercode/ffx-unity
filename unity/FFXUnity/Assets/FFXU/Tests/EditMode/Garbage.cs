@@ -13,9 +13,9 @@ namespace FFXU.Tests
     /// thread pool has not run yet, a callback on its way) is not: it clears when they have run.
     /// <para>
     /// Release 244's full run found one of ten reloaded mods alive after one round
-    /// (<c>ModdingTests.TasksGoWithTheirModOverAHundredReloads</c>); 240 runs of it under a load of 40 to 90, and every
-    /// run alone, found none. So the test asks for a few rounds, a breath apart, and fails on what is alive after them:
-    /// a leak never clears, whatever the rounds.
+    /// (<c>ModdingTests.TasksGoWithTheirModOverManyReloads</c>, a hundred of them then); 240 runs of it under a load of
+    /// 40 to 90, and every run alone, found none. So the test asks for a few rounds, a breath apart, and fails on what
+    /// is alive after them: a leak never clears, whatever the rounds.
     /// </para>
     /// </summary>
     internal static class Garbage

@@ -138,10 +138,10 @@ namespace FFXU.Tests
                 _connection.Write(body);
                 Assert.That(ReadExactly(peer, 4), Is.EqualTo(new byte[] { 0, 0, 16, 0 }));
                 byte[] back = ReadExactly(peer, body.Length);
-                Assert.That(back, Is.EqualTo(body));
+                Same.Items(back, body);
                 peer.Send(new byte[] { 0, 0, 16, 0 });
                 peer.Send(back);
-                Assert.That(events.Next(), Is.EqualTo(body));
+                Same.Items(events.Next(), body);
                 Assert.That(events.Parts, Is.GreaterThan(0), "a long body says it is still arriving");
             }
         }
@@ -324,11 +324,11 @@ namespace FFXU.Tests
                     _connection.Write(body);
                     var frame = ReadClientFrame(peer);
                     Assert.That(frame.First, Is.EqualTo(0x82));
-                    Assert.That(frame.Payload, Is.EqualTo(body));
+                    Same.Items(frame.Payload, body);
                     peer.Send(size < 126 ? new byte[] { 0x82, (byte)size } : size < 65536 ? new byte[] { 0x82, 126, (byte)(size >> 8), (byte)size }
                         : new byte[] { 0x82, 127, 0, 0, 0, 0, 0, (byte)(size >> 16), (byte)(size >> 8), (byte)size });
                     peer.Send(body);
-                    Assert.That(events.Next(), Is.EqualTo(body));
+                    Same.Items(events.Next(), body);
                 }
                 Assert.That(events.Parts, Is.GreaterThan(0), "a long body says it is still arriving");
                 _connection.Write(new byte[] { NetType.Bye });

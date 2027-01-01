@@ -168,6 +168,7 @@ namespace FFXU.Tests.EditMode
                 if (Array.IndexOf(rel.Split('/'), "Tests") >= 0) continue;
                 files++;
                 string source = File.ReadAllText(file);
+                if (source.IndexOf("FrameClip", StringComparison.Ordinal) < 0) continue;   // it declares none, so it calls none
                 ClipCalls(source, out int inFile, out var off);
                 sites += inFile;
                 string[] lines = source.Split('\n');

@@ -10,7 +10,6 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
-using System.Security.Cryptography;
 using System.Text;
 using FFXU.Runtime;
 using FFXU.Runtime.Battle.Ragdolls;
@@ -284,9 +283,10 @@ namespace FFXU.Tests
 
     /// <summary>
     /// Hashes of the machine's real data folder, for the run-level and per-test guards. Files up to 1 MiB (all
-    /// settings, saves, thumbnails, reports and mod stores) are SHA-256 hashed; larger files (such as the gigabyte-scale
-    /// classic asset cache) are fingerprinted by length and UTC write ticks so every creation, deletion or write is
-    /// still caught without hashing gigabytes three times per run.
+    /// settings, saves, thumbnails, reports and mod stores) are read whole and hashed (Unity's own 128-bit hash: a played
+    /// folder has half a gigabyte of them, and SHA-256 in Mono took 6 s each time, three times a run); larger files
+    /// (such as the gigabyte-scale classic asset cache) are fingerprinted by length and UTC write ticks so every
+    /// creation, deletion or write is still caught without hashing gigabytes three times per run.
     /// <para>Unity's own runner/editor files (<c>TestResults*.xml</c>, <c>PerformanceTestResults.json</c>,
     /// <c>Player*.log</c>, <c>prefs</c> and <c>Unity/</c>) are excluded so sibling Unity checks, builds and tmc players
     /// sharing the box do not trip the guard. A concurrent non-isolated process writing directly to FFXU's own real data
@@ -349,7 +349,7 @@ namespace FFXU.Tests
                     : FormatUtcWithMs(LastWriteUtc);
                 string tag = Fingerprint.StartsWith("stat:", StringComparison.Ordinal)
                     ? Fingerprint
-                    : "sha256:" + (Fingerprint.Length > 8 ? Fingerprint.Substring(0, 8) : Fingerprint);
+                    : "hash:" + (Fingerprint.Length > 8 ? Fingerprint.Substring(0, 8) : Fingerprint);
                 return Length.ToString(CultureInfo.InvariantCulture) + " B, mtime " + time + ", " + tag;
             }
         }
@@ -802,6 +802,8 @@ namespace FFXU.Tests
                 && relative.EndsWith(".xml", StringComparison.OrdinalIgnoreCase);
         }
 
+        [ThreadStatic] private static byte[] _bytes;
+
         private static void Add(Dictionary<string, Entry> map, string root, string relative)
         {
             string path = Path.Combine(root, relative);
@@ -816,12 +818,14 @@ namespace FFXU.Tests
                     map[relative] = new Entry(true, false, length, mtimeUtc, "stat:" + length + ":" + mtimeUtc.Ticks);
                     return;
                 }
-                using var sha = SHA256.Create();
                 using var stream = new FileStream(path, FileMode.Open, FileAccess.Read,
-                    FileShare.ReadWrite | FileShare.Delete);
-                long hashedLength = stream.Length;
-                string hash = Convert.ToBase64String(sha.ComputeHash(stream));
-                map[relative] = new Entry(true, false, hashedLength, mtimeUtc, hash);
+                    FileShare.ReadWrite | FileShare.Delete, 1);
+                // one byte more than the limit: a file that grew past it since it was measured reads as another
+                var bytes = _bytes ??= new byte[MaxHashBytes + 1];
+                int count = 0;
+                for (int n; count < bytes.Length && (n = stream.Read(bytes, count, bytes.Length - count)) > 0;) count += n;
+                string hash = count == 0 ? "empty" : UnityEngine.Hash128.Compute(bytes, 0, count).ToString();
+                map[relative] = new Entry(true, false, count, mtimeUtc, hash);
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {

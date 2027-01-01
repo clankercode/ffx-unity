@@ -222,7 +222,7 @@ namespace FFXU.Tests
             Write("greedy69", Borrows + "local p = { x = 0, y = 0, z = 0, yaw = 0 }\n"
                 + "ffxu.on('update', function() while true do ffxu.field.pose_actor(2, p) end end)", Toml("greedy69", 69));
             var host = Load();
-            host.Fire(ModEvent.Update);
+            WithTheClockRunOut(() => host.Fire(ModEvent.Update));
             var mod = host.Find("greedy69");
             Assert.That(svc.Poses, Is.Not.Empty, "it did pose");
             Assert.That(mod.Budget.Tripped, Is.True, mod.Error);

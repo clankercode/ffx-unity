@@ -36,7 +36,9 @@ namespace FFXU.Tests
             foreach (string file in Directory.GetFiles(root, "*.cs", SearchOption.AllDirectories))
             {
                 string rel = Path.GetRelativePath(root, file).Replace('\\', '/');
-                string code = WithoutComments(File.ReadAllText(file));
+                string source = File.ReadAllText(file);
+                if (!rel.StartsWith("SelfTests/", StringComparison.Ordinal) && !source.Contains("SelfTestExit")) continue;
+                string code = WithoutComments(source);
                 if (!rel.StartsWith("SelfTests/", StringComparison.Ordinal) && !code.Contains("SelfTestExit.")) continue;
                 deletes += Delete.Matches(code).Count;
                 found.AddRange(Violations(code).Select(what => rel + ": " + what));

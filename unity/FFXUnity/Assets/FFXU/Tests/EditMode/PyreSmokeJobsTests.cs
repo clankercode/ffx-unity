@@ -48,7 +48,10 @@ namespace FFXU.Tests
         private static float AssertSame(Snap jobs, Snap managed, string what)
         {
             Assert.That(jobs.Pos.Count, Is.EqualTo(managed.Pos.Count), what + ": vertices");
-            Assert.That(jobs.Idx, Is.EqualTo(managed.Idx), what + ": indices");
+            // (NUnit walks a list an object at a time: it is asked only for the words of a difference)
+            bool sameIndices = jobs.Idx.Count == managed.Idx.Count;
+            for (int i = 0; sameIndices && i < jobs.Idx.Count; i++) sameIndices = jobs.Idx[i] == managed.Idx[i];
+            if (!sameIndices) Assert.That(jobs.Idx, Is.EqualTo(managed.Idx), what + ": indices");
             Assert.That(jobs.Culled, Is.EqualTo(managed.Culled), what + ": culled flies");
             float most = 0, pixels = 0;
             int far = 0;
@@ -66,10 +69,11 @@ namespace FFXU.Tests
                 float depth = Mathf.Max(1f, (managed.Pos[i] - eye).magnitude);
                 float px = (jobs.Pos[i] - managed.Pos[i]).magnitude / depth * pxPerUnit;
                 if (px > pixels) pixels = px;
+                if (px <= MaxPixels && d <= Loose) continue;
                 string at = $"{what}: vertex {i} of {jobs.Pos.Count} jobs {Full(jobs.Pos[i], jobs.A[i], jobs.B[i], jobs.C[i])} "
                     + $"managed {Full(managed.Pos[i], managed.A[i], managed.B[i], managed.C[i])}";
                 if (!(px <= MaxPixels)) Assert.Fail($"{at}: {px:G4} px apart");
-                if (!(d <= Loose)) Assert.Fail($"{at}: attribute difference {d:G4}");
+                Assert.Fail($"{at}: attribute difference {d:G4}");
             }
             Assert.That(far, Is.LessThanOrEqualTo(Math.Max(8, jobs.Pos.Count / 100)), $"{what}: vertices past {Tolerance}");
             TestContext.WriteLine($"{what}: {jobs.Pos.Count} vertices, {jobs.Idx.Count} indices, largest difference {most:G4}, "

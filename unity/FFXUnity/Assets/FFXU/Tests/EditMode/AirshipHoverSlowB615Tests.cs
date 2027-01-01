@@ -314,7 +314,7 @@ namespace FFXU.Tests
             }
             finally
             {
-                UnityEngine.Object.DestroyImmediate(screen.gameObject);
+                AirshipGlassMouseB586Tests.Close(screen);
             }
         }
 
@@ -337,7 +337,7 @@ namespace FFXU.Tests
             }
             finally
             {
-                UnityEngine.Object.DestroyImmediate(screen.gameObject);
+                AirshipGlassMouseB586Tests.Close(screen);
             }
         }
 
@@ -360,7 +360,7 @@ namespace FFXU.Tests
             }
             finally
             {
-                UnityEngine.Object.DestroyImmediate(screen.gameObject);
+                AirshipGlassMouseB586Tests.Close(screen);
             }
         }
 
@@ -391,7 +391,7 @@ namespace FFXU.Tests
             }
             finally
             {
-                UnityEngine.Object.DestroyImmediate(screen.gameObject);
+                AirshipGlassMouseB586Tests.Close(screen);
             }
         }
 
@@ -426,7 +426,7 @@ namespace FFXU.Tests
             }
             finally
             {
-                UnityEngine.Object.DestroyImmediate(screen.gameObject);
+                AirshipGlassMouseB586Tests.Close(screen);
             }
         }
 

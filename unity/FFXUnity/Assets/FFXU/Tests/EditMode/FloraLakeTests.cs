@@ -392,6 +392,7 @@ namespace FFXU.Tests.EditMode
             foreach (string cs in Directory.GetFiles(Path.Combine(runtime, "Look"), "*.cs", SearchOption.AllDirectories))
             {
                 string text = File.ReadAllText(cs);
+                if (text.IndexOf("Resources.Load<Shader>(\"", System.StringComparison.Ordinal) < 0) continue; // no load to match
                 // a bake shader loaded beside a copy is not a replacer: only the variable passed to new Material
                 // whose copy then takes the classic material's properties
                 foreach (Match load in Regex.Matches(text, @"(\w+)\s*=\s*Resources\.Load<Shader>\(""([^""]+)""\)"))
@@ -422,12 +423,14 @@ namespace FFXU.Tests.EditMode
             foreach (string k in new[] { "FFX_ALPHA_TEST", "FFX_UV_ANIM", "FFX_UV1", "FFX_UV_MORPH", "FFX_UV_SCROLL", "FFX_MAP" })
                 StringAssert.Contains(k, classicPass, "ClassicMap's TargetMask still has " + k);
             var seen = new System.Collections.Generic.HashSet<Shader>();
+            var sources = new System.Collections.Generic.List<(string File, string Text)>();   // read once, not once a name
+            foreach (string file in Directory.GetFiles(runtime, "*.shader", SearchOption.AllDirectories)) sources.Add((file, File.ReadAllText(file)));
             foreach (string name in names)
             {
                 Shader shader = name.IndexOf('/') >= 0 ? Shader.Find(name) : Resources.Load<Shader>(name);
                 if (shader == null && name.IndexOf('/') >= 0)
                 {
-                    string byName = ShaderFile(runtime, name);
+                    string byName = ShaderFile(sources, name);
                     if (byName != null && byName.Replace('\\', '/').Contains("/Resources/"))
                         shader = Resources.Load<Shader>(Path.GetFileNameWithoutExtension(byName));
                 }
@@ -445,7 +448,7 @@ namespace FFXU.Tests.EditMode
                 }
                 finally { UnityEngine.Object.DestroyImmediate(mat); }
                 if (shader == classic) continue;
-                string file = ShaderFile(runtime, shader.name);
+                string file = ShaderFile(sources, shader.name);
                 Assert.IsNotNull(file, shader.name + " source");
                 string text = File.ReadAllText(file);
                 StringAssert.Contains("UsePass \"FFXU/Classic/Map/TARGETMASK\"", text, shader.name + ": TargetMask is ClassicMap's pass");
@@ -453,13 +456,10 @@ namespace FFXU.Tests.EditMode
             }
         }
 
-        private static string ShaderFile(string runtime, string shaderName)
+        private static string ShaderFile(System.Collections.Generic.List<(string File, string Text)> sources, string shaderName)
         {
-            foreach (string file in Directory.GetFiles(runtime, "*.shader", SearchOption.AllDirectories))
-            {
-                string head = File.ReadAllText(file);
-                if (head.Contains("Shader \"" + shaderName + "\"")) return file;
-            }
+            string head = "Shader \"" + shaderName + "\"";
+            foreach (var (file, text) in sources) if (text.Contains(head)) return file;
             return null;
         }
 

@@ -22,9 +22,25 @@ namespace FFXU.Tests
     /// atlas list as many times as its lookup has ids, so <see cref="PurgeDestroyed"/> only removes a list entry together
     /// with its lookup entry. If a Unity update renames any of them, everything here quietly does nothing
     /// (<see cref="Missing"/> names it and <c>TextCoreTestFontsTests</c> says so).</para>
+    /// <para>A destroyed font's managed part also outlives it: TextCore's <c>TextResourceManager</c> has every font a text was
+    /// laid out with in static tables, and UI Toolkit's <c>StyleCache</c> has the computed styles that name one, for the
+    /// whole run. With each goes its table of kerning pairs: 0.8 MB for every panel a test lays a text out in (measured,
+    /// lane opt-tests-cloth-and-other). <see cref="PurgeDestroyed"/> takes the destroyed fonts out of the first and
+    /// empties their tables, whoever else still holds them (<see cref="ForgetDestroyed"/>).</para>
     /// </summary>
     internal static class TextCoreTestFonts
     {
+        /// <summary><c>TextResourceManager</c>'s tables: every font by its id (in a struct), by its name, and by its
+        /// family and style.</summary>
+        private static readonly string[] FontTableNames =
+        {
+            "s_FontAssetReferences", "s_FontAssetNameReferenceLookup", "s_FontAssetFamilyNameAndStyleReferenceLookup",
+        };
+        private static readonly Type? FontTablesType = typeof(FontAsset).Assembly.GetType("UnityEngine.TextCore.Text.TextResourceManager");
+        private static readonly FieldInfo? PairsField =
+            typeof(FontAsset).GetField("m_FontFeatureTable", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+        private static readonly List<object> DestroyedKeys = new List<object>();
+
         private const BindingFlags AnyStatic = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
 
         private static readonly string[] QueueNames =
@@ -52,6 +68,14 @@ namespace FFXU.Tests
                 if (QueueField(name) == null) return "FontAsset." + name;
                 if (LookupField(name)?.FieldType.GetMethod("Remove", new[] { typeof(int) }) == null)
                     return "FontAsset." + name + "Lookup.Remove(int)";
+            }
+            if (PairsField?.FieldType != typeof(FontFeatureTable)) return "FontAsset.m_FontFeatureTable";
+            foreach (string name in FontTableNames)
+            {
+                FieldInfo? table = FontTablesType?.GetField(name, AnyStatic);
+                if (table == null || !typeof(IDictionary).IsAssignableFrom(table.FieldType)) return "TextResourceManager." + name;
+                Type held = table.FieldType.GetGenericArguments()[1];
+                if (held != typeof(FontAsset) && FontOf(held) == null) return "TextResourceManager." + name + "'s fontAsset";
             }
             return null;
         }
@@ -102,7 +126,57 @@ namespace FFXU.Tests
             int dropped = 0;
             foreach (string name in QueueNames)
                 dropped += Purge(QueueField(name), LookupField(name));
+            ForgetDestroyed();
             return dropped;
+        }
+
+        /// <summary>
+        /// Takes the destroyed fonts out of <c>TextResourceManager</c>'s tables and empties their kerning pairs. An entry goes
+        /// by the font it holds, not by that font's name: a live font of the same name keeps its own. Returns how many
+        /// entries went; never throws.
+        /// </summary>
+        internal static int ForgetDestroyed()
+        {
+            int forgotten = 0;
+            try
+            {
+                foreach (string name in FontTableNames)
+                {
+                    if (!(FontTablesType?.GetField(name, AnyStatic)?.GetValue(null) is IDictionary table)) continue;
+                    DestroyedKeys.Clear();
+                    foreach (DictionaryEntry entry in table)
+                    {
+                        object? held = entry.Value is FontAsset || entry.Value == null ? entry.Value : FontOf(entry.Value.GetType())?.GetValue(entry.Value);
+                        // destroyed, not a real null: as in Purge
+                        if (!(held is UnityEngine.Object font) || font != null) continue;
+                        DestroyedKeys.Add(entry.Key);
+                        PairsField?.SetValue(held, Activator.CreateInstance(PairsField.FieldType, nonPublic: true));
+                    }
+                    foreach (object key in DestroyedKeys) table.Remove(key);
+                    forgotten += DestroyedKeys.Count;
+                }
+            }
+            catch (Exception)
+            {
+                // A guard, as Purge is: an unexpected internal shape must never fail a test that did nothing wrong.
+            }
+            DestroyedKeys.Clear();
+            return forgotten;
+        }
+
+        private static FieldInfo? FontOf(Type reference) =>
+            reference.GetField("fontAsset", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+
+        /// <summary>A font's kerning pairs, destroyed or not, for tests.</summary>
+        internal static object? Pairs(FontAsset font) => PairsField?.GetValue(font);
+
+        /// <summary>The fonts TextCore's tables hold, destroyed ones among them, for tests.</summary>
+        internal static List<object?> Remembered()
+        {
+            var fonts = new List<object?>();
+            if (FontTablesType?.GetField(FontTableNames[0], AnyStatic)?.GetValue(null) is IDictionary table)
+                foreach (object reference in table.Values) fonts.Add(FontOf(reference.GetType())?.GetValue(reference));
+            return fonts;
         }
 
         /// <summary>

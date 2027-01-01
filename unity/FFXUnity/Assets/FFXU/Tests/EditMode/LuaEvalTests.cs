@@ -192,11 +192,21 @@ namespace FFXU.Tests
             StringAssert.Contains("probe-cond-boom", r.Error, "a condition that errors says so instead of 'never true'");
 
             // The error belongs to the wait whose condition raised: a later wait is not blamed for it.
-            var later = session.Run(
+            // Stepped by hand, and its time runs out only in the second wait: with 40 ms on the clock the first one timed
+            // out once in a full run, rightly with its own error, and the test was red.
+            var call = session.Begin(
                 "local n = 0\n" +
                 "ffxu.dev.wait_until(function() n = n + 1; if n == 1 then error('stale-boom') end return true end)\n" +
-                "ffxu.dev.wait_until(function() return false end)", 200, 40);
-            Assert.That(later.Ok, Is.False, later.Error);
+                "ffxu.dev.wait_until(function() return false end)", 200, 60000);
+            session.Step(call);
+            session.Step(call);
+            StringAssert.Contains("stale-boom", call.LastConditionError, "the first wait's condition raised");
+            session.Step(call);
+            Assert.That(call.Done, Is.False, "the second wait has begun");
+            call.Timeout = 0;
+            session.Step(call);
+            var later = call.Result;
+            Assert.That(call.Done && !later.Ok, Is.True, later.Error);
             StringAssert.Contains("timed out", later.Error);
             StringAssert.DoesNotContain("stale-boom", later.Error, "a stale error of another wait in a later wait's timeout");
         }
@@ -684,6 +694,9 @@ namespace FFXU.Tests
             // HostCallSteps, and about 1,250 dumps took longer than 20 ms on x-left, so the stop came at FreeSteps, not
             // at the deadline. That is the excuse working as meant; the host-call loops now spend FreeSteps first in
             // plain Lua (well under a millisecond), so the 5 ms bound measures the stop itself.
+            // The further runs are only for a run that was held up: a script and a budget are done at the first run
+            // inside their bound. A full collection of the editor's heap is most of this test's time (30 took 15 s), so
+            // the first run takes the heap as it is and the three after it, if it comes to them, a collected one.
             double perCore = LoadPerCore();
             bool quiet = perCore <= 0.75;
             TestContext.WriteLine("load " + perCore.ToString("0.00") + " per core");
@@ -699,11 +712,15 @@ namespace FFXU.Tests
             foreach (string loop in loops)
             foreach (int budget in new[] { 20, 50 })
             {
+                bool grows = loop.Contains("t[#t + 1]");
                 double best = double.MaxValue, bestClean = double.MaxValue;
-                for (int run = 0; run < 3; run++)
+                for (int run = 0; run < 4; run++)
                 {
-                    GC.Collect();
-                    GC.WaitForPendingFinalizers();
+                    if (run > 0)
+                    {
+                        GC.Collect();
+                        GC.WaitForPendingFinalizers();
+                    }
                     int collections = GC.CollectionCount(0);
                     var r = session.Run(loop, budget, 5000);
                     bool clean = GC.CollectionCount(0) == collections;
@@ -715,8 +732,8 @@ namespace FFXU.Tests
                     Assert.That(r.OverMs, Is.GreaterThanOrEqualTo(0));
                     if (r.OverMs < best) best = r.OverMs;
                     if (clean && r.OverMs < bestClean) bestClean = r.OverMs;
+                    if (grows ? best <= 200 : !quiet || bestClean <= 5) break;
                 }
-                bool grows = loop.Contains("t[#t + 1]");
                 if (grows)
                     Assert.That(best, Is.LessThanOrEqualTo(200), "a growing table's stop does not hang\n" + loop + " @" + budget + " ms");
                 else if (quiet && bestClean < double.MaxValue)

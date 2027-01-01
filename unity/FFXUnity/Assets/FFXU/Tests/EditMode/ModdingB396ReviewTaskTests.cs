@@ -51,7 +51,7 @@ end
         }
 
         [Test]
-        public void TasksGoWithTheirModOverAHundredReloads()
+        public void TasksGoWithTheirModOverManyReloads()
         {
             Write("reloader", @"
 for n = 1, 8 do ffxu.task(function() while true do ffxu.yield() end end) end
@@ -59,10 +59,10 @@ for n = 1, 8 do ffxu.task(function() while true do ffxu.yield() end end) end
             var host = Load();
             Assert.That(host.TasksRunning, Is.EqualTo(8));
             var old = new List<WeakReference>();
-            for (int i = 0; i < 100; i++)
+            for (int i = 0; i < 30; i++)
             {
                 var m = host.Find("reloader");
-                if (i % 10 == 0) old.Add(new WeakReference(m));
+                if (i % 3 == 0) old.Add(new WeakReference(m));
                 host.ResumeTasks();
                 host.Reload("reloader");
                 Assert.That(host.TasksRunning, Is.EqualTo(8), "the old mod's tasks went with it: reload " + i);

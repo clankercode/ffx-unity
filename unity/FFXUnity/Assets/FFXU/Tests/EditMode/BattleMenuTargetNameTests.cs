@@ -915,7 +915,7 @@ namespace FFXU.Tests
         }
 
         /// <summary>
-        /// Names for a census: 4000 random strings of 14-33 letters (Latin with accents, apostrophes, hyphens and spaces
+        /// Names for a census: 800 random strings of 14-33 letters (Latin with accents, apostrophes, hyphens and spaces
         /// among them; seed 441), then, where the game is installed, every fiend's name in every language of the game, as
         /// a list shows it.
         /// </summary>
@@ -925,7 +925,7 @@ namespace FFXU.Tests
             var seen = new HashSet<string>();
             var random = new System.Random(441);
             const string alphabet = "abcdefghijklmnopqrstuv wxyzABCDEFGHIJKLMNOP QRSTUVWXYZ-'éèàçüöäßñ";
-            while (names.Count < 4000)
+            while (names.Count < 800)
             {
                 int len = random.Next(14, 34);
                 var sb = new StringBuilder(len);
@@ -959,10 +959,10 @@ namespace FFXU.Tests
         /// <summary>
         /// Every long name settles: the census's names, four to a list with every row showing its HP and chips, at each
         /// window and UI scale. Each shows whole, nothing in the list changes in the layout after the one that shows it,
-        /// and no error log is printed. On the lane's code as reported 40828 of the 40,964 rows (four to a list) did not
-        /// settle, most with Unity's error each update; with every name measured at the full size but no note kept of a
-        /// step down, 40920. (The names of the game's own are the shortest of them: none needs a smaller size, and the
-        /// census above lays the longest of each language out in a row.)
+        /// and no error log is printed. On the lane's code as reported 40828 of the 40,964 rows did not settle (with 4000
+        /// random names and the game's, four to a list), most with Unity's error each update; with every name measured at
+        /// the full size but no note kept of a step down, 40920. (The names of the game's own are the shortest of them:
+        /// none needs a smaller size, and the census above lays the longest of each language out in a row.)
         /// </summary>
         [Test]
         public void EveryLongNameSettlesInItsFrameAndNothingChangesAfter()

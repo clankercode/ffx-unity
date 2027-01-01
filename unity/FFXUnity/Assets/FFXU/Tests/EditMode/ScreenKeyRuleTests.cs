@@ -210,14 +210,17 @@ namespace FFXU.Tests.EditMode
                 files++;
                 string rel = path.Substring(RuntimeDir.Length + 1).Replace('\\', '/');
                 string[] lines = File.ReadAllLines(path);
+                // every read this looks for has the word in it (tKey, Key.T, Key[])
+                if (!Array.Exists(lines, l => l.IndexOf("Key", StringComparison.Ordinal) >= 0)) continue;
                 // The enclosing method is the last declaration at or above the line: carried down in one pass (a
                 // search back from every line was quadratic and ran past the 180 s timeout on a loaded box).
                 string method = "";
                 for (int i = 0; i < lines.Length; i++)
                 {
                     string line = lines[i];
-                    var declaration = Declaration.Match(line);
-                    if (declaration.Success) method = declaration.Groups[1].Value;
+                    // (a field's line has no bracket to end the match at, and was tried every way first)
+                    if (line.IndexOf('(') >= 0 && Declaration.Match(line) is { Success: true } declaration) method = declaration.Groups[1].Value;
+                    if (line.IndexOf("Key", StringComparison.Ordinal) < 0) continue;
                     if (line.TrimStart().StartsWith("//", StringComparison.Ordinal)) continue;
                     bool activity = ActivityCheck(method);
                     string code = line.Contains("//") ? line.Substring(0, line.IndexOf("//", StringComparison.Ordinal)) : line;

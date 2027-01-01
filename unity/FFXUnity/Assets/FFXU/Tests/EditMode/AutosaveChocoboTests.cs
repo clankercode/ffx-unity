@@ -388,7 +388,7 @@ namespace FFXU.Tests.EditMode
                 Assert.That(edge, Is.EqualTo(0), $"{look} frame {f} stays inside its cell (mips never bleed a neighbour)");
                 if (f > 0) Assert.That(diff, Is.GreaterThan(1200), $"{look} frame {f} animates");
             }
-            Assert.That(AutosaveCactuarSprite.BuildPixels(look), Is.EqualTo(pixels), $"{look} draws the same sheet every time");
+            FFXU.Tests.Same.Items(AutosaveCactuarSprite.BuildPixels(look), pixels, $"{look} draws the same sheet every time");
             string preview = Environment.GetEnvironmentVariable("FFXU_CACTUAR_PREVIEW");
             if (!string.IsNullOrEmpty(preview) && look == AutosaveCactuarSprite.Shipped)
             {
@@ -402,7 +402,7 @@ namespace FFXU.Tests.EditMode
         public void CactuarSheetIsTheShippedLookAsAMippedTrilinearTexture()
         {
             var pixels = AutosaveCactuarSprite.BuildPixels();
-            Assert.That(pixels, Is.EqualTo(AutosaveCactuarSprite.BuildPixels(AutosaveCactuarSprite.Shipped)));
+            FFXU.Tests.Same.Items(pixels, AutosaveCactuarSprite.BuildPixels(AutosaveCactuarSprite.Shipped));
             var tex = AutosaveCactuarSprite.CreateTexture(pixels);
             try
             {
