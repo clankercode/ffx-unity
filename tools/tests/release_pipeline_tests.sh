@@ -228,7 +228,7 @@ EOF
 chmod +x "$bin"/*
 mkdir -p "$tmp/player-logs"
 export PATH="$bin:$PATH" CALLS=$tmp/calls FAKE_LOGS=$tmp/player-logs FFXU_PROGRESS_ROOT=$progress FFXU_MIN_AVAIL_MB=0 \
-    FFXU_RELEASE_BOX_DIR=/data/shared/none FFXU_RELEASE_SKIP=cameras,smoke,overdrive,menu-open,save-editor FFXU_RELEASE_RETRY_WAIT=0
+    FFXU_RELEASE_BOX_DIR=$tmp/box FFXU_RELEASE_SKIP=cameras,smoke,overdrive,menu-open,save-editor FFXU_RELEASE_RETRY_WAIT=0
 proven=$main/.scratch/proven
 : > "$CALLS"
 git -C "$main" worktree add -q -b lane/lane "$lane"

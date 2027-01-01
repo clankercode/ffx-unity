@@ -2066,6 +2066,9 @@ editors share) live on. Each run ends with a line that says what it used; the nu
 takes back before it ends anything. Where `systemd-run --user` does not work, the command runs without the caps and says so.
 A remote editor (`FFXU_UNITY_HOST`) is not limited by this: its memory is the other host's.
 
+Measured on 2027-01-01: EditMode `core` holds 7.6 GB that can't be given back, close to its 8 GB; `cloth` used 4.2 GB with
+file cache, a player build holds 6.1 GB. Two such runs at once come near the slice's 18 GB, three don't fit in it.
+
 ## Application icon (lane B450 exe-icon)
 
 Every platform's icon comes from one texture: `Assets/FFXU/Branding/FFXUIcon.png` (1024 px, square, transparent
