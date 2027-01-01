@@ -122,7 +122,8 @@ connection, it goes on at once.
 Chat on. It names the one thing that is in the way (Chat is off, no connection, a connection that began without chat, a
 relay that has none) and the next step, stands over the Esc menu too, and has a button for the multiplayer window when that
 is closed. It follows what you do, and turns into the chat as soon as there is one. A relay without chat is also told of
-once in a run, when you connect with Chat on. Closing what it says then does not hide the chat of another relay.
+once in a run, when you connect with Chat on. Closing what it says then does not hide the chat of another relay,
+and turning Chat on brings back a chat that was hidden, also when it starts only with a later connection.
 
 - **The window** stands at the bottom left and can be moved. Press **/** (or L, N or B, when another mod has it; the window
   names the key) or "Write" to write. The / you press stands in the field already, so `/block Yuna` can be typed right on: a

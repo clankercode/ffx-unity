@@ -1090,6 +1090,63 @@ namespace FFXU.Tests
             Assert.That((p.Item("todo") != null, Ticked(p)), Is.EqualTo((true, true)));
         }
 
+        /// <summary>Turning Chat on is the wish to see it, also where an old "hidden" is stored and there is no chat yet (lane B621, M1).</summary>
+        [Test]
+        public void ChatTurnedOnBeforeTheLinkIsSeenThoughItWasHidden([Values("close", "restart")] string then)
+        {
+            string settings = Path.Combine(_dir, "settings");
+            using (var first = new Player(_dir, settings: settings))
+            {
+                first.Frames(20);
+                first.Host.CloseByPlayer(first.Window("chat"));
+                first.Host.StepModSetting(Id, "chat", 1);
+                first.Frames(20);
+                Assert.That(first.Mod.Script.DoString("return ffxu.store.chat_shown").Boolean, Is.False, "hidden is kept");
+            }
+            var p = new Player(_dir, connect: false, chat: false, settings: settings);
+            try
+            {
+                p.Frames(20);
+                Assert.That(p.Window("chat"), Is.Null);
+                p.Host.StepModSetting(Id, "chat", 1);
+                p.Frames(20);
+                Assert.That(p.Text("chat"), Does.Contain("Not connected to a relay."));
+                if (then == "close") p.Host.CloseByPlayer(p.Window("chat"));
+                else
+                {
+                    p.Dispose();
+                    p = new Player(_dir, connect: false, chat: false, settings: settings);
+                }
+                p.Frames(20);
+                Assert.That((p.Window("chat"), Ticked(p)), Is.EqualTo(((ModWindow)null, false)), "no notice now");
+                p.Click("lobby", "Connect");
+                p.Frame();
+                p.Greet(9, 99, 7);
+                p.Frames(20);
+                Assert.That(p.Hello.Features, Is.EqualTo(7u));
+                Assert.That((p.Item("todo") != null, Ticked(p)), Is.EqualTo((true, true)), "the chat is there");
+            }
+            finally { p.Dispose(); }
+        }
+
+        /// <summary>A relay that was asked and has no chat is not worth another Connect, with Chat off as well (lane B621, m2).</summary>
+        [Test]
+        public void WithChatOffARelayKnownToHaveNoneIsSaidToHaveNone()
+        {
+            using var p = new Player(_dir, features: 6);
+            p.Frames(20);
+            Assert.That(p.Text("chat"), Does.Contain("This relay has no chat."));
+            p.Host.StepModSetting(Id, "chat", 1);
+            p.Frames(20);
+            Assert.That((p.Window("chat"), Ticked(p)), Is.EqualTo(((ModWindow)null, false)), "Chat off takes the window");
+            Tick(p);
+            Assert.That(p.Text("chat"), Does.Contain("This relay has no chat.").And.Not.Contain("Connect again"));
+            p.Click("lobby", "Disconnect");
+            p.Frames(20, 100);
+            Assert.That(p.Text("chat"), Does.Contain("Chat is off.").And.Contain("then press Connect"), "another relay may have it");
+            Assert.That(p.Chat(), Is.Empty);
+        }
+
         /// <summary>On a real panel: whole on the screen where it comes up, and where it comes back after a drag and on a smaller screen.</summary>
         [Test]
         public void TheWindowIsNeverOffTheScreen([Values] bool granted)
@@ -1221,6 +1278,33 @@ namespace FFXU.Tests
                 p.Frames(20);
                 Assert.That((p.Window("chat") != null, p.Field), Is.EqualTo((true, "half a li")), "bits " + bits);
             }
+        }
+
+        /// <summary>Bits that say nothing of their own go by what came before, and that is noted with the chat hidden too (lane B621, m1).</summary>
+        [TestCase(Fight, Menu + Nobody, TestName = "TheKeyOpensNoHiddenChatOnTheResultsPage")]
+        [TestCase(Cutscene, Cutscene + Load, TestName = "TheKeyOpensNoHiddenChatInALoadOfAScene")]
+        [TestCase(Cutscene, Cutscene + Menu, TestName = "TheKeyOpensNoHiddenChatInAMenuOfAScene")]
+        public void TheKeyOpensNoHiddenChat(int begins, int then)
+        {
+            using var p = new Player(_dir);
+            p.Stand();
+            p.Join();
+            p.Frames(20);
+            p.Host.CloseByPlayer(p.Window("chat"));
+            p.Frames(20);
+            p.State.SceneBits = begins;
+            p.Frames(20); // (no key here: a press looks for itself where we are, and would note it)
+            p.State.SceneBits = then;
+            p.Frames(20);
+            p.Key();
+            p.Frames(20);
+            Assert.That((p.Window("chat"), Ticked(p), p.PoseState() & 64), Is.EqualTo(((ModWindow)null, false, 0)));
+            p.State.SceneBits = 0;
+            p.Frames(20);
+            Assert.That(p.Window("chat"), Is.Null, "still hidden after it");
+            p.Key();
+            p.Frames(20);
+            Assert.That((p.Field != null, Ticked(p)), Is.EqualTo((true, true)), "on the field the key brings it");
         }
 
         /// <summary>The key was heard in a battle, where the window is not to be seen, and opened a field for later.</summary>

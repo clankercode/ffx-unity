@@ -1014,7 +1014,7 @@ ffxu.on("frame", function()
   local jammed = jam_ms and now - jam_ms < JAMMED_FOR_MS or false
   local draws = lobby:due(now, busy) and (not jammed or now - lobby.drawn_ms >= JAMMED_DRAW_MS)
   battle.jammed = jammed
-  if chat_ui.up then chat_ui:follow() end
+  if talk.granted or chat_ui.up then chat_ui:follow() end -- (a hidden chat too: the key goes by where we are)
   local chats = chat_ui.up and not draws and chat_ui:due(now, busy) and (not jammed or now - chat_ui.drawn_ms >= JAMMED_DRAW_MS / 2)
   if link then
     local fixed, chatting

@@ -60,7 +60,11 @@ function ui.new(talk, where)
     asked = false, up = false, told = false, away = false, dirty = true, drawn_ms = -DRAW_MS, touched = 0 }, ui)
   talk.refused = function(said, reason, retry_ms) self:refused(said, reason, retry_ms) end
   talk.over = function() self:over() end
-  talk.turned = function(on) self:show(on) end -- whoever turns Chat on in Settings wants to see it
+  -- Whoever turns Chat on in Settings wants to see it: that is kept at once, for the chat may come only with a later connection.
+  talk.turned = function(on)
+    if on then self.shown, ffxu.store.chat_shown = true, true end
+    self:show(on)
+  end
   self:menu()
   return self
 end
@@ -127,7 +131,8 @@ end
 -- The player wants the window, or wants it gone. Without chat that hides no chat: closing what it says then is not kept.
 function ui:show(on)
   if self.talk.granted then self.shown, ffxu.store.chat_shown = on, on else self.asked = on end
-  if on and not self.up then self.away = elsewhere(false) end -- (nobody looked while there was no window)
+  -- (without chat nobody looked while there was no window; with it main.lua follows in every frame, hidden or not)
+  if on and not self.up and not self.talk.granted then self.away = elsewhere(false) end
   self:news()
 end
 
@@ -514,6 +519,10 @@ end
 function ui:missing()
   local talk, link = self.talk, self.where.link()
   local off = link == "off" or link == "closed"
+  -- This relay was asked and has none: also with Chat off now, another Connect to it would bring nothing.
+  if talk.asked and not talk.able and not off and link ~= "connecting" then
+    return "This relay has no chat.", "All else works. To chat, connect to a relay that has it.", false
+  end
   if not talk.on then
     local turn = "Turn Chat on in Settings \u{203A} Mods \u{203A} Multiplayer"
     if talk.able then return "Chat is off.", turn .. ": it goes on at once.", false end
@@ -523,8 +532,7 @@ function ui:missing()
   if not talk.asked then
     return "Chat starts with your next connection.", "This one began without it: press Disconnect in the multiplayer window, then Connect.", true
   end
-  if link == "connecting" then return "Connecting...", "Chat starts when the relay answers.", false end
-  return "This relay has no chat.", "All else works. To chat, connect to a relay that has it.", false
+  return "Connecting...", "Chat starts when the relay answers.", false
 end
 
 function ui:window(show, items)
