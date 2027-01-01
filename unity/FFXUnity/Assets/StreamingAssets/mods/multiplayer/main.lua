@@ -369,7 +369,13 @@ Chat.settings(talk, function() return room:list() end)
 region = Regions.tracker()
 chat_ui = ChatUi.new(talk, { room = room, figures = function() return avatars.figures end, region = function() return region.region end,
   name_of = function(id) return (Regions.name(id)) end,
-  region_name = function() return Regions.name(region.region) or "This region" end })
+  region_name = function() return Regions.name(region.region) or "This region" end,
+  link = function() return app.state() end, lobby_open = function() return lobby.open end,
+  open_lobby = function()
+    if lobby.open then return end
+    lobby:toggle()
+    lobby:menu()
+  end })
 ffxu.on("key", function(name)
   if name == "chat" then chat_ui:write(true) else follow:press(name) end
 end)
@@ -417,6 +423,7 @@ function app.connect(name, color)
   Lobby.coop, Lobby.fiends = battle.can ~= nil, Announce.FIENDS
   app.handle = ""
   say(nil)
+  chat_ui:news()
 end
 
 function app.disconnect()
@@ -471,6 +478,7 @@ end
 
 function app.leave() if room:joined() then leave() end end
 
+function app.toggled() chat_ui:news() end
 lobby = Lobby.new(app)
 
 -- Our ping and waypoint keys, only over a link that works: a ping that waits for its return comes when nobody looks any more.
@@ -503,6 +511,7 @@ ffxu.on("net_state", function(state, why)
     forget_messages()
     app.handle = info.handle
     talk:welcome(info)
+    chat_ui:welcomed()
     app.rooms, app.more_rooms = {}, 0
     lobby:rooms_changed({})
     ffxu.log("connected as " .. info.handle)
@@ -513,6 +522,7 @@ ffxu.on("net_state", function(state, why)
     end
   end
   lobby:changed()
+  chat_ui:news()
 end)
 
 -- The room list, a slice a frame, when there is one. A newer list ends the reading of an older one. (No ffxu.task: each one costs 2 MiB.)
@@ -993,7 +1003,7 @@ end
 
 -- What the window and our own part of a frame take in the room as it is now, and how much of that part is the chat's.
 local function costs()
-  local chatting = talk.able and CHATTING or 0
+  local chatting = (talk.able or chat_ui.up) and CHATTING or 0
   return DRAWING + DRAWING_EACH * math.max(0, room:count() - 8) + (battle.open and DRAWING_SHARED or 0),
     (room:joined() and PRESENCE or 0) + chatting, chatting
 end
@@ -1004,8 +1014,8 @@ ffxu.on("frame", function()
   local jammed = jam_ms and now - jam_ms < JAMMED_FOR_MS or false
   local draws = lobby:due(now, busy) and (not jammed or now - lobby.drawn_ms >= JAMMED_DRAW_MS)
   battle.jammed = jammed
-  if talk.granted then chat_ui:follow() end
-  local chats = talk.granted and not draws and chat_ui:due(now, busy) and (not jammed or now - chat_ui.drawn_ms >= JAMMED_DRAW_MS / 2)
+  if talk.granted or chat_ui.up then chat_ui:follow() end -- (a hidden chat too: the key goes by where we are)
+  local chats = chat_ui.up and not draws and chat_ui:due(now, busy) and (not jammed or now - chat_ui.drawn_ms >= JAMMED_DRAW_MS / 2)
   if link then
     local fixed, chatting
     window, fixed, chatting = costs()

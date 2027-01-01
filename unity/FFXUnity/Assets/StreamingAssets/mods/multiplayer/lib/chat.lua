@@ -736,7 +736,11 @@ function chat.settings(self, members)
   end
   ffxu.ui.settings({
     { key = "chat", kind = "bool", label = "Chat", default = false,
-      on_change = function() self:turn(ffxu.settings.chat == true, members()) end,
+      on_change = function()
+        local on = ffxu.settings.chat == true
+        self:turn(on, members())
+        if self.turned then self.turned(on) end -- the window's
+      end,
       description = "Talk to other players. Off ends it at once. On starts it with the next Connect, or at once if this connection began with chat." },
     { key = "chat_world", kind = "bool", label = "World chat", default = true, on_change = read,
       description = "Hear what is said to everybody on the relay." },
