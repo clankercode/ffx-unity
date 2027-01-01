@@ -437,7 +437,8 @@ namespace FFXU.Runtime.Animation
             {
                 var taken = new HashSet<int>();
                 foreach (var s in chainSpecs) taken.UnionWith(s.Bones);
-                chainSpecs.AddRange(UnmappedClothSpecs(driver, rig, ClothSkinnedBones(parts, driver), taken));
+                chainSpecs.AddRange(UnmappedClothSpecs(driver, rig, ClothSkinnedBones(parts, driver), taken,
+                    bodyBones: BodySkinnedBones(parts, driver)));
             }
             return Create(driver, rig, rigView, chainSpecs);
         }
@@ -459,7 +460,8 @@ namespace FFXU.Runtime.Animation
                 : new List<ClothChainSpec>();
             var taken = new HashSet<int>();
             foreach (var s in specs) taken.UnionWith(s.Bones);
-            specs.AddRange(UnmappedClothSpecs(driver, rig, ClothSkinnedBones(parts, driver), taken, ragdoll: true));
+            specs.AddRange(UnmappedClothSpecs(driver, rig, ClothSkinnedBones(parts, driver), taken, ragdoll: true,
+                bodyBones: BodySkinnedBones(parts, driver)));
             var made = Create(driver, rig, rigView, specs);
             if (made != null) made.ContinueFromPose = true;
             return made;
@@ -659,8 +661,11 @@ namespace FFXU.Runtime.Animation
         /// <param name="ragdoll">Lane B589: specs for a ragdolled body. Lying, the game poses no bone of the model, so a
         /// cloth run the game's match maps (HD Rikku's strips, c107 57-62 and 109-114, take c007's strip elements) is as
         /// still as an unmapped one; only the rig's named body bones (the ragdoll's) stop a run.</param>
+        /// <param name="bodyBones">Lane B620: which driver bones skin a vertex that is not cloth
+        /// (<see cref="BodySkinnedBones"/>): a run that leads into a limb (<see cref="LeadsIntoLimb"/>) is no cloth. Null:
+        /// not known, nothing is left out.</param>
         internal static List<ClothChainSpec> UnmappedClothSpecs(StateView3D.BoneDriver driver, RetargetRig rig,
-            bool[] clothBones, ICollection<int> taken, bool ragdoll = false)
+            bool[] clothBones, ICollection<int> taken, bool ragdoll = false, bool[]? bodyBones = null)
         {
             var result = new List<ClothChainSpec>();
             int n = Math.Min(Math.Min(driver.BoneCount, rig.Bones.Length), clothBones.Length);
@@ -696,6 +701,10 @@ namespace FFXU.Runtime.Animation
                 // Rikku's foot joints 12-14 run from RightFoot to RightToes and carry boot skin; draped, they swung her
                 // toes across her other foot 35 times a minute in the idle.
                 if (LeadsIntoMapped(driver, rig, bones, n, named)) continue;
+                // Lane B620 (owner report 1724_omeg00): nor is one that leads into a limb. Auron's arm tucked in his coat
+                // (c003 98-101, c103 163-166) is on no canonical bone and a coat strap is skinned to its shoulder; draped,
+                // his upper arm swung down and the hand came out of the coat at his hip.
+                if (bodyBones != null && LeadsIntoLimb(driver, bones, clothBones, bodyBones, n)) continue;
                 // Lane B507: loose hair locks under the head (FFX-2 Rikku's 80-83, on her skull) stay with the head
                 // until they leave the skull, as rig-map hair does.
                 if (UnderHead(driver, rig, bones[0]))
@@ -731,10 +740,36 @@ namespace FFXU.Runtime.Animation
         }
 
         /// <summary>
+        /// Lane B620: whether <paramref name="run"/> carries a limb: the bones hanging below it (a hand and its fingers)
+        /// skin the body and no cloth. A strip ends in its tip, and a garment that branches has cloth on its branches.
+        /// </summary>
+        private static bool LeadsIntoLimb(StateView3D.BoneDriver driver, List<int> run, bool[] clothBones, bool[] bodyBones, int n)
+        {
+            var below = new bool[n];
+            bool body = false;
+            for (int b = 0; b < n; b++)
+            {
+                int p = driver.Descs[b].Parent; // parents come first
+                if (p < 0 || p >= n || run.Contains(b) || !(below[p] || run.Contains(p))) continue;
+                below[b] = true;
+                if (clothBones[b]) return false;
+                body |= b < bodyBones.Length && bodyBones[b];
+            }
+            return body;
+        }
+
+        /// <summary>
         /// Lane B483: which driver bones skin a vertex of a cloth submesh (<see cref="ClassicLibrary.Part.ClothSubmeshes"/>)
         /// of <paramref name="parts"/>. Read once when a walker is set up; unreadable meshes add nothing.
         /// </summary>
-        internal static bool[] ClothSkinnedBones(IReadOnlyList<ClassicLibrary.Part> parts, StateView3D.BoneDriver driver)
+        internal static bool[] ClothSkinnedBones(IReadOnlyList<ClassicLibrary.Part> parts, StateView3D.BoneDriver driver) =>
+            SkinnedBones(parts, driver, cloth: true);
+
+        /// <summary>Lane B620: as <see cref="ClothSkinnedBones"/>, the bones that skin a vertex of any other submesh.</summary>
+        internal static bool[] BodySkinnedBones(IReadOnlyList<ClassicLibrary.Part> parts, StateView3D.BoneDriver driver) =>
+            SkinnedBones(parts, driver, cloth: false);
+
+        private static bool[] SkinnedBones(IReadOnlyList<ClassicLibrary.Part> parts, StateView3D.BoneDriver driver, bool cloth)
         {
             var result = new bool[driver.BoneCount];
             var index = new Dictionary<Transform, int>(driver.BoneCount);
@@ -747,14 +782,14 @@ namespace FFXU.Runtime.Animation
             for (int pi = 0; pi < parts.Count; pi++)
             {
                 var part = parts[pi];
-                if (part.ClothSubmeshes == null || part.Mesh == null || !part.Mesh.isReadable) continue;
+                if ((cloth && part.ClothSubmeshes == null) || part.Mesh == null || !part.Mesh.isReadable) continue;
                 if (part.Renderer is not SkinnedMeshRenderer skin) continue;
                 var bones = skin.bones;
                 var weights = part.Mesh.boneWeights;
                 if (weights.Length == 0) continue;
-                for (int sm = 0; sm < part.ClothSubmeshes.Length && sm < part.Mesh.subMeshCount; sm++)
+                for (int sm = 0; sm < part.Mesh.subMeshCount; sm++)
                 {
-                    if (!part.ClothSubmeshes[sm]) continue;
+                    if ((part.ClothSubmeshes != null && sm < part.ClothSubmeshes.Length && part.ClothSubmeshes[sm]) != cloth) continue;
                     tris.Clear();
                     part.Mesh.GetTriangles(tris, sm);
                     foreach (int v in tris)

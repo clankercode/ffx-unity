@@ -992,6 +992,7 @@ namespace FFXU.Runtime.Effects
                     bool pinned = (Flags[o + i] & 2) != 0;
                     X[o + i] = useGame && !pinned && g.w > 0.5f && Fin4(g) ? g.xyz : Now[o + i];
                 }
+                if (!useGame) OwnSide(t);
                 int steps = useGame ? 4 : ClothFallback.SettleSteps;
                 for (int s = 0; s < steps; s++) Integrate(t, 1f / 30f, true);
                 for (int i = 0; i < n; i++) P[o + i] = (Flags[o + i] & 3) == 3 ? Now[o + i] : X[o + i];
@@ -1008,6 +1009,31 @@ namespace FFXU.Runtime.Effects
                 if (!allFin)
                 {
                     for (int i = 0; i < n; i++) { X[o + i] = Now[o + i]; V[o + i] = float3.zero; }
+                }
+            }
+
+            /// <summary>Lane B620: the twin of <c>ClothFallback.OwnSide</c>: a start's slots leave a limb on their own side.</summary>
+            private void OwnSide(Task t)
+            {
+                int o = t.Slot;
+                for (int c = 0; c < t.CapCount; c++)
+                {
+                    int at = t.Cap + c;
+                    float rad = CapWr[at];
+                    if (rad <= 0f) continue;
+                    var m = Matrices[t.Matrix + CapBone[at]];
+                    float3 a = CapWa[at], ab = CapWb[at] - a, a0 = CapA[at], ab0 = CapB[at] - a0;
+                    float ab2 = math.lengthsq(ab), ab02 = math.lengthsq(ab0);
+                    if (ab2 <= 1e-10f || ab02 <= 1e-10f) continue;
+                    for (int i = 0; i < t.Count; i++)
+                    {
+                        if ((Flags[o + i] & 3) != 1) continue;
+                        float3 p = X[o + i], q = a + ab * math.saturate(math.dot(p - a, ab) / ab2);
+                        if (math.lengthsq(p - q) >= rad * rad) continue;
+                        float3 rest = Rest[o + i] - a0;
+                        float3 side = Axis(m, rest - ab0 * (math.dot(rest, ab0) / ab02));
+                        if (math.lengthsq(side) > 0.5f) X[o + i] = q + side * rad;
+                    }
                 }
             }
 

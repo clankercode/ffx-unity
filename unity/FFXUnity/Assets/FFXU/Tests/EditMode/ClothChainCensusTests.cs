@@ -249,7 +249,8 @@ namespace FFXU.Tests.EditMode
                 {
                     var taken = new HashSet<int>();
                     foreach (var s in specs) taken.UnionWith(s.Bones);
-                    specs.AddRange(ClothChainDriver.UnmappedClothSpecs(driver, rig!, ClothChainDriver.ClothSkinnedBones(inst.Parts, driver), taken));
+                    specs.AddRange(ClothChainDriver.UnmappedClothSpecs(driver, rig!, ClothChainDriver.ClothSkinnedBones(inst.Parts, driver), taken,
+                        bodyBones: ClothChainDriver.BodySkinnedBones(inst.Parts, driver)));
                 }
                 var cloth = ClothChainDriver.Create(driver, rig!, view, specs);
                 result.Chains = cloth?.ChainCount ?? 0;

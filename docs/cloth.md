@@ -51,6 +51,11 @@ that pin.
   panel bone had no link and hung rigid from its parent.
 - On another member's motions, an unmapped skin run between two canonical bones (a boot strap between foot and toes) is
   not cloth (B507: it flipped sides 35 times a minute in Rikku's idle).
+- Nor is an unmapped run that leads into a limb (B620, `LeadsIntoLimb`): the bones below it skin the body and no cloth.
+  Auron's arm tucked in his coat (`c103` 163-166, `c003` 98-101) is on no canonical bone, and a coat strap is skinned to
+  its shoulder: taken for a strip, the arm swung down and the hand came out of the coat at his hip. Another player's
+  figure has no chain driver, so there the same clip showed the arm right. A strip ends in its tip (Rikku's), and a
+  garment that branches has cloth on its branches: both still hang.
 - Unmapped chains on models without a rig map are found by `Discover` (names such as `Tail_*`, `hair`, `cloth`,
   `skirt`; not toes, fingers, jaw).
 - A tail (`TailSpec`, `RestFromPose`, B568) rests on the pose its own clip gives it each tick, not on the straight bind:
@@ -286,13 +291,24 @@ colliders (`CollisionMargin` 0.08): one per bone with at least 24 body vertices 
 its vertices lie near the median distance from their principal axis) takes a capsule, that median as its radius. Any
 other bone takes a box (B551): its vertices along their three principal axes, between their 2nd and 98th percentiles.
 Before B551 such a bone (Tidus's chest under his hood and collar, a pelvis, a head) had no collider at all and the
-cloth sank into it. Per surface, a capsule shrinks to clear the bind pose of the part's free slots; a free slot that
-lies inside a box leaves through the face it is nearest to, and that face comes in to 0.95 of the slot's distance from
-the centre, so no slot of the bind pose is inside the box it collides with (the other faces stay). A collider that
-would shrink below a fifth is dropped for that part. Per-part damping, gravity, anchors and compress stiffness come
-from the game's `.chr` cloth-strand data (`(model, piece % 100)`, B208). `StitchSeams` welds UV and normal seam splits.
-The start settle (36 steps) runs in the Burst job. Off with `--no-cloth-fallback`; force for a model with
-`--cloth-fallback-force=c001,c005`.
+cloth sank into it.
+
+A limb's capsule lies along its bone, joint to joint (B620, `AlongBone`), where the skin goes round that line, lies
+more evenly about it than about its own principal axis, and the two are over 10 degrees apart; its radius is then the
+skin's 85th percentile. Joints without skin are looked through for the next one (the exporter leaves their bind pose
+at the identity, so they seem to lie at the model's origin). A bone that alone carries only a ring or two of a leg has
+skin wider than it is long, so the principal axis ran across the leg (84 degrees off on HD Auron's thighs, 42 on his
+shins) and the coat went through both calves.
+
+Per surface, a capsule shrinks to clear the bind pose of the part's free slots; a free slot that lies inside a box
+leaves through the face it is nearest to, and that face comes in to 0.95 of the slot's distance from the centre, so no
+slot of the bind pose is inside the box it collides with (the other faces stay). A collider that would shrink below a
+fifth is dropped for that part. Per-part damping, gravity, anchors and compress stiffness come from the game's `.chr`
+cloth-strand data (`(model, piece % 100)`, B208). `StitchSeams` welds UV and normal seam splits. The start settle (36
+steps) runs in the Burst job. Before it, a free slot whose skin lies inside a limb leaves on the side it is modelled on
+(`OwnSide`, B620): a start in mid-stride pushed some slots of Auron's coat out in front of the bent shin and their
+neighbours out behind it, and the tail stayed hooked round the leg. Off with `--no-cloth-fallback`; force for a model
+with `--cloth-fallback-force=c001,c005`.
 
 ## Tests and pictures a change needs
 
@@ -321,6 +337,9 @@ EditMode (run the filter for what you touched):
   they went 0.94, 0.65 and 0.65 into a leg; now 0.55, 0.55 and 0.45.
   `FFXU_CHAIN_TRACE_DIR` writes a per-frame trace per model.
 - `HairMotionTests`: FFX-2 hair keeps its shape at a steady walk, swings on a stop, swings the same at every draw rate.
+- `ClothLimbTests` (B620): an arm tucked in a coat keeps its pose on the walker while a strip and a branching garment
+  hang; a coat stays off a leg whose own skin is a short ring. With `FFXU_HD_CENSUS_DIR`: Auron's tails against his legs
+  standing, walking and running at x1 and x2 and started at sixteen moments of the stride, and no chain on his arm.
 - `ClothFallbackTests`, `ClothJobStateTests`, `ClothCullTests`, `ClothGarmentTests`: the surface cloth, its Burst job and
   memory, the cull, the garment pins.
 - The brief filter for cloth lanes:
