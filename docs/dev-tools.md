@@ -1671,7 +1671,8 @@ them and how a pick is made.
 - `--battle-camera-trace` logs, per battle, the list once and every change of the shot showing (the pick, the eye, a
   request waiting, a move under way).
 - **A duel's camera** (lane B624, `Runtime/UI/Battle/BattleCameras.md`): `--duel-camera=off` leaves a run the game's own;
-  `--duel-camera-trace` logs the least room anybody had to the picture's edge in each action.
+  `--duel-camera-trace` logs the least room anybody had to the picture's edge in each action, and
+  `--duel-camera-shots=DIR` saves four pictures a second.
 - **Battle camera controls** (Settings › Game, Off by default; `--battle-cameras=on|off` for a run): a small indicator at
   the top middle of a battle ("Camera 3 / 9", "Camera · auto"); hovering or clicking it opens a slim bar with previous,
   the camera's number and who it was made for, next and Auto. `.` and the pad's L3 step forward (Settings › Controls).

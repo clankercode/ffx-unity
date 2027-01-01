@@ -32,15 +32,16 @@ namespace FFXU.Runtime.Cameras
         }
 
         /// <summary>Where the fighters are kept: between the panels at the left and the turn order, over the command menu.</summary>
-        internal static readonly Window Comfort = new(-.68f, .68f, -.40f, .62f);
+        internal static readonly Window Comfort = new(-.58f, .62f, -.40f, .62f);
         /// <summary>What nobody leaves, however fast.</summary>
         internal static readonly Window Limit = new(-.88f, .88f, -.80f, .86f);
 
         /// <summary>
         /// The view's turn from the line between the teams, its tilt down and its height, in degrees. On the duel ground
-        /// this angle has all six side by side: the other one (+24) puts the nearest fighter before two of the opponents.
+        /// this angle has all six side by side, more than half a body apart; at 24 one of the own team hides an opponent, and
+        /// to the other side there is no angle without that.
         /// </summary>
-        internal const float Aside = -24f, Down = 9f, Fov = 32f;
+        internal const float Aside = -38f, Down = 9f, Fov = 32f;
         /// <summary>A fighter's height and half width, and half the length of one that lies without a ragdoll.</summary>
         internal const float Tall = 21f, Wide = 7f, Lying = 12f;
         /// <summary>The room round a ragdoll's bones.</summary>
@@ -129,6 +130,7 @@ namespace FFXU.Runtime.Cameras
             camera.projectionMatrix = projection;
             Active = true;
             if (Trace) TraceTurn(view, count, half);
+            if (Shots != null) Shoot(s.Update, view);
             return true;
         }
 
@@ -292,6 +294,21 @@ namespace FFXU.Runtime.Cameras
             dt <= 0 ? eye : Vector3.SmoothDamp(eye, to, ref speed, to.z < eye.z ? OutSeconds : BackSeconds, float.PositiveInfinity, Mathf.Min(dt, .1f));
 
         // ---- for the checks ----
+
+        /// <summary><c>--duel-camera-shots=DIR</c>: a picture of what is drawn, four a second, named by update and who acts.</summary>
+        private static readonly string? Shots = GameSettings.Arg("duel-camera-shots");
+        private static double _shotAt;
+
+        private static void Shoot(uint update, BattleView view)
+        {
+            double now = Time.realtimeSinceStartupAsDouble;
+            if (now < _shotAt) return;
+            _shotAt = now + .25;
+            string dir = System.IO.Path.Combine(Paths.Data, Shots!);
+            System.IO.Directory.CreateDirectory(dir);
+            string acting = view.ActingActor == BattleView.NoActor ? "wait" : "act" + view.ActingActor;
+            ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(dir, $"{(_team == BattleSides.TeamB ? "B" : "A")}-{update:000000}-{acting}.png"));
+        }
 
         private static float _worst = float.PositiveInfinity;
         private static int _tracedActor = BattleView.NoActor;

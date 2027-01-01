@@ -105,12 +105,31 @@ namespace FFXU.Tests.EditMode
             Vector3 mine = Middle(b ? B : A), theirs = Middle(b ? A : B), ahead = (theirs - mine).normalized;
             var eye = _camera.transform.position;
             Assert.That(Vector3.Dot(eye - mine, ahead), Is.LessThan(-20), "behind the own team");
-            Assert.That(Vector3.Dot(_camera.transform.forward, ahead), Is.GreaterThan(.85f), "looking at the other");
+            Assert.That(Vector3.Dot(_camera.transform.forward, ahead), Is.GreaterThan(.75f), "looking at the other"); // (the game's own shot is 31 degrees off that line)
             Assert.That(eye.y, Is.GreaterThan(5));
             foreach (byte m in b ? B : A)
                 foreach (byte t in b ? A : B)
                     Assert.That(Depth(m), Is.LessThan(Depth(t)), $"{m} stands before {t}");
             Assert.That(Room(s), Is.GreaterThan(.08f));
+        }
+
+        [TestCase(BattleSides.TeamA)]
+        [TestCase(BattleSides.TeamB)]
+        public void NobodyStandsBeforeAnybody(int local)
+        {
+            // live, 24 degrees aside: Kimahri stood before Yuna, and her KO was not seen
+            Duel(local);
+            Draw(Battle());
+            foreach (var (i, a) in Home)
+                foreach (var (j, b) in Home)
+                {
+                    if (i >= j) continue;
+                    var (feet, head) = (View(a), View(a + Vector3.down * 21)); // (the field's y points down)
+                    var (feet2, head2) = (View(b), View(b + Vector3.down * 21));
+                    float tall = Mathf.Max(head.y - feet.y, head2.y - feet2.y);
+                    Assert.That(Mathf.Abs(feet.x - feet2.x) * 16 / 9, Is.GreaterThan(tall * .45f), $"{i} and {j}");
+                }
+            Vector3 View(Vector3 field) => _camera.WorldToViewportPoint(GameStateView.FieldPoint(field));
         }
 
         private float Depth(int index) => _camera.WorldToViewportPoint(GameStateView.FieldPoint(Home[index])).z;

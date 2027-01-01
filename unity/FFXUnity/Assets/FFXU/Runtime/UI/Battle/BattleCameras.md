@@ -211,7 +211,7 @@ outside it was not seen until the next turn or at all. `Runtime/Cameras/DuelFram
 own instead.
 
 - **Behind the own team.** It stands behind the viewer's team (`BattleSides.ViewerTeam`; who only watches sees it as team A
-  does), 24 degrees to the side of the line between the teams, tilted 9 degrees down. The line is taken where the six stand
+  does), 38 degrees to the side of the line between the teams (there nobody hides anybody), tilted 9 degrees down. The line is taken where the six stand
   before the first turn and kept for the duel: the view glides, and never turns.
 - **Everybody in the picture.** Each frame it takes the place nearest to the field that has every fighter (feet, head, and
   a leaping one's height) and every part of a ragdoll inside the part of the picture the panels leave free (`Comfort`), and
@@ -226,7 +226,9 @@ own instead.
   draws random numbers, and the two games of a duel, seen from two sides, would not run the same ones. So a field effect the
   game culls for its own camera stays culled, and effects attached to the camera keep the game's.
 - **For a run:** `--duel-camera=off` leaves the game's camera; `--duel-camera-trace` logs, for each action and each wait
-  between, the least room anybody had to the picture's edge (`least room`, 1 the middle, 0 the edge).
+  between, the least room anybody had to the picture's edge (`least room`, 1 the middle, 0 the edge);
+  `--duel-camera-shots=DIR` saves what is drawn four times a second (DIR in the data folder). With two players:
+  `tools/mp-pair.sh --two --duel --devsave 109`.
 
 ## Keeping a KO'd body in view (lane B425)
 
