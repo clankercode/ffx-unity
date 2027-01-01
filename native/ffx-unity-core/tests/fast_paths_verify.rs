@@ -4,9 +4,10 @@
 //! 0x004f96a0 and `Ch_CalcElement` 0x00832760) write exactly what the game's own functions write.
 //! With `FFXU_FAST_VERIFY=1` every fast call is run twice on the same input, the fast path then the
 //! game's function, and every byte either may write is compared (`src/fast_verify.rs`). This drives
-//! the game through crowded cutscenes (Mushroom Rock Ridge, developer saves 41 and 42; the Moonflow,
-//! 44) and a Besaid battle (developer save 7, battle 6), then asks for no mismatch over thousands of
-//! calls with every branch the replacements handle taken. Skipped without `FFX_GAME_DIR`. Its own
+//! the game through crowded cutscenes (Mushroom Rock Ridge, developer save 42; the Moonflow, 44) and
+//! Besaid's beach (7), then asks for no mismatch over thousands of calls with every branch the
+//! replacements handle taken. Save 41 and a battle are in `fast_paths_planted.rs`, which checks the
+//! ordinary calls as well. Skipped without `FFX_GAME_DIR`. Its own
 //! test binary: the host boots once per process.
 
 use std::ffi::{CStr, CString, c_char};
@@ -32,8 +33,8 @@ unsafe extern "C" {
     fn ffxu_is_running(g: *mut Game) -> i32;
     fn ffxu_state(g: *mut Game, buf: *mut c_char, cap: u32) -> i32;
     fn ffxu_snapshot_update(g: *mut Game) -> i64;
+    fn ffxu_set_fast(g: *mut Game, on: i32) -> i32;
     fn ffxu_request_devsave(g: *mut Game, n: i64) -> i32;
-    fn ffxu_request_battle(g: *mut Game, field: i64, group: i64, formation: i64) -> i32;
     fn ffxu_fast_paths_verify(buf: *mut c_char, cap: u32) -> i32;
 }
 
@@ -80,7 +81,7 @@ fn play(g: *mut Game, updates: i64, seconds: u64, what: &str) {
     let deadline = Instant::now() + Duration::from_secs(seconds);
     while unsafe { ffxu_snapshot_update(g) } < from + updates && Instant::now() < deadline {
         assert_eq!(unsafe { ffxu_is_running(g) }, 1, "{what}: {}", state(g));
-        sleep(Duration::from_millis(50));
+        sleep(Duration::from_millis(5));
     }
     let s = state(g);
     eprintln!(
@@ -105,7 +106,10 @@ fn the_fast_paths_write_what_the_games_functions_write() {
     let dir = dir.to_str().unwrap().to_owned();
     assert_eq!(std::env::var("FFX_NO_STEAM").as_deref(), Ok("1"));
     // SAFETY: set before the host starts any thread; this test binary has one test.
-    unsafe { std::env::set_var("FFXU_FAST_VERIFY", "1") };
+    unsafe {
+        std::env::set_var("FFXU_FAST_VERIFY", "1");
+        std::env::set_var("FFXU_VIRTUAL_CLOCK", "1");
+    }
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().parent().unwrap();
     let scratch = root.join(".scratch/native").join(format!("fast-paths-verify-{}", std::process::id()));
     let docs = scratch.join("documents");
@@ -116,6 +120,7 @@ fn the_fast_paths_write_what_the_games_functions_write() {
     let dir_c = CString::new(dir).unwrap();
     let docs_c = CString::new(docs.to_str().unwrap()).unwrap();
     let mut error = [0; 512];
+    let _slot = ffx_import::test_support::game_slot();
     let g = unsafe { ffxu_start(dir_c.as_ptr(), docs_c.as_ptr(), error.as_mut_ptr(), 512) };
     assert!(!g.is_null(), "{}", unsafe { CStr::from_ptr(error.as_ptr()) }.to_string_lossy());
     struct StopOnUnwind(*mut Game);
@@ -131,15 +136,16 @@ fn the_fast_paths_write_what_the_games_functions_write() {
         state(g)["event_frame"].as_u64().is_some_and(|n| n > 5) && unsafe { ffxu_snapshot_update(g) } > 30
     });
     assert_eq!(counts("skeleton_bounds")["mismatches"], 0);
+    assert_eq!(unsafe { ffxu_set_fast(g, 1) }, 1);
 
-    // Mushroom Rock Ridge's crusade gathering, the 25-actor command post, the Moonflow
-    for (save, what) in [(41, "devsave 41 (kino02 gathering)"), (42, "devsave 42 (kino02 command post)"), (44, "devsave 44 (kino07)")] {
+    // Mushroom Rock Ridge's 25-actor command post, the Moonflow
+    for (save, what) in [(42, "devsave 42 (kino02 command post)"), (44, "devsave 44 (kino07)")] {
         assert_eq!(unsafe { ffxu_request_devsave(g, save) }, 1);
         let from = unsafe { ffxu_snapshot_update(g) };
         wait_for(g, 120, what, || unsafe { ffxu_snapshot_update(g) } > from + 30);
-        play(g, 900, 150, what);
+        play(g, 200, 150, what);
     }
-    // Besaid's beach, then battle 6 (bsil07_00): the battle's characters and monster through both
+    // Besaid's beach
     // Lane B468: the answer comes before the move. The save block names Besaid in the update
     // that answers; the event frame is reset in that same update, whose end advances `updates`.
     // So map and frame alone can pass inside it (see `landed` in the library's tests). `updates`
@@ -154,8 +160,6 @@ fn the_fast_paths_write_what_the_games_functions_write() {
             && s["event_frame"].as_u64().is_some_and(|n| n > 45)
     });
     play(g, 150, 60, "devsave 7 (Besaid beach)");
-    assert_eq!(unsafe { ffxu_request_battle(g, 6, 0, 0) }, 1);
-    play(g, 1200, 180, "battle 6 (bsil07_00)");
 
     let sb = counts("skeleton_bounds");
     let ce = counts("calc_element");

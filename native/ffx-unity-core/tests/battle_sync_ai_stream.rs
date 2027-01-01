@@ -58,6 +58,7 @@ unsafe extern "C" {
     fn ffxu_is_paused(g: *mut Game) -> i32;
     fn ffxu_step(g: *mut Game, updates: u32) -> i32;
     fn ffxu_set_fast(g: *mut Game, on: i32) -> i32;
+    fn ffxu_set_hidden(g: *mut Game, on: i32) -> i32;
     fn ffxu_set_focus(g: *mut Game, focused: i32);
     fn ffxu_scan_input(g: *mut Game, scan: i64, down: i32);
     fn ffxu_battle_sync_arm(g: *mut Game, on: i32, rules: u32) -> i32;
@@ -83,6 +84,8 @@ const GUEST_SAVE: i64 = 109;
 const LAMASHTU: u32 = 0x16;
 const V1: u32 = 0x01;
 const V2: u32 = 0x03;
+/// The turns a battle is played for, where the whole of it is not the matter: Lamashtu has chosen twice by then.
+const ENOUGH: u32 = 14;
 /// `g_BtlStatus` (u8): 0x16 is a loaded battle that waits, 1 one that runs.
 const STATUS: u32 = 0x0112_a8e0;
 const BRND: u32 = 0x0113_5ee0;
@@ -113,6 +116,8 @@ impl Play {
         assert_eq!(unsafe { ffxu_set_paused(p.b.g, 1) }, 1);
         assert!(p.b.wait(20, || unsafe { ffxu_is_paused(p.b.g) } == 1), "park");
         assert_eq!(unsafe { ffxu_set_fast(p.b.g, 1) }, 1);
+        // nothing is drawn: a third less to do, and a battle is the same (`battle_sync_drive.rs`)
+        assert_eq!(unsafe { ffxu_set_hidden(p.b.g, 1) }, 1);
         // the answer comes before the move
         let asked = p.b.state()["updates"].as_u64().unwrap();
         assert_eq!(unsafe { ffxu_request_devsave(p.b.g, save) }, 1);
@@ -219,7 +224,15 @@ impl Play {
         panic!("no battle {name}_{id:02}")
     }
 
+    /// The battle's end, or [`ENOUGH`] turns of it; on the real clock always its end.
+    fn played(&self) -> bool {
+        let s = self.status();
+        s.running == 0 || !self.free.get() && s.turn >= ENOUGH
+    }
+
+    /// Disarmed first: nothing is recorded past this update.
     fn stop(self) {
+        unsafe { ffxu_battle_sync_arm(self.b.g, 0, 0) };
         unsafe { ffxu_set_paused(self.b.g, 0) };
         self.b.stop();
     }
@@ -262,7 +275,10 @@ struct Recorded {
 
 impl Recorded {
     fn read(path: &Path) -> Self {
-        let text = std::fs::read_to_string(path).unwrap();
+        Self::parse(&std::fs::read_to_string(path).unwrap())
+    }
+
+    fn parse(text: &str) -> Self {
         let lines: Vec<Value> = text.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
         let of = |kind: &'static str| lines.iter().filter(move |l| l["kind"] == kind);
         assert_eq!(of("start").count(), 1);
@@ -357,15 +373,18 @@ fn play_host(p: &Play, rules: u32) {
     assert_eq!(unsafe { ffxu_request_battle(p.b.g, field, group, formation) }, 1);
     p.through_the_barrier(20);
     p.auto_battle();
-    p.step_until(12000, "the battle's end", || p.status().running == 0);
+    p.step_until(12000, "enough of the battle", || p.played());
 }
 
-/// The host's battle from its recording. `other`: from another `brnd[2]`. `commanded`: the party's commands are the
-/// recorded ones, not the auto-battle's. `scrambled`: the picture draws as it likes, so before every update the word that
-/// it shares with the monsters is another one.
+/// The host's battle from its recording. `v1`: without the rule. `other`: from another `brnd[2]`. `commanded`: the party's
+/// commands are the recorded ones, not the auto-battle's. `scrambled`: the picture draws as it likes, so before every
+/// update the word that it shares with the monsters is another one.
 fn play_guest(p: &Play, kind: &str) {
     let mut r = Recorded::read(Path::new(&std::env::var_os(HOST).unwrap()));
     let has = |word: &str| kind.split('-').any(|w| w == word);
+    if has("v1") {
+        r.start.rules = V1;
+    }
     if has("other") {
         r.start.brnd[2] ^= 0x5bd1_e995;
     }
@@ -395,12 +414,12 @@ fn play_guest(p: &Play, kind: &str) {
         p.auto_battle();
     }
     let mut noise = 0x9e37_79b9u32;
-    p.step_until(12000, "the battle's end", || {
+    p.step_until(12000, "enough of the battle", || {
         if has("scrambled") {
             noise = noise.wrapping_mul(0x0019_660d).wrapping_add(0x3c6e_f35f);
             p.write(BRND + 8, &noise.to_le_bytes());
         }
-        p.status().running == 0
+        p.played()
     });
 }
 
@@ -464,8 +483,12 @@ struct Runs {
 
 impl Runs {
     fn new(test: &'static str) -> Self {
+        Self::new_in(test, "runs")
+    }
+
+    fn new_in(test: &'static str, name: &str) -> Self {
         let base = std::env::var_os("FFXU_XLEFT_DIR").map_or_else(std::env::temp_dir, PathBuf::from);
-        let folder = base.join(format!("ai-stream-{test}-{}", std::process::id()));
+        let folder = base.join(format!("ai-stream-{test}-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
         Self { test, folder }
     }
@@ -474,6 +497,14 @@ impl Runs {
     fn play(&self, kind: &str, host: &str) -> Recorded {
         let path = |kind: &str| self.folder.join(format!("{kind}.jsonl"));
         let _ = std::fs::remove_file(path(kind));
+        // a copy of its own: two guests may play from one host at once
+        let from = if host == HOST_ONCE {
+            let copy = path(&format!("host-for-{kind}"));
+            std::fs::write(&copy, the_host(self.test)).unwrap();
+            copy
+        } else {
+            path(host)
+        };
         let exe = std::env::current_exe().unwrap();
         let real = kind.ends_with("real");
         let mut command = Command::new(if real { Path::new("taskset") } else { &exe });
@@ -483,7 +514,7 @@ impl Runs {
         let status = command
             .args(["--exact", self.test, "--nocapture", "--test-threads=1"])
             .env(CHILD, kind)
-            .env(HOST, path(host))
+            .env(HOST, from)
             .env(RECORD, path(kind))
             .env("FFXU_VIRTUAL_CLOCK", if real { "0" } else { "1" })
             .env_remove("FFXU_FAST_VERIFY")
@@ -492,6 +523,29 @@ impl Runs {
         assert!(status.success(), "{kind}: {status}");
         Recorded::read(&path(kind))
     }
+}
+
+/// The host's battle under ParityV2, which both tests play on from.
+const HOST_ONCE: &str = "host";
+
+/// Its recording: played once, whoever asks first, and kept in memory (it holds a save).
+fn the_host(test: &'static str) -> String {
+    static KEPT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    let play = || {
+        let runs = Runs::new_in(test, "the-host");
+        runs.play(HOST_ONCE, "");
+        std::fs::read_to_string(runs.folder.join("host.jsonl")).unwrap()
+    };
+    KEPT.get_or_init(play).clone()
+}
+
+/// Plays two kinds at once (as many games as there are places run side by side).
+fn both(runs: &Runs, a: &str, b: &str) -> (Recorded, Recorded) {
+    std::thread::scope(|s| {
+        let a = s.spawn(|| runs.play(a, HOST_ONCE));
+        let b = runs.play(b, HOST_ONCE);
+        (a.join().unwrap(), b)
+    })
 }
 
 impl Drop for Runs {
@@ -507,18 +561,16 @@ fn monsters_that_choose_at_random_choose_alike() {
         return;
     }
     let runs = Runs::new(test);
-    let host = runs.play("host", "");
+    let host = Recorded::parse(&the_host(test));
     for (t, draws) in host.turns.iter().zip(host.draws()) {
         eprintln!("  turn {} actor {} hash {:08x} word {:08x?} after {draws} draws", t.turn, t.actor, t.hash, t.word);
     }
     assert_eq!(host.start.rules, V2);
     assert!(host.draws().last().is_some_and(|&n| n >= 3), "no monster chose at random");
-    whole("the same Start", &host, &runs.play("guest", "host"));
-    // whatever the picture draws from the game's word, the battle stays the same
-    whole("the picture draws other values", &host, &runs.play("guest-scrambled", "host"));
-    whole("and the party is commanded", &host, &runs.play("guest-commanded-scrambled", "host"));
-    // so what another word in the Start changes is what the monsters chose
-    let other = runs.play("guest-other", "host");
+    // from one Start the battle is the same, whatever the picture draws from the game's word, and with the party
+    // commanded; and what another word in the Start changes is what the monsters chose
+    let (guest, other) = both(&runs, "guest-commanded-scrambled", "guest-other");
+    whole("the picture draws other values", &host, &guest);
     tell("another seed", &host, &other);
     let split = alike(&host, &other).1;
     assert!(split < host.turns.len().min(other.turns.len()), "the monsters did not choose by the word");
@@ -533,14 +585,11 @@ fn without_the_rule_the_picture_decides() {
         return;
     }
     let runs = Runs::new(test);
-    let host = runs.play("host-v1", "");
-    assert_eq!(host.start.rules, V1);
-    assert!(host.turns.iter().all(|t| t.word.is_none()));
-    let guest = runs.play("guest", "host-v1");
-    let scrambled = runs.play("guest-scrambled", "host-v1");
-    // against the host both are measurements: a few choices among few moves can also come out alike by chance
-    tell("ParityV1, left alone", &host, &guest);
-    tell("ParityV1, the picture draws other values", &host, &scrambled);
+    let (guest, scrambled) = both(&runs, "guest-v1", "guest-v1-scrambled");
+    for r in [&guest, &scrambled] {
+        assert_eq!(r.start.rules, V1);
+        assert!(r.turns.iter().all(|t| t.word.is_none()));
+    }
     // one game twice, on the virtual clock: only the word that the picture shares differs
     tell("ParityV1, the guest with and without them", &guest, &scrambled);
     let split = alike(&guest, &scrambled).1;

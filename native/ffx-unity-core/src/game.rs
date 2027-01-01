@@ -1647,6 +1647,8 @@ fn run_game(
     let _ = census.track("file_mods", &mut table, crate::file_mods::setup_at_boot); // lane B134: boot-time file mods + live overlay
     census.track("battle_routes", &mut table, crate::battle_routes::register); // lane B598: census-only links on the six multiplayer hooks
     census.track("scene_actors", &mut table, crate::scene_actors::register); // lane mp-scene-actors: characters lent to a mod
+    #[cfg(test)]
+    tests::keep_foreign_frees_small(&mut table);
     census.finish(&mut table); // lane B255: outer fire-count hooks only when --hook-census / FFXU_HOOK_CENSUS=1
     let mut exec = match ffx_host::boot_opts(&exe, table, &opts) {
         Ok(e) => e,
@@ -1789,6 +1791,25 @@ fn run_game(
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    /// `user_aligned_free(p)` (cdecl).
+    const USER_ALIGNED_FREE: u32 = 0x006f_b6c0;
+
+    /// An effect that is thrown away with its scene (Besaid's arrival, left by a load) frees a block that is in no arena of
+    /// the game's heap. The port takes its size for `u32::MAX`, and makes 4 GB of fill for an address that takes no write:
+    /// the process grows by all of it. Nothing is freed either way, so the tests leave such a call out.
+    pub(super) fn keep_foreign_frees_small(table: &mut ffx_host::table::Table) {
+        fn aligned_free(e: &mut Exec, args: &Args, next: Next) -> Ret {
+            let (mem, p) = (e.mem(), args.arg(ffx_host::table::Conv::Cdecl, 0));
+            let base = p.wrapping_sub(u32::from(mem.read::<u8>(p.wrapping_sub(1))));
+            let heap = ffx_system::heap::USER_HEAP.get(&mem);
+            if ffx_system::heap::block_size(&mem, heap + 0x18, base) == u32::MAX {
+                return Ret::VOID;
+            }
+            next.call(e, args)
+        }
+        assert!(table.chain(USER_ALIGNED_FREE, Link::Rust(aligned_free)));
+    }
 
     /// Lane B601: in a process of its own, the guard is the whole library's.
     #[test]

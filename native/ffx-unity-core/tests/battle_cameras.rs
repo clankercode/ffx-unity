@@ -51,8 +51,14 @@ fn wait_for(g: *mut Game, seconds: u64, what: &str, mut ready: impl FnMut() -> b
     while !ready() {
         assert_eq!(unsafe { ffxu_is_running(g) }, 1, "{what}: {}", text(g, ffxu_state));
         assert!(Instant::now() < deadline, "{what}: {}", text(g, ffxu_state));
-        sleep(Duration::from_millis(15));
+        sleep(Duration::from_millis(4));
     }
+}
+
+/// Lets the game run `updates` updates.
+fn run(g: *mut Game, updates: i64) {
+    let from = unsafe { ffxu_snapshot_update(g) };
+    wait_for(g, 30, "updates", || unsafe { ffxu_snapshot_update(g) } >= from + updates);
 }
 
 #[derive(Debug, Clone, Default)]
@@ -167,12 +173,8 @@ fn shown(g: *mut Game, shot: Option<usize>, at: usize, what: &str) -> [f32; 3] {
         c.pick == shot && c.written == shot.is_some() && !c.pending && c.showing == Some(at)
     });
     // the cut settles within a few frames: the eye then stays put
-    let mut last = cameras(g).eye;
-    let until = Instant::now() + Duration::from_millis(400);
-    while Instant::now() < until {
-        sleep(Duration::from_millis(30));
-        last = cameras(g).eye;
-    }
+    run(g, 12);
+    let last = cameras(g).eye;
     assert_eq!(cameras(g).showing, Some(at), "the camera moved on from shot {at}");
     last
 }
@@ -205,6 +207,10 @@ fn a_battles_cameras_are_read_picked_held_and_given_back() {
     let dir_c = CString::new(dir).unwrap();
     let docs_c = CString::new(docs.to_str().unwrap()).unwrap();
     let mut error = [0; 512];
+    // game time goes by the updates alone, as fast as the machine makes them. SAFETY: set before the host starts any
+    // thread; this test binary has one test.
+    unsafe { std::env::set_var("FFXU_VIRTUAL_CLOCK", "1") };
+    let _slot = ffx_import::test_support::game_slot();
     let g = unsafe { ffxu_start(dir_c.as_ptr(), docs_c.as_ptr(), error.as_mut_ptr(), 512) };
     assert!(
         !g.is_null(),
@@ -310,13 +316,13 @@ fn a_battles_cameras_are_read_picked_held_and_given_back() {
     let mut ran = false;
     for _ in 0..30 {
         tap(g, 0x1c);
-        let until = Instant::now() + Duration::from_millis(600);
-        while Instant::now() < until {
+        let until = unsafe { ffxu_snapshot_update(g) } + 18;
+        while unsafe { ffxu_snapshot_update(g) } < until {
             if cameras(g).showing.is_none() {
                 ran = true;
                 break;
             }
-            sleep(Duration::from_millis(15));
+            sleep(Duration::from_millis(4));
         }
         if ran {
             break;
@@ -324,7 +330,7 @@ fn a_battles_cameras_are_read_picked_held_and_given_back() {
     }
     assert!(ran, "the command never ran: its camera never took over");
     wait_for(g, 30, "the pick back after the command", || cameras(g).showing == Some(held));
-    sleep(Duration::from_millis(200));
+    run(g, 6);
     let back = cameras(g);
     assert_eq!((back.pick, back.written, back.restores), (Some(held), true, 0), "the pick held all along");
     assert!(near(back.eye, held_eye), "{back:?}");
@@ -338,7 +344,7 @@ fn a_battles_cameras_are_read_picked_held_and_given_back() {
     // one idle request a pick, and one for auto
     assert!(auto.requests >= u32::try_from(first.shots.len()).unwrap(), "{}", auto.requests);
     // outside a pick the game runs as before: nothing more is written
-    sleep(Duration::from_millis(500));
+    run(g, 15);
     let idle = cameras(g);
     assert_eq!((idle.writes, idle.restores), (auto.writes, auto.restores));
     assert!(near(idle.eye, own));
@@ -346,7 +352,7 @@ fn a_battles_cameras_are_read_picked_held_and_given_back() {
     // (the first read after the pause starts the battle afresh: no counters, the list read again)
     assert_eq!(unsafe { ffxu_battle_camera_pick(g, held as i32) }, 1);
     let _ = shown(g, Some(held), held, "the held shot again");
-    sleep(Duration::from_millis(4500));
+    run(g, 135); // (it sleeps after 120)
     wait_for(g, 15, "the game's own shot after the reader left", || {
         let c = cameras(g);
         c.showing == Some(own_shot) && near(c.eye, own)
@@ -354,7 +360,7 @@ fn a_battles_cameras_are_read_picked_held_and_given_back() {
     let fresh = cameras(g);
     assert_eq!((fresh.pick, fresh.written, fresh.writes, fresh.restores), (None, false, 0, 0), "a fresh battle");
     assert_eq!(unsafe { ffxu_battle_camera_pick(g, 99) }, 1, "an ask past the list is dropped");
-    sleep(Duration::from_millis(200));
+    run(g, 6);
     let dropped = cameras(g);
     assert_eq!((dropped.pick, dropped.written, dropped.writes), (None, false, fresh.writes));
     assert_eq!(unsafe { ffxu_battle_cameras(g, std::ptr::null_mut(), 464) }, 0);

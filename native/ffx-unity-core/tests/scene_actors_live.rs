@@ -144,7 +144,7 @@ fn step(b: &Booted, n: usize) {
         let until = Instant::now() + Duration::from_secs(20);
         while unsafe { ffxu_is_paused(b.g) } != 1 || b.update() <= from {
             assert!(b.running() && Instant::now() < until, "a step: {}", b.state());
-            std::thread::sleep(Duration::from_millis(1));
+            std::thread::sleep(Duration::from_micros(200));
         }
     }
 }
@@ -218,6 +218,7 @@ fn child(name: &str) -> bool {
     let status = Command::new(std::env::current_exe().unwrap())
         .args(["--exact", name, "--nocapture", "--test-threads=1"])
         .env(CHILD, name)
+        .env("FFXU_VIRTUAL_CLOCK", "1")
         .status()
         .unwrap();
     assert!(status.success(), "{status}");
@@ -444,7 +445,9 @@ fn a_person_of_besaid_is_lent_posed_and_given_back() {
     assert!(
         b.wait(9, || {
             unsafe { ffxu_scene_actors_beat(b.g) };
-            state(&b).0.count == 0
+            // the count is 0 as the giving back begins, and the leader is seen when it is done
+            let s = state(&b).0;
+            (s.count, s.leader_hidden) == (0, 0)
         }),
         "{:?}",
         state(&b)

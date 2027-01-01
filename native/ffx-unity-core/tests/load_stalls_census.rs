@@ -133,6 +133,7 @@ fn native_stall_census() {
     let docs_c = CString::new(docs.to_str().unwrap()).unwrap();
     let mut error = [0; 512];
     eprintln!("=== CENSUS BOOT (hitch_ms={hitch_ms}, speed={speed}, updates={updates_per_save}) ===");
+    let _slot = ffx_import::test_support::game_slot();
     let g = unsafe { ffxu_start(dir_c.as_ptr(), docs_c.as_ptr(), error.as_mut_ptr(), 512) };
     assert!(
         !g.is_null(),

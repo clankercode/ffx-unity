@@ -48,7 +48,7 @@ unsafe extern "C" {
     fn ffxu_request_results(g: *mut Game, buf: *mut c_char, cap: u32) -> i32;
     fn ffxu_set_focus(g: *mut Game, focused: i32);
     fn ffxu_scan_input(g: *mut Game, scan: i64, down: i32);
-    fn ffxu_set_speed(g: *mut Game, speed: f32) -> i32;
+    fn ffxu_set_speed(g: *mut Game, speed: f64) -> f64;
     fn ffxu_battle_view(g: *mut Game, out: *mut Buf) -> i32;
     fn ffxu_actor_hsv(g: *mut Game, update: i64, out: *mut Buf) -> i32;
     fn ffxu_dev_set_battle_status(
@@ -158,6 +158,7 @@ fn actor_status_tint_field_neutral_and_natural_zombie_pulse() {
     let dir_c = CString::new(dir).unwrap();
     let docs_c = CString::new(docs.to_str().unwrap()).unwrap();
     let mut error = [0; 512];
+    let _slot = ffx_import::test_support::game_slot();
     let g = unsafe { ffxu_start(dir_c.as_ptr(), docs_c.as_ptr(), error.as_mut_ptr(), 512) };
     assert!(
         !g.is_null(),
@@ -180,6 +181,8 @@ fn actor_status_tint_field_neutral_and_natural_zombie_pulse() {
         state()["event_frame"].as_u64().is_some_and(|n| n > 5)
             && unsafe { ffxu_snapshot_update(g) } > 30
     });
+
+    unsafe { ffxu_set_speed(g, 4.0) };
 
     // 1. Fail-closed safety: ffxu_dev_set_battle_status must be refused here.
     assert_eq!(
@@ -236,10 +239,7 @@ fn actor_status_tint_field_neutral_and_natural_zombie_pulse() {
         battle_neutral.iter().all(|e| (e.flags & FLAG_TINT_ACTIVE) == 0),
         "fresh battle before any status should have 0 tinted actors, got {battle_neutral:?}"
     );
-    unsafe {
-        ffxu_set_focus(g, 1);
-        ffxu_set_speed(g, 4.0);
-    }
+    unsafe { ffxu_set_focus(g, 1) };
     let mut zombie_slot: Option<u16> = None;
     let mut min_r = 2.0f32;
     let mut max_r = 0.0f32;

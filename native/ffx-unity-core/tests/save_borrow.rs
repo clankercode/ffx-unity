@@ -43,6 +43,7 @@ unsafe extern "C" {
     fn ffxu_request_battle_win(g: *mut GameHandle) -> i32;
     fn ffxu_request_battle_leave(g: *mut GameHandle) -> i32;
     fn ffxu_set_focus(g: *mut GameHandle, focused: i32);
+    fn ffxu_set_hidden(g: *mut GameHandle, on: i32) -> i32;
     fn ffxu_scan_input(g: *mut GameHandle, scan: i64, down: i32);
     fn ffxu_eval_write(g: *mut GameHandle, addr: u32, data: *const u8, len: u32) -> i32;
     fn ffxu_eval_write_result(g: *mut GameHandle, buf: *mut c_char, cap: u32) -> i32;
@@ -126,6 +127,7 @@ struct Run {
     saves: PathBuf,
     /// The scene stopped the game itself.
     stopped: std::cell::Cell<bool>,
+    _slot: ffx_import::test_support::GameSlot,
 }
 
 impl Drop for Run {
@@ -153,16 +155,20 @@ impl Run {
             ffxu_enable_dev_eval();
             ffxu_enable_dev_battle_win();
         }
+        let slot = ffx_import::test_support::game_slot();
         let g = unsafe { ffxu_start(dir.as_ptr(), docs.as_ptr(), error.as_mut_ptr(), 512) };
         assert!(!g.is_null(), "{}", unsafe { CStr::from_ptr(error.as_ptr()) }.to_string_lossy());
         let run = Self {
             g,
             saves: documents.join("Square Enix/FINAL FANTASY X&X-2 HD Remaster/FINAL FANTASY X"),
             stopped: std::cell::Cell::new(false),
+            _slot: slot,
         };
         run.wait("boot", || {
             run.state()["event_frame"].as_u64().is_some_and(|n| n > 5) && unsafe { ffxu_snapshot_update(g) } > 30
         });
+        // nothing here looks at a picture
+        assert_eq!(unsafe { ffxu_set_hidden(g, 1) }, 1);
         let asked = run.updates();
         assert_eq!(unsafe { ffxu_request_devsave(g, 7) }, 1);
         run.field(BESAID, asked + 1);
@@ -182,7 +188,7 @@ impl Run {
         while !ready() {
             assert_eq!(unsafe { ffxu_is_running(self.g) }, 1, "{what}: {}", self.place());
             assert!(Instant::now() < deadline, "{what}: {}", self.place());
-            sleep(Duration::from_millis(5));
+            sleep(Duration::from_millis(1));
         }
     }
 
@@ -519,7 +525,7 @@ impl Run {
             if done() {
                 return true;
             }
-            unsafe { ffxu_scan_input(self.g, 0x1c, i32::from(n % 40 < 12)) };
+            unsafe { ffxu_scan_input(self.g, 0x1c, i32::from(n % 200 < 60)) };
             n += 1;
             false
         });

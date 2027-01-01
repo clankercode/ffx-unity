@@ -56,6 +56,38 @@ fn skipped_to(test: &str, skips: Option<&Path>) {
     }
 }
 
+/// How many games the tests of one run play at once: each takes about 0.5 GB and 1.3 cores, and `tools/capped.sh` gives a
+/// run three cores. `FFXU_TEST_GAMES` is another number.
+const GAMES: usize = 2;
+
+/// A place among the games that run now, given back when dropped or when the process ends, however it ends.
+#[derive(Debug)]
+#[must_use]
+pub struct GameSlot {
+    _locked: std::fs::File,
+}
+
+/// Waits for a place to boot the game in. Whoever boots one takes it, a test's child process too: the places are locked
+/// files in the temporary folder, so they count over every process of a run.
+pub fn game_slot() -> GameSlot {
+    let games = std::env::var("FFXU_TEST_GAMES").ok().and_then(|n| n.parse().ok()).filter(|&n| n > 0);
+    slot_in(&std::env::temp_dir(), games.unwrap_or(GAMES))
+}
+
+fn slot_in(folder: &Path, games: usize) -> GameSlot {
+    loop {
+        for n in 0..games {
+            let path = folder.join(format!("ffxu-test-game-{n}.lock"));
+            let file = std::fs::OpenOptions::new().create(true).append(true).open(&path);
+            let file = file.unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            if file.try_lock().is_ok() {
+                return GameSlot { _locked: file };
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -94,6 +126,26 @@ mod tests {
         assert_eq!(lines.len(), 128);
         assert!(lines.iter().all(|l| l.starts_with("t::worker_") && !l.is_empty()));
         let _ = std::fs::remove_file(&tmp);
+    }
+
+    #[test]
+    fn no_more_games_than_places() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let folder = std::env::temp_dir().join(format!("ffxu-test-slots-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let (now, most) = (AtomicUsize::new(0), AtomicUsize::new(0));
+        std::thread::scope(|s| {
+            for _ in 0..6 {
+                s.spawn(|| {
+                    let _place = slot_in(&folder, 2);
+                    most.fetch_max(now.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                    now.fetch_sub(1, Ordering::SeqCst);
+                });
+            }
+        });
+        assert_eq!(most.into_inner(), 2);
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 
     #[test]

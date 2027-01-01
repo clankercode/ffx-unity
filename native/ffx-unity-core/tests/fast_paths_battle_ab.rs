@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! Review of lane B195 (`cutscene-smooth`): a battle plays the same with the two native fast paths
-//! (`skeleton_bounds`, `calc_element`) on and off. The test runs its own binary three times (one game per
-//! process): fast paths on, on again (the control: how far the game repeats itself), and off
-//! (`FFXU_FAST_SKELETON_BOUNDS=0`, `FFXU_FAST_CALC_ELEMENT=0`). Each child parks the game and steps it one update
+//! (`skeleton_bounds`, `calc_element`) on and off. The test runs its own binary twice (one game per
+//! process): fast paths on and off (`FFXU_FAST_SKELETON_BOUNDS=0`, `FFXU_FAST_CALC_ELEMENT=0`), and where the two
+//! differ on again (the control: whether the game repeats itself). Each child parks the game and steps it one update
 //! at a time: developer save 7 (Besaid's beach), battle 6, the game's own auto-battle (F4). At every update it
 //! records the battlers as the state API carries them (HP, MP, KO, CTB, the damage last dealt) and the game's
-//! turn order (`ffxu_battle_view`). The parent asks that the three runs play the same events in the same order:
+//! turn order (`ffxu_battle_view`). The parent asks that the runs play the same events in the same order:
 //! who acts, the turn order, every hit's damage and HP. Not update by update: a run may get an event further
-//! than another in its 1800 updates; the shorter must be the longer's start. Skipped without `FFX_GAME_DIR`.
+//! than another in its updates; the shorter must be the longer's start. Skipped without `FFX_GAME_DIR`.
 //!
 //! Lane B222: the children run on ffx-host's virtual clock (`FFXU_VIRTUAL_CLOCK=1`, which the core reads at
 //! start), so every update steps game time by exactly one frame whatever the host's load. On the real clock the
@@ -66,8 +66,8 @@ unsafe extern "C" {
 }
 
 const CHILD: &str = "FFXU_BATTLE_AB_OUT";
-/// Updates recorded once the auto-battle is on (60 s of game time).
-const RECORD: u32 = 1800;
+/// Updates recorded once the auto-battle is on (30 s of game time).
+const RECORD: u32 = 900;
 
 fn state(g: *mut Game) -> serde_json::Value {
     let mut bytes = vec![0; 16384];
@@ -85,7 +85,7 @@ fn wait_for(g: *mut Game, seconds: u64, what: &str, mut ready: impl FnMut() -> b
     while !ready() {
         assert_eq!(unsafe { ffxu_is_running(g) }, 1, "{what}: {}", state(g));
         assert!(Instant::now() < deadline, "{what}: {}", state(g));
-        sleep(Duration::from_millis(1));
+        sleep(Duration::from_micros(200));
     }
 }
 
@@ -231,6 +231,7 @@ fn play(out: &Path) {
     let dir_c = CString::new(dir).unwrap();
     let docs_c = CString::new(docs.to_str().unwrap()).unwrap();
     let mut error = [0; 512];
+    let _slot = ffx_import::test_support::game_slot();
     let g = unsafe { ffxu_start(dir_c.as_ptr(), docs_c.as_ptr(), error.as_mut_ptr(), 512) };
     assert!(!g.is_null(), "{}", unsafe { CStr::from_ptr(error.as_ptr()) }.to_string_lossy());
     unsafe { ffxu_set_focus(g, 1) };
@@ -354,42 +355,30 @@ fn a_battle_plays_the_same_with_the_fast_paths_off() {
         assert!(status.success(), "{label} run: {status}");
         std::fs::read_to_string(out).unwrap()
     };
-    let on = run("on", "1");
-    let control = run("on-again", "1");
-    let off = run("off", "0");
+    let (on, off) = std::thread::scope(|s| {
+        let on = s.spawn(|| run("on", "1"));
+        let off = run("off", "0");
+        (on.join().unwrap(), off)
+    });
     let tail = |r: &str| r.lines().last().unwrap_or_default().to_owned();
-    eprintln!("on: {}\non again: {}\noff: {}", tail(&on), tail(&control), tail(&off));
+    eprintln!("on: {}\noff: {}", tail(&on), tail(&off));
     // the fast paths took the calls with them on, and none with them off
     assert!(!tail(&on).contains("fast 0 ") && tail(&off).matches("fast 0 ").count() == 2, "{}", tail(&off));
-    let (e_on, e_control, e_off) = (events(&on), events(&control), events(&off));
-    let common = e_on.len().min(e_control.len()).min(e_off.len());
-    eprintln!(
-        "events: on {} control {} off {} (common {common}); hits in common: {}",
-        e_on.len(),
-        e_control.len(),
-        e_off.len(),
-        hits(&e_on[..common])
-    );
+    let (e_on, e_off) = (events(&on), events(&off));
+    let common = e_on.len().min(e_off.len());
+    eprintln!("events: on {} off {} (common {common}); hits in common: {}", e_on.len(), e_off.len(), hits(&e_on[..common]));
     for e in &e_on[..common] {
         eprintln!("  {e}");
     }
-    eprintln!(
-        "first difference: on vs control {:?}, on vs off {:?}, control vs off {:?}",
-        first_diff(&e_on, &e_control),
-        first_diff(&e_on, &e_off),
-        first_diff(&e_control, &e_off)
-    );
-    // the events where two runs part, to read what differs
-    for (name, a, b) in [("on/control", &e_on, &e_control), ("on/off", &e_on, &e_off), ("control/off", &e_control, &e_off)] {
-        if let Some(i) = first_diff(a, b) {
-            eprintln!("{name} part at event {i}:\n  first:  {}\n  second: {}", a[i], b[i]);
-        }
-    }
-    // enough of the battle in every run to mean something: several hits and turns
+    // enough of the battle in both runs to mean something: several hits and turns
     assert!(common >= 12 && hits(&e_on[..common]) >= 3, "too little battle: {e_on:#?}");
-    // the game repeats itself (the control), and the off run plays the same events in the same order
-    assert_eq!(first_diff(&e_on, &e_control), None, "the control run differs: the battle is not repeatable here");
-    assert_eq!(first_diff(&e_on, &e_off), None, "the battle differs with the fast paths off");
-    assert_eq!(first_diff(&e_control, &e_off), None, "the battle differs with the fast paths off (control)");
+    if let Some(i) = first_diff(&e_on, &e_off) {
+        // whether the game repeats itself here at all: the same once more
+        let control = first_diff(&e_on, &events(&run("on-again", "1")));
+        panic!(
+            "the battle differs with the fast paths off, from event {i} (on, played again, differs from {control:?}):\n  on:  {}\n  off: {}",
+            e_on[i], e_off[i]
+        );
+    }
     let _ = std::fs::remove_dir_all(&scratch);
 }

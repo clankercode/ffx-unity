@@ -24,16 +24,20 @@ fn the_planted_rare_branches_write_what_the_games_function_writes() {
     };
     assert_eq!(std::env::var("FFX_NO_STEAM").as_deref(), Ok("1"));
     // SAFETY: set before the host starts any thread; this test binary has one test.
-    unsafe { std::env::set_var("FFXU_FAST_VERIFY", "plant") };
+    unsafe {
+        std::env::set_var("FFXU_FAST_VERIFY", "plant");
+        std::env::set_var("FFXU_VIRTUAL_CLOCK", "1");
+    }
     let b = Booted::boot(&dir, "fast-paths-planted");
+    b.fast();
     assert!(b.devsave(41), "devsave 41: {}", b.state());
-    let ran = b.play(500, 180);
+    let ran = b.play(200, 180);
     assert_eq!(b.stopped(), None);
     eprintln!("devsave 41 (kino02): {ran} updates");
     assert!(b.devsave(7), "devsave 7: {}", b.state());
     b.play(60, 60);
     assert!(b.battle(6));
-    let ran = b.play(600, 180);
+    let ran = b.play(300, 180);
     assert_eq!(b.stopped(), None);
     eprintln!("battle 6 (bsil07): {ran} updates");
     let planted = counts("calc_element_planted");
@@ -48,5 +52,9 @@ fn the_planted_rare_branches_write_what_the_games_function_writes() {
     }
     assert_eq!(planted["mismatches"], 0, "planted: {planted:?}");
     assert_eq!(natural["mismatches"], 0, "natural: {natural:?}");
+    // and the other fast path's calls in this room and this battle (`fast_paths_verify.rs` has other rooms)
+    let bounds = counts("skeleton_bounds");
+    assert_eq!(bounds["mismatches"], 0, "{bounds:?}");
+    assert!(bounds["checked"] > 2_000 && natural["checked"] > 2_000, "{bounds:?} {natural:?}");
     b.stop();
 }

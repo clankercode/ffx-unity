@@ -9,10 +9,12 @@
 //! Overdrive, presses keys that must do nothing, and gets the owner's result: from there on both battles must be the
 //! same, turn by turn (the battle tap's state hash).
 
+use std::collections::BTreeMap;
 use std::ffi::{CStr, CString, c_char};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
@@ -103,12 +105,12 @@ unsafe extern "C" {
     fn ffxu_is_paused(g: *mut Game) -> i32;
     fn ffxu_step(g: *mut Game, updates: u32) -> i32;
     fn ffxu_set_fast(g: *mut Game, on: i32) -> i32;
+    fn ffxu_set_hidden(g: *mut Game, on: i32) -> i32;
     fn ffxu_set_focus(g: *mut Game, focused: i32);
     fn ffxu_scan_input(g: *mut Game, scan: i64, down: i32);
     fn ffxu_battle_sync_arm(g: *mut Game, on: i32, rules: u32) -> i32;
     fn ffxu_battle_sync_events(g: *mut Game, after: u64, out: *mut BattleEvent, max: u32, lost: *mut u64) -> i32;
     fn ffxu_overdrive_sync_arm(g: *mut Game, on: i32, timeout_ms: u32) -> i32;
-    fn ffxu_overdrive_sync_set_role(g: *mut Game, role: u32) -> i32;
     fn ffxu_overdrive_sync_set_local_actors(g: *mut Game, mask: u32) -> i32;
     fn ffxu_overdrive_sync_heartbeat(g: *mut Game) -> i32;
     fn ffxu_overdrive_sync_status(g: *mut Game, out: *mut Sync) -> i32;
@@ -174,6 +176,7 @@ struct Play {
     g: *mut Game,
     /// The reels Wakka chooses.
     reels: u32,
+    _slot: ffx_import::test_support::GameSlot,
 }
 
 impl Play {
@@ -193,20 +196,16 @@ impl Play {
         while !ready() {
             assert_eq!(unsafe { ffxu_is_running(self.g) }, 1, "{what}: {}", self.state());
             assert!(Instant::now() < deadline, "{what}: {}", self.state());
-            sleep(Duration::from_millis(1));
+            sleep(Duration::from_micros(200));
         }
     }
 
-    /// One update without a word from the frontend, parked before and after.
-    fn silent_step(&self) {
+    /// One update, parked before and after.
+    fn step(&self) {
+        assert_eq!(unsafe { ffxu_overdrive_sync_heartbeat(self.g) }, 1);
         let from = self.update();
         assert_eq!(unsafe { ffxu_step(self.g, 1) }, 1);
         self.wait(20, "step", || unsafe { ffxu_is_paused(self.g) } == 1 && self.update() > from);
-    }
-
-    fn step(&self) {
-        assert_eq!(unsafe { ffxu_overdrive_sync_heartbeat(self.g) }, 1);
-        self.silent_step();
     }
 
     fn steps(&self, n: u32) {
@@ -293,14 +292,16 @@ impl Play {
         let docs_c = CString::new(docs.to_str().unwrap()).unwrap();
         let mut error = [0; 512];
         unsafe { ffxu_enable_dev_eval() };
+        let slot = ffx_import::test_support::game_slot();
         let g = unsafe { ffxu_start(dir_c.as_ptr(), docs_c.as_ptr(), error.as_mut_ptr(), 512) };
         assert!(!g.is_null(), "{}", unsafe { CStr::from_ptr(error.as_ptr()) }.to_string_lossy());
-        let p = Self { g, reels };
+        let p = Self { g, reels, _slot: slot };
         unsafe { ffxu_set_focus(g, 1) };
         p.wait(120, "boot", || p.state()["event_frame"].as_u64().is_some_and(|n| n > 5) && p.update() > 30);
         assert_eq!(unsafe { ffxu_set_paused(g, 1) }, 1);
         p.wait(20, "park", || unsafe { ffxu_is_paused(g) } == 1);
         assert_eq!(unsafe { ffxu_set_fast(g, 1) }, 1);
+        assert_eq!(unsafe { ffxu_set_hidden(g, 1) }, 1);
         let asked = p.state()["updates"].as_u64().unwrap();
         let before = p.state()["map"].as_u64();
         assert_eq!(unsafe { ffxu_request_devsave(g, save) }, 1);
@@ -467,6 +468,15 @@ fn child(test: &str, kind: &str, chr: u32, input: &Value) -> Value {
     child_with(test, kind, chr, ELEMENT, input)
 }
 
+/// The same for a battle that more than one test looks at: it is played once, whoever asks first.
+fn once(test: &str, kind: &str, chr: u32, reels: u32) -> Value {
+    type Kept = Mutex<BTreeMap<String, Arc<OnceLock<Value>>>>;
+    static KEPT: Kept = Mutex::new(BTreeMap::new());
+    let name = format!("{kind} {chr} {reels}");
+    let kept = KEPT.lock().unwrap_or_else(PoisonError::into_inner).entry(name).or_default().clone();
+    kept.get_or_init(|| child_with(test, kind, chr, reels, &json!({}))).clone()
+}
+
 /// The same with `reels` for Wakka.
 fn child_with(test: &str, kind: &str, chr: u32, reels: u32, input: &Value) -> Value {
     static NEXT_CHILD: AtomicU64 = AtomicU64::new(1);
@@ -551,12 +561,17 @@ fn play(kind: &str, chr: u32, reels: u32, input: &Value, folder: &Path) -> Value
         return out;
     }
 
-    // held: the keys that play it do nothing, for longer than the mini-game itself lasts
+    // held: the keys that play it do nothing, and a watcher's for longer than the mini-game itself lasts
     p.steps(5);
     let s = p.sync();
     assert_eq!((s.running, s.chr, s.seq, s.remote), (1, chr as i32, 1, 1), "{s:?}");
     if kind != "timeout" {
-        for k in 0..if chr == WAKKA { 200 } else { 60 } {
+        let whole = match chr {
+            WAKKA if reels == ELEMENT => 200,
+            WAKKA => 10,
+            _ => 60,
+        };
+        for k in 0..if kind == "watcher" { whole } else { 10 } {
             p.tap([CONFIRM, LEFT, RIGHT][k % 3]);
             if chr == WAKKA {
                 assert_eq!(p.window(chr), 1, "the reels stay up");
@@ -595,12 +610,6 @@ fn play(kind: &str, chr: u32, reels: u32, input: &Value, folder: &Path) -> Value
             assert_eq!(taken, 1, "the owner's real result: {r}");
         }
         "disarm" => assert_eq!(unsafe { ffxu_overdrive_sync_arm(p.g, 0, 0) }, 1),
-        "seat" => assert_eq!(unsafe { ffxu_overdrive_sync_set_role(p.g, 1) }, 1),
-        "silence" => {
-            sleep(Duration::from_millis(10_200));
-            p.silent_step();
-            assert_eq!(p.sync().armed, 0);
-        }
         "timeout" => sleep(Duration::from_millis(1100)),
         "leave" => {
             // a load asks again until the battle is left
@@ -620,7 +629,7 @@ fn play(kind: &str, chr: u32, reels: u32, input: &Value, folder: &Path) -> Value
         _ => panic!("{kind}"),
     }
     p.step_until(900, "the Overdrive going on", || !p.waiting(chr) && p.window(chr) == 0);
-    p.step_until(300, "its result", || p.told().len() == 2 || kind == "disarm" && chr == WAKKA);
+    p.step_until(300, "its result", || p.told().len() == 2);
     let events = p.told();
     let turns = p.play_on();
     eprintln!("{kind} {chr}: turns {turns:x?} hp {:?}", p.hp());
@@ -632,24 +641,36 @@ fn play(kind: &str, chr: u32, reels: u32, input: &Value, folder: &Path) -> Value
     out
 }
 
-/// The owner's battle, the same without the sync, and a watcher's: one battle, turn by turn.
+/// The owner's battle and a watcher's: one battle, turn by turn.
 fn one_battle(test: &str, chr: u32, reels: u32) {
     if as_child() || !has_game(test) {
         return;
     }
-    let child = |kind: &str, input: &Value| child_with(test, kind, chr, reels, input);
-    let owner = child("owner", &json!({}));
-    let off = child("off", &json!({}));
-    assert_eq!((&owner["turns"], &owner["hp"]), (&off["turns"], &off["hp"]), "watching the owner changes nothing");
-    let watcher = child("watcher", &owner);
-    let miss = child("timeout", &json!({}));
-    assert_eq!(miss["from"], FROM_TIMEOUT);
-    assert_ne!((&miss["turns"], &miss["hp"]), (&owner["turns"], &owner["hp"]), "another result is another battle");
+    let owner = once(test, "owner", chr, reels);
+    let watcher = child_with(test, "watcher", chr, reels, &owner);
     let (before, turns) = (owner["before"].as_u64().unwrap() as usize, owner["turns"].as_array().unwrap());
     assert!(turns.len() > before, "turns after the Overdrive: {turns:?}");
+    assert!(chr == WAKKA || owner["result"]["count"].as_i64().unwrap() > 0, "no miss: {owner}");
     assert_eq!(watcher["from"], FROM_OWNER);
     assert_eq!(watcher["count"], owner["result"]["count"]);
     assert_eq!((&watcher["turns"], &watcher["hp"]), (&owner["turns"], &owner["hp"]), "one battle");
+}
+
+/// For a window and for the reels, which are all the hooks there are (Bushido's and Fury's windows go through those of
+/// Swordplay's): the owner's battle is the one without the sync, and with another result, a miss, it is another battle.
+#[test]
+fn an_owners_battle_is_the_games_and_a_miss_is_another() {
+    const TEST: &str = "an_owners_battle_is_the_games_and_a_miss_is_another";
+    if as_child() || !has_game(TEST) {
+        return;
+    }
+    for chr in [TIDUS, WAKKA] {
+        let play = |kind: &str| once(TEST, kind, chr, ELEMENT);
+        let (owner, off, miss) = (play("owner"), play("off"), play("timeout"));
+        assert_eq!((&owner["turns"], &owner["hp"]), (&off["turns"], &off["hp"]), "watching the owner changes nothing");
+        assert_eq!(miss["from"], FROM_TIMEOUT);
+        assert_ne!((&miss["turns"], &miss["hp"]), (&owner["turns"], &owner["hp"]), "another result is another battle");
+    }
 }
 
 #[test]
@@ -678,17 +699,16 @@ fn a_watchers_battle_is_the_owners_with_attack_reels() {
     one_battle("a_watchers_battle_is_the_owners_with_attack_reels", WAKKA, ATTACK);
 }
 
-/// Every way a hold ends without the owner's result: the battle plays on.
+/// The ways a hold ends without the owner's result, in the real game: the battle plays on. (A frontend that falls silent
+/// for 10 s is disarmed, as one that asks for it is: that, and the seat that comes here, are in the module's unit tests.)
 #[test]
 fn a_held_overdrive_never_hangs_the_battle() {
     const TEST: &str = "a_held_overdrive_never_hangs_the_battle";
     if as_child() || !has_game(TEST) {
         return;
     }
-    for (kind, from) in
-        [("disarm", FROM_RELEASE), ("silence", FROM_RELEASE), ("timeout", FROM_TIMEOUT), ("seat", 5)]
-    {
-        let out = child(TEST, kind, TIDUS, &json!({}));
+    for (kind, from) in [("disarm", FROM_RELEASE), ("timeout", FROM_TIMEOUT)] {
+        let out = once(TEST, kind, TIDUS, ELEMENT);
         assert_eq!((&out["from"], &out["count"]), (&json!(from), &json!(0)), "{kind}: a miss");
         assert!(out["turns"].as_array().unwrap().len() as u64 > out["before"].as_u64().unwrap(), "{kind}");
     }
@@ -696,14 +716,14 @@ fn a_held_overdrive_never_hangs_the_battle() {
     assert_eq!(child(TEST, "zero", TIDUS, &json!({}))["from"], FROM_OWNER);
 }
 
-/// The same for the reels, which stop by themselves on real symbols.
+/// The same for the reels, which stop by themselves on real symbols. (Let go by a disarm they are the player's own again:
+/// that is in the module's unit tests, and "off" plays them.)
 #[test]
 fn held_reels_never_hang_the_battle() {
     const TEST: &str = "held_reels_never_hang_the_battle";
     if as_child() || !has_game(TEST) {
         return;
     }
-    let out = child(TEST, "timeout", WAKKA, &json!({}));
+    let out = once(TEST, "timeout", WAKKA, ELEMENT);
     assert_eq!(out["from"], FROM_TIMEOUT);
-    child(TEST, "disarm", WAKKA, &json!({}));
 }
