@@ -123,6 +123,31 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void ADestroyedFontIsNotKeptForTheRun()
+        {
+            // TextCore holds every font a text was laid out with, destroyed or not, and UI Toolkit's style cache the styles
+            // that name one: each kept its kerning pairs, 0.8 MB a test panel
+            var live = QueuedFont();
+            var font = QueuedFont();
+            try
+            {
+                Assert.That(TextCoreTestFonts.Remembered(), Has.Some.SameAs(font).And.Some.SameAs(live), "TextCore has both");
+                UnityEngine.Object.DestroyImmediate(font);
+                Assert.That(TextCoreTestFonts.Remembered(), Has.Some.SameAs(font),
+                    "and keeps one that is destroyed (it lets go now? then ForgetDestroyed can go)");
+                object? pairs = TextCoreTestFonts.Pairs(font), livePairs = TextCoreTestFonts.Pairs(live);
+                Assert.That(pairs, Is.Not.Null);
+                Assert.That(TextCoreTestFonts.ForgetDestroyed(), Is.GreaterThanOrEqualTo(1));
+                Assert.That(TextCoreTestFonts.Pairs(font), Is.Not.Null.And.Not.SameAs(pairs), "its pairs are let go, whoever still has the font");
+                Assert.That(TextCoreTestFonts.Pairs(live), Is.SameAs(livePairs), "a live font keeps its own");
+                Assert.That(TextCoreTestFonts.Remembered(), Has.None.SameAs(font), "the purge around every test lets it go");
+                Assert.That(TextCoreTestFonts.Remembered(), Has.Some.SameAs(live), "a live font of the same name stays");
+                Assert.That(TextCoreTestFonts.ForgetDestroyed(), Is.Zero, "nothing destroyed left");
+            }
+            finally { TextCoreTestFonts.Destroy(live); }
+        }
+
+        [Test]
         public void TheHelperToleratesNullAndAlreadyDestroyedFonts()
         {
             Assert.DoesNotThrow(() => TextCoreTestFonts.Destroy((FontAsset?)null));
@@ -170,9 +195,13 @@ namespace FFXU.Tests
                 string name = Path.GetFileName(file);
                 if (name == "TextCoreTestFonts.cs" || name == "TextCoreTestFontsTests.cs") continue;
                 string code = File.ReadAllText(file);
-                if (FontNames(code).Count == 0) continue;
+                // a file's first font name comes from a declaration or a creation, and both spell the type out: a file
+                // without the word has none (20 s of regular expressions over the whole tree, for 25 files with one)
+                if (code.IndexOf("FontAsset", StringComparison.Ordinal) < 0) continue;
+                HashSet<string> fonts = FontNames(code);
+                if (fonts.Count == 0) continue;
                 fontFiles++;
-                foreach (Match m in DestroyedFonts(code))
+                foreach (Match m in DestroyedFonts(code, fonts))
                 {
                     int line = 1;
                     for (int i = 0; i < m.Index; i++) if (code[i] == '\n') line++;
@@ -223,28 +252,52 @@ namespace FFXU.Tests
         private static HashSet<string> FontNames(string code)
         {
             var fonts = new HashSet<string>(StringComparer.Ordinal);
-            foreach (Match m in FontDeclaration.Matches(code)) AddDeclarators(code, m, fonts);
-            foreach (Match m in FontCreated.Matches(code)) fonts.Add(m.Groups["name"].Value);
+            foreach (Match m in Round(FontDeclaration, code, "FontAsset")) AddDeclarators(code, m, fonts);
+            foreach (Match m in Round(FontCreated, code, "CreateFontAsset", "CreateInstance")) fonts.Add(m.Groups["name"].Value);
+            if (fonts.Count == 0) return fonts; // the rules below only add names that come from one of these
+            List<Match> elements = Round(ElementOf, code, "foreach", "=>"), atlases = Round(AtlasOf, code, "atlasTexture");
             // an element of an element (a group of fonts) is a font too, until no name is new
             for (bool more = true; more;)
             {
                 more = false;
-                foreach (Match m in ElementOf.Matches(code))
+                foreach (Match m in elements)
                 {
                     string collection = m.Groups["collection"].Success ? m.Groups["collection"].Value : m.Groups["collection2"].Value;
                     string element = m.Groups["element"].Success ? m.Groups["element"].Value : m.Groups["element2"].Value;
                     if (NamesAFont(collection, fonts) && fonts.Add(element)) more = true;
                 }
-                foreach (Match m in AtlasOf.Matches(code))
+                foreach (Match m in atlases)
                     if (NamesAFont(m.Groups["font"].Value, fonts)) fonts.Add(m.Groups["name"].Value);
             }
             return fonts;
         }
 
-        /// <summary>The destroys in <paramref name="code"/> that take one of <see cref="FontNames"/>, in order.</summary>
-        private static List<Match> DestroyedFonts(string code)
+        /// <summary>
+        /// The matches of a rule that has to hold one of <paramref name="words"/>, tried from the start of the statement
+        /// each stands in. Tried at every character of every file, the rules took 20 s. (Nothing any of them allows
+        /// before its word ends a statement or opens a block.)
+        /// </summary>
+        private static List<Match> Round(Regex rule, string code, params string[] words)
         {
-            HashSet<string> fonts = FontNames(code);
+            var found = new List<Match>();
+            var seen = new HashSet<int>();
+            foreach (string word in words)
+                for (int at = code.IndexOf(word, StringComparison.Ordinal); at >= 0; at = code.IndexOf(word, at + word.Length, StringComparison.Ordinal))
+                {
+                    int from = at == 0 ? 0 : code.LastIndexOfAny(StatementEnds, at - 1) + 1;
+                    for (Match m = rule.Match(code, from, Math.Min(code.Length - from, at - from + 400)); m.Success && m.Index <= at; m = m.NextMatch())
+                        if (seen.Add(m.Index)) found.Add(m);
+                }
+            return found;
+        }
+
+        private static readonly char[] StatementEnds = { ';', '{', '}' };
+
+        /// <summary>The destroys in <paramref name="code"/> that take one of <see cref="FontNames"/>, in order.</summary>
+        private static List<Match> DestroyedFonts(string code) => DestroyedFonts(code, FontNames(code));
+
+        private static List<Match> DestroyedFonts(string code, HashSet<string> fonts)
+        {
             var hits = new List<Match>();
             foreach (Match m in Destroy.Matches(code))
                 if (fonts.Contains(m.Groups["name"].Value)) hits.Add(m);

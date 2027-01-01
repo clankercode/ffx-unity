@@ -432,7 +432,15 @@ namespace FFXU.Tests
             return "";
         }
 
-        private static List<Lit> Census()
+        // read once for the four tests that ask (they only read it); dropped with the fixture
+        private static List<Lit> _census;
+
+        [OneTimeTearDown]
+        public void DropTheCensus() => _census = null;
+
+        private static List<Lit> Census() => _census ??= ReadCensus();
+
+        private static List<Lit> ReadCensus()
         {
             string root = Path.GetFullPath(Path.Combine(Application.dataPath, "FFXU", "Runtime", "UI"));
             var all = new List<Lit>();

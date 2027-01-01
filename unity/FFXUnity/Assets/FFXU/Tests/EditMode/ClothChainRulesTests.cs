@@ -34,6 +34,23 @@ namespace FFXU.Tests.EditMode
             public Vector3 G(string name) { var p = ByName[name].position; return new Vector3(p.x, -p.y, p.z); }
         }
 
+        /// <summary>The meshes a test's bodies are made of: a body's root takes its bones with it, not its meshes, and the
+        /// editor keeps those for the whole run.</summary>
+        private static readonly List<Mesh> _meshes = new List<Mesh>();
+
+        private static Mesh Made(Mesh mesh)
+        {
+            _meshes.Add(mesh);
+            return mesh;
+        }
+
+        [TearDown]
+        public void DestroyMeshes()
+        {
+            foreach (var mesh in _meshes) Object.DestroyImmediate(mesh);
+            _meshes.Clear();
+        }
+
         private static int _element;
 
         private static Transform Node(Body b, string key, Transform? parent, Vector3 local)
@@ -73,7 +90,7 @@ namespace FFXU.Tests.EditMode
             var smr = meshGo.AddComponent<SkinnedMeshRenderer>();
             smr.bones = b.Bones.ToArray();
             var inst = new ClassicLibrary.Instance(b.Root);
-            inst.Parts.Add(new ClassicLibrary.Part(smr, new Mesh(), default, 0, 0));
+            inst.Parts.Add(new ClassicLibrary.Part(smr, Made(new Mesh()), default, 0, 0));
             b.Driver = new StateView3D.BoneDriver(inst);
             b.Rig = RetargetRig.IdentityOf(b.Driver.Descs, Quaternion.identity)!;
             b.View = new BodyView(b.Root);
@@ -314,7 +331,7 @@ namespace FFXU.Tests.EditMode
             var smr = b.Root.GetComponentInChildren<SkinnedMeshRenderer>();
             smr.bones = b.Bones.ToArray();
             var inst = new ClassicLibrary.Instance(b.Root);
-            inst.Parts.Add(new ClassicLibrary.Part(smr, new Mesh(), default, 0, 0));
+            inst.Parts.Add(new ClassicLibrary.Part(smr, Made(new Mesh()), default, 0, 0));
             b.Driver = new StateView3D.BoneDriver(inst);
             b.Rig = RetargetRig.IdentityOf(b.Driver.Descs, Quaternion.identity)!;
             for (int i = 0; i < b.Rig.Bones.Length; i++) b.Rig.Bones[i].Slot = -1;
@@ -384,7 +401,7 @@ namespace FFXU.Tests.EditMode
             for (int i = 0; i < binds.Length; i++) binds[i] = b.Bones[i].worldToLocalMatrix * b.Root.transform.localToWorldMatrix;
             var tris = new List<int>();
             for (int i = 0; i + 2 < verts.Count; i += 3) { tris.Add(i); tris.Add(i + 1); tris.Add(i + 2); }
-            var mesh = new Mesh { name = "b507-skin" };
+            var mesh = Made(new Mesh { name = "b507-skin" });
             mesh.SetVertices(verts);
             mesh.boneWeights = weights.ToArray();
             mesh.bindposes = binds;
@@ -739,21 +756,6 @@ namespace FFXU.Tests.EditMode
             // Lane B585 (live hiku19, after the floor fix): with Yuna standing still the train sat on the plating but took
             // a different splayed shape every frame. Rule: a train lying on the floor with the body still does not move
             // frame to frame (and stays on it).
-            foreach (var (rest, skinFloor) in new[] { (false, false), (true, false), (false, true), (true, true) })
-            {
-                var (j, s, d, u) = StillTrain(rest, skinFloor, ribH, thick);
-                TestContext.WriteLine($"ribs {ribH} thick {thick} rest {rest} skinFloor {skinFloor}: joint step {j:F4}, skin step {s:F4}, deepest skin {d:F3}, skin under floor {u}");
-            }
-            try
-            {
-                ClothChainDriver.ParentGuardOld = true;
-                var (oj, os, _, _) = StillTrain(true, true, ribH, thick);
-                TestContext.WriteLine($"ribs {ribH} thick {thick} old parent guard: joint step {oj:F4}, skin step {os:F4}");
-            }
-            finally
-            {
-                ClothChainDriver.ParentGuardOld = false;
-            }
             var (joint, skin, _, under) = StillTrain(true, true, ribH, thick);
             // the skin floor only reports now: the joints carry the cloth's thickness, so no sample is left under the floor
             TestContext.WriteLine($"skin samples under the floor (report-only skin floor): {under}");
@@ -927,25 +929,16 @@ namespace FFXU.Tests.EditMode
             // 0.16-0.21 under a plate), and as the train moved the dips crossed plate edges: plates cut through the train.
             // Rule: lying still or dragged across deck plating, no drawn vertex of the train is more than 0.02 x scale under
             // the floor under it. The drawn cloth is lifted, not the simulated joints: the physics never reads the lift.
-            float offStill, offWalk;
-            string offAt;
             bool was = ClothChainDriver.DrawLift;
             try
             {
-                ClothChainDriver.DrawLift = false;
-                StillTrain(true, true, 0f, 0f, deck: deck);
-                offStill = LastDrawnUnder;
-                StillTrain(true, true, 0f, 0f, walk: 3f, deck: deck);
-                offWalk = LastDrawnUnder;
-                offAt = LastDrawnAt;
                 ClothChainDriver.DrawLift = true;
                 StillTrain(true, true, 0f, 0f, deck: deck);
                 float still = LastDrawnUnder;
                 string stillAt = LastDrawnAt;
                 var (walkJ, _, _, _) = StillTrain(true, true, 0f, 0f, walk: 3f, deck: deck);
                 float walk = LastDrawnUnder;
-                TestContext.WriteLine($"deck plates {deck}: drawn vertex under the floor without the lift: still {offStill:F4}, " +
-                    $"dragged {offWalk:F4} ({offAt}) -> with it: still {still:F4} ({stillAt}), dragged {walk:F4} ({LastDrawnAt}); " +
+                TestContext.WriteLine($"deck plates {deck}: drawn vertex under the floor: still {still:F4} ({stillAt}), dragged {walk:F4} ({LastDrawnAt}); " +
                     $"dragged joint there-and-back {LastBack:F4}, joint step {walkJ:F4}");
                 Assert.LessOrEqual(still, 0.02f, "a drawn vertex of the resting train is under the deck plating");
                 Assert.LessOrEqual(walk, 0.02f, "a drawn vertex of the dragged train is under the deck plating");

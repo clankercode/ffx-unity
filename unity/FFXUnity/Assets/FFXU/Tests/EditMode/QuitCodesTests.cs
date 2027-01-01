@@ -71,8 +71,7 @@ namespace FFXU.Tests.EditMode
             {
                 scanned++;
                 string rel = Path.GetRelativePath(runtimeRoot, file).Replace('\\', '/');
-                string code = StripCommentsAndStrings(File.ReadAllText(file));
-                int matches = CountRawApplicationQuits(code);
+                int matches = CountIn(file, "Application", CountRawApplicationQuits);
                 if (RawQuitAllowList.ContainsKey(rel))
                 {
                     allowCounts[rel] = matches;
@@ -107,8 +106,7 @@ namespace FFXU.Tests.EditMode
             foreach (string file in Directory.GetFiles(runtimeRoot, "*.cs", SearchOption.AllDirectories))
             {
                 string rel = Path.GetRelativePath(runtimeRoot, file).Replace('\\', '/');
-                string code = StripCommentsAndStrings(File.ReadAllText(file));
-                int matches = CountRawEnvironmentExits(code);
+                int matches = CountIn(file, "Environment", CountRawEnvironmentExits);
                 if (EnvironmentExitAllowList.ContainsKey(rel))
                     allowCounts[rel] = matches;
                 else if (matches > 0)
@@ -153,7 +151,9 @@ namespace FFXU.Tests.EditMode
                 string rel = Path.GetRelativePath(runtimeRoot, file).Replace('\\', '/');
                 if (rel == "Media/MovieView.cs" || rel == "SelfTests/SelfTestExit.cs") continue;
                 scanned++;
-                string code = StripCommentsAndStrings(File.ReadAllText(file));
+                string source = File.ReadAllText(file);
+                if (source.IndexOf("MovieView", StringComparison.Ordinal) < 0) continue;
+                string code = StripCommentsAndStrings(source);
                 foreach (Match m in MovieViewQuitCall.Matches(code))
                 {
                     string asked = m.Groups[1].Value.Trim();
@@ -254,6 +254,14 @@ class C { void F() { Quit(1); Exit(2); } }
             string staticCode = StripCommentsAndStrings(staticSample);
             Assert.That(CountRawApplicationQuits(staticCode), Is.GreaterThanOrEqualTo(1));
             Assert.That(CountRawEnvironmentExits(staticCode), Is.GreaterThanOrEqualTo(1));
+        }
+
+        /// <summary>What <paramref name="count"/> finds in a file's code. Every call, alias and using it counts names
+        /// <paramref name="type"/>, and a file without the word (most of them) is not stripped.</summary>
+        private static int CountIn(string file, string type, Func<string, int> count)
+        {
+            string source = File.ReadAllText(file);
+            return source.IndexOf(type, StringComparison.Ordinal) < 0 ? 0 : count(StripCommentsAndStrings(source));
         }
 
         private static int CountRawApplicationQuits(string strippedCode)

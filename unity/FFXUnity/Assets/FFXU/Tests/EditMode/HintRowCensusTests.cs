@@ -21,7 +21,7 @@ namespace FFXU.Tests
     /// Lane B575: the census of every screen with a key-hint row. The owner's Monster Arena hint was squeezed to two
     /// letters a line under an empty footer (2026-12-17, build 228): a hint label with no width of its own had its
     /// lines broken at the width of the text before it, and again at each narrower width they left. Each screen is
-    /// built as the game builds it, at each Interface scale and at 16:9 and 21:9, twice: once showing each of its
+    /// built as the game builds it, at each Interface scale, at 16:9 or 21:9, twice: once showing each of its
     /// hint and help labels the long line alone, and once a short keyed line first and then the long one (as a page's
     /// screens do). The two must show the same (review of B575: the row's own width is no measure of its room, so the
     /// long line shown alone is). The battle results' hint row (<see cref="BattleEndView"/>) needs the game's
@@ -221,8 +221,8 @@ namespace FFXU.Tests
 
         private static string Number(float value) => value.ToString("0", CultureInfo.InvariantCulture);
 
-        [TestCase(0.85f, 1920, 1080), TestCase(1f, 1920, 1080), TestCase(1.25f, 1920, 1080),
-         TestCase(0.85f, 2560, 1080), TestCase(1f, 2560, 1080), TestCase(1.25f, 2560, 1080)]
+        // the least room a row has (1,536 units across), the usual, and the most (3,012): every scale, both shapes
+        [TestCase(1.25f, 1920, 1080), TestCase(1f, 1920, 1080), TestCase(0.85f, 2560, 1080)]
         public void EveryHintRowKeepsItsLine(float uiScale, int width, int height)
         {
             Vector2Int window = InterfaceScale.WindowForTest;

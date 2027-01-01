@@ -13,6 +13,23 @@ namespace FFXU.Tests.EditMode
 {
     public sealed class ClothSideTests
     {
+        /// <summary>The meshes a test's bodies are made of: a body's root takes its bones with it, not its meshes, and the
+        /// editor keeps those for the whole run.</summary>
+        private static readonly List<Mesh> _meshes = new List<Mesh>();
+
+        private static Mesh Made(Mesh mesh)
+        {
+            _meshes.Add(mesh);
+            return mesh;
+        }
+
+        [TearDown]
+        public void DestroyMeshes()
+        {
+            foreach (var mesh in _meshes) Object.DestroyImmediate(mesh);
+            _meshes.Clear();
+        }
+
         /// <summary>A rig view that answers the canonical body bones, as an outfit's mapped view does.</summary>
         private sealed class BodyView : ClassicRigView, IRigView
         {
@@ -73,7 +90,7 @@ namespace FFXU.Tests.EditMode
             var smr = meshGo.AddComponent<SkinnedMeshRenderer>();
             smr.bones = b.Bones.ToArray();
             var inst = new ClassicLibrary.Instance(b.Root);
-            inst.Parts.Add(new ClassicLibrary.Part(smr, new Mesh(), default, 0, 0));
+            inst.Parts.Add(new ClassicLibrary.Part(smr, Made(new Mesh()), default, 0, 0));
             b.Driver = new StateView3D.BoneDriver(inst);
             b.Rig = RetargetRig.IdentityOf(b.Driver.Descs, Quaternion.identity)!;
             b.View = new BodyView(b.Root);

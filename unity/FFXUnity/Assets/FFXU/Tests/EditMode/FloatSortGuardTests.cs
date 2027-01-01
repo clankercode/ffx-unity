@@ -46,6 +46,11 @@ namespace FFXU.Tests.EditMode
         private static readonly Regex ListSort = new(
             @"(?:(?<![\w.])@?(?<name>\w+)|\b(?:this|base)\s*\.\s*@?(?<name>\w+))\s*\??\s*\.\s*Sort\s*\(", RegexOptions.Compiled);
 
+        // What any hit has in its file's text as written. A comment counts as the space it is blanked to, so a "/" may
+        // stand where the rules above allow a space.
+        private static readonly Regex SortWord = new(@"(?<=[.\s/])Sort(?=[\s(/])", RegexOptions.Compiled);
+        private static readonly Regex FloatWord = new(@"float\s*[\[>/]", RegexOptions.Compiled);
+
         private static bool IsTest(string relativePath) =>
             relativePath.StartsWith("SelfTests/", StringComparison.Ordinal) || relativePath.Contains("/SelfTests/")
             || relativePath.EndsWith("Test.cs", StringComparison.Ordinal);
@@ -53,6 +58,9 @@ namespace FFXU.Tests.EditMode
         /// <summary>The Mono float sorts of one file's code, in file order: "line N: name".</summary>
         private static List<string> MonoFloatSorts(string code)
         {
+            // the sorts first: a file without one needs no list of its float collections, which is what costs
+            MatchCollection arraySorts = ArraySort.Matches(code), listSorts = ListSort.Matches(code);
+            if (arraySorts.Count + listSorts.Count == 0) return new List<string>();
             var names = new HashSet<string>(StringComparer.Ordinal);
             foreach (Match m in Declaration.Matches(code))
             {
@@ -70,8 +78,8 @@ namespace FFXU.Tests.EditMode
                 for (int i = 0; i < m.Index; i++) if (code[i] == '\n') line++;
                 hits.Add((m.Index, $"line {line}: {name}"));
             }
-            foreach (Match m in ArraySort.Matches(code)) Note(m);
-            foreach (Match m in ListSort.Matches(code)) Note(m);
+            foreach (Match m in arraySorts) Note(m);
+            foreach (Match m in listSorts) Note(m);
             hits.Sort((a, b) => a.At.CompareTo(b.At));
             return hits.ConvertAll(h => h.Text);
         }
@@ -91,10 +99,10 @@ namespace FFXU.Tests.EditMode
                 if (IsTest(rel)) continue;
                 scanned++;
                 string source = File.ReadAllText(file);
-                // both rules need the word "Sort" (which blanking a comment or string only removes): a file without
-                // it has no sort to find, and most of the tree has none
-                if (source.IndexOf("Sort", StringComparison.Ordinal) < 0) continue;
-                List<string> hits = MonoFloatSorts(CodeOnly(source));
+                // a hit needs a call of Sort and a float collection: a file whose whole text, comments and strings
+                // included, lacks either has none, and most of the tree does
+                List<string> hits = SortWord.IsMatch(source) && FloatWord.IsMatch(source)
+                    ? MonoFloatSorts(CodeOnly(source)) : new List<string>();
                 if (AllowList.TryGetValue(rel, out var allowed))
                 {
                     allowCounts[rel] = hits.Count;

@@ -284,7 +284,7 @@ namespace FFXU.Tests
         {
             Load(Connected + "ffxu.on('update', function() while true do link:poll() link:send('') link:state() end end)");
             Up();
-            for (int i = 0; i < 5 && _host.Find("net-mod").Running; i++) _host.Fire(ModEvent.Update);
+            ModdingTests.WithTheClockRunOut(() => _host.Fire(ModEvent.Update));
             Assert.That(_host.Find("net-mod").Running, Is.False);
             Assert.That(_host.Find("net-mod").Error, Does.Contain(ModHost.TookTooLong));
             AssertBye(_links[0]);

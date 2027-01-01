@@ -724,6 +724,7 @@ namespace FFXU.Tests.EditMode
             // weapons held five times over, two of them won, two items) at every UI scale it runs at. With the STOLEN
             // band open under it, a short one and the longest one, every list stays inside its column, the held list
             // keeps two whole rows where it has room for four without the band, and the band ends above the hint row.
+            // (Since lane B536 the band is hidden here whatever its length: none, and the longest.)
             var sizes = new (int w, int h, string scale)[]
             {
                 (1882, 1059, "16:9 85%"), (1600, 900, "16:9 100%"), (1067, 600, "16:9 150%"),
@@ -737,7 +738,7 @@ namespace FFXU.Tests.EditMode
             {
                 foreach (bool classic in new[] { false, true })
                 foreach (var (w, h, scale) in sizes)
-                foreach (int steals in new[] { 0, 1, 7 })
+                foreach (int steals in new[] { 0, 7 })
                 {
                     string where = $"{(classic ? "Classic" : "Remastered")} {scale} {w}x{h}, {steals} steal(s)";
                     using var host = new EditorPanelHost(w, h);

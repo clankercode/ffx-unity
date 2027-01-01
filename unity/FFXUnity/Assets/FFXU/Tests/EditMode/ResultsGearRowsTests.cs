@@ -71,15 +71,17 @@ namespace FFXU.Tests
         public void AnAbbreviatedValueIsNeverWiderThanAWholeOne()
         {
             // a row has room for "9,999" and no more: every larger value is that wide or narrower
-            for (long gil = 0; gil < 3_000_000; gil++) Check(gil);
-            for (long gil = 3_000_000; gil < 1_000_000_000; gil += 99_733) Check(gil);
+            for (long gil = 0; gil < 20_000; gil++) Check(gil);
+            // then both sides of every place the text changes: each half thousand, and from a million each half tenth
+            for (long gil = 20_500; gil < 1_200_000; gil += 1_000) { Check(gil - 1); Check(gil); }
+            for (long gil = 950_000; gil < 1_000_000_000; gil += 100_000) { Check(gil - 1); Check(gil); }
+            for (long gil = 20_000; gil < 3_000_000; gil += 97) Check(gil); // and values between them
             Check(-5);
 
             static void Check(long gil)
             {
                 string shown = SellValue.Abbreviate(gil);
-                Assert.That(shown.Length, Is.LessThanOrEqualTo(6), $"{gil} shows as '{shown}'");
-                Assert.That(shown.Contains(".0M", StringComparison.Ordinal), Is.False, $"{gil} shows as '{shown}'");
+                if (shown.Length > 6 || shown.Contains(".0M", StringComparison.Ordinal)) Assert.Fail($"{gil} shows as '{shown}'");
             }
         }
 

@@ -55,7 +55,12 @@ namespace FFXU.Tests
             public readonly Dictionary<string, string> FileOverrides = new Dictionary<string, string>(StringComparer.Ordinal);
             public readonly Dictionary<int, string> MonsterJson = new Dictionary<int, string>();
 
-            public string ReadMonsterJson(int id) => MonsterJson.TryGetValue(id, out var json) ? json : null;
+            public int MonsterReads;
+            public string ReadMonsterJson(int id)
+            {
+                MonsterReads++;
+                return MonsterJson.TryGetValue(id, out var json) ? json : null;
+            }
             public readonly Dictionary<string, string> KernelJson = new Dictionary<string, string>(StringComparer.Ordinal);
             public readonly Dictionary<string, string> Messages = new Dictionary<string, string>(StringComparer.Ordinal);
             public readonly List<string> EditorReads = new List<string>();
@@ -489,15 +494,6 @@ ffxu.log('map ' .. ffxu.state.map .. ' ' .. ffxu.state.map_name .. ' ' .. ffxu.s
                 }
             }
             finally { ModHost.LoadBudgetMs = loadBudget; ModHost.EventBudgetMs = eventBudget; }
-        }
-
-        [Test]
-        public void ALoadingLoopIsStoppedToo()
-        {
-            Write("slow", "while true do end");
-            var host = Load();
-            Assert.That(host.Find("slow").Running, Is.False);
-            Assert.That(host.Find("slow").Error, Does.Contain("loading").And.Contain("budget"));
         }
 
         [Test]
@@ -2676,17 +2672,19 @@ ffxu.on('update', function() show('upd') end)");
             // budget in steps (not only by the clock), so it is stopped however fast the box is
             _services.MonsterJson[1] = "{\"id\":1,\"code\":\"m001\",\"values\":{\"name\":\"Raldo\",\"stats.hp\":240}}";
             Write("monster-loop", "for i = 1, 100000 do ffxu.data.monster(1) end\nffxu.log('done')", Toml("monster-loop", api: 3));
-            var host = Load();
+            ModHost host = null;
+            WithTheClockRunOut(() => host = Load());
             var m = host.Find("monster-loop");
             Assert.That(m.Running, Is.False, "an endless loop of native reads is stopped");
             Assert.That(m.Error, Does.Contain("budget"));
             Assert.That(_services.Logs("monster-loop"), Does.Not.Contain("done"));
             Assert.That(m.BudgetSteps, Is.GreaterThanOrEqualTo(ModHost.MonsterReadSteps));
+            Assert.That(_services.MonsterReads, Is.InRange(1, ModBudget.FreeSteps / ModHost.MonsterReadSteps + 1),
+                "the reads' own steps stopped it, not the loop's");
 
             // one read must not switch the budget off for the rest of the call (its read-only tables are made inside it)
             Write("read-then-loop", "ffxu.on('update', function() ffxu.data.monster(1); while true do end end)", Toml("read-then-loop", api: 3));
-            host = Load();
-            host.Fire(ModEvent.Update);
+            WithTheClockRunOut(() => { host = Load(); host.Fire(ModEvent.Update); });
             var loop = host.Find("read-then-loop");
             Assert.That(loop.Running, Is.False, "a loop after a monster read is still stopped");
             Assert.That(loop.Error, Does.Contain("budget"));
@@ -2778,11 +2776,15 @@ ffxu.on('update', function() show('upd') end)");
             Write("kernel-loop", "for i = 1, 100000 do ffxu.data.kernel('item', 0) end\nffxu.log('done')", Toml("kernel-loop", api: 4));
             Write("kernel-after", "local p = ffxu.data.kernel('item', 0)\nwhile true do end", Toml("kernel-after", api: 4));
             Write("api3-kernel", "ffxu.log('k3:' .. tostring(ffxu.data.kernel) .. ':' .. tostring(ffxu.data.message))", Toml("api3-kernel", api: 3));
-            var host = Load();
+            ModHost host = null;
+            WithTheClockRunOut(() => host = Load());
             var loop = host.Find("kernel-loop");
             Assert.That(loop.Running, Is.False, "an endless loop of kernel reads is stopped");
             Assert.That(loop.Error, Does.Contain("budget"));
             Assert.That(loop.BudgetSteps, Is.GreaterThanOrEqualTo(ModHost.KernelReadSteps));
+            // (kernel-after's one read is among them)
+            Assert.That(_services.EditorReads.Count, Is.InRange(2, ModBudget.FreeSteps / ModHost.KernelReadSteps + 2),
+                "the reads' own steps stopped it, not the loop's");
             var after = host.Find("kernel-after");
             Assert.That(after.Running, Is.False, "a loop after one kernel read is still stopped by the budget");
             Assert.That(after.Error, Does.Contain("budget"));

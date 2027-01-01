@@ -42,6 +42,21 @@ namespace FFXU.Tests
             finally { ModHost.EventBudgetMs = was; }
         }
 
+        /// <summary>
+        /// Every budget's time has already run out: a runaway call is stopped by the clock's first read past
+        /// <see cref="ModBudget.FreeSteps"/> of its work. For tests of what follows from the stop, or of what a call is
+        /// charged: under the test assembly's minute of load budget a runaway goes on to
+        /// <see cref="ModBudget.MostInstructions"/>, half a second to three each
+        /// (<see cref="AnEndlessLoopIsStoppedWithinItsBudget"/> is the one that goes there).
+        /// </summary>
+        internal static void WithTheClockRunOut(Action body)
+        {
+            double load = ModHost.LoadBudgetMs, events = ModHost.EventBudgetMs;
+            ModHost.LoadBudgetMs = ModHost.EventBudgetMs = 0;
+            try { body(); }
+            finally { ModHost.LoadBudgetMs = load; ModHost.EventBudgetMs = events; }
+        }
+
         [Test]
         public void AScanOfFiveThousandSavesReadByAHandlerStaysWithinItsBudget()
         {
@@ -125,7 +140,7 @@ end)
             Write("slowpoke", "ffxu.on('update', function() while true do end end)", Toml("slowpoke").Replace("Mod slowpoke", "Slow Poke"));
             var host = Load();
             var m = host.Find("slowpoke");
-            for (int i = 0; i <= ModHost.WarmUpCalls && m.Running; i++) host.Fire(ModEvent.Update);
+            WithTheClockRunOut(() => host.Fire(ModEvent.Update));
             Assert.That(m.Running, Is.False);
             Assert.That(m.Error, Does.Contain("budget"), "the detail stays");
             Assert.That(m.Error, Does.StartWith("took too long and was stopped"), "the Mods page's line says it plainly");

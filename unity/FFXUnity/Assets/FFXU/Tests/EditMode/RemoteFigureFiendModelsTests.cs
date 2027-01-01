@@ -354,12 +354,15 @@ public sealed class RemoteFigureFiendModelsTests
             foreach (var o in mine) Assert.That(o != null, Is.True);
             for (int i = 0; i < mine.Length; i++) Assert.That(mine[i], Is.Not.SameAs(battle[i]), "a copy of its own");
 
-            for (int id = 2; id <= FiendModels.MostKept + 1; id++) // m001 is still shown: m002 has to go
-            {
-                var m = models.Take(M(id));
-                yield return Until(() => m.Asset != null, cache.Step);
-                m.Release();
-            }
+            // the rest of what it keeps, read side by side as figures that come at once have them, and let go in order
+            var shown = Enumerable.Range(2, FiendModels.MostKept - 1).Select(id => cache.Take(M(id))).ToList();
+            yield return Until(() => shown.All(m => m.Asset != null), cache.Step);
+            foreach (var m in shown) m.Release();
+            Assert.That(models.Kept, Is.EqualTo(FiendModels.MostKept));
+            var last = models.Take(M(FiendModels.MostKept + 1)); // m001 is still shown: m002 has to go
+            yield return Until(() => last.Asset != null, cache.Step);
+            Assert.That(shown[0].Asset == null && shown[1].Asset != null, Is.True, "m002 and no other");
+            last.Release();
             foreach (var o in mine) Assert.That(o != null, Is.True, "in use");
             Assert.That(models.Kept, Is.EqualTo(FiendModels.MostKept));
 

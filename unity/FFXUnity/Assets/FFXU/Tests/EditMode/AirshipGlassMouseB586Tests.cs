@@ -26,6 +26,15 @@ namespace FFXU.Tests
             AirshipUiCursorSound.ResetForTest();
         }
 
+        /// <summary>Ends a screen a test made, with the panel it made for itself. Outside play mode Unity never tells the
+        /// screen it is destroyed (it was never awake), so destroying its object alone kept the whole panel for the run.</summary>
+        internal static void Close(AirshipUiScreen screen)
+        {
+            var panel = screen.GetComponent<UIDocument>().panelSettings;
+            UnityEngine.Object.DestroyImmediate(screen.gameObject);
+            UnityEngine.Object.DestroyImmediate(panel);
+        }
+
         // ---- 1. Wheel scrolls Top, selection follows pointer -------------------------------------------------------
 
         [Test]
@@ -95,7 +104,7 @@ namespace FFXU.Tests
                 }
                 finally
                 {
-                    UnityEngine.Object.DestroyImmediate(screen.gameObject);
+                    Close(screen);
                 }
             }
         }
@@ -335,7 +344,7 @@ namespace FFXU.Tests
             }
             finally
             {
-                UnityEngine.Object.DestroyImmediate(screen.gameObject);
+                Close(screen);
             }
         }
 
@@ -595,7 +604,7 @@ namespace FFXU.Tests
             }
             finally
             {
-                UnityEngine.Object.DestroyImmediate(screen.gameObject);
+                Close(screen);
             }
         }
 
@@ -644,7 +653,7 @@ namespace FFXU.Tests
                 }
                 finally
                 {
-                    UnityEngine.Object.DestroyImmediate(screen.gameObject);
+                    Close(screen);
                 }
             }
         }

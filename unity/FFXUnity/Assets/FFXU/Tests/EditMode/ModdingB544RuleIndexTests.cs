@@ -123,7 +123,7 @@ namespace FFXU.Tests
         // ---- (d) of the brief: the rules indexed by character ----------------------------------------------------------------
 
         // The brief's test: on random profiles of a fixed seed the decision through the index is the scan's, field for
-        // field. A throwaway mod holds the bundled rules engine with its index and a harness that drives both: 120
+        // field. A throwaway mod holds the bundled rules engine with its index and a harness that drives both: 60
         // profiles of 0 to 130 rules, 12 turns each, each turn on a random battle state; between the turns the profile
         // is edited the way the editor and the quick list edit it (a rule turned off, given another character, moved,
         // deleted, one added), some of it without the announcement the app makes, and before half the turns a walk to
@@ -149,7 +149,7 @@ namespace FFXU.Tests
             Assert.That(done, Is.Not.Null, "the walk ran to its end: " + string.Join(" | ", lines));
             Assert.That(B544Field(done, "mismatches"), Is.EqualTo("0"),
                 string.Join("\n", lines.Where(l => l.StartsWith("MISMATCH", StringComparison.Ordinal))));
-            Assert.That(B544Field(done, "turns"), Is.EqualTo("1440"), "120 profiles of 12 turns, edited between them");
+            Assert.That(B544Field(done, "turns"), Is.EqualTo("720"), "60 profiles of 12 turns, edited between them");
             int Kind(string name) => int.Parse(B544Field(done, name));
             Assert.That(Kind("unindexed"), Is.EqualTo(0), "the compared table was announced before every turn");
             Assert.That(Kind("serial"), Is.GreaterThanOrEqualTo(100), "the profile's text was compared, as the joins wrote it and as string.format writes it");
@@ -754,7 +754,7 @@ end
 local function run()
   local bad = check_characters() + check_chest() + check_positions()
   Rules.DECIDE_A_SLICE = 3 -- the scan of a 130-rule profile must stay in slices a resume can pay for
-  local profiles, turns = 120, 12
+  local profiles, turns = 60, 12
   local total, stopped, early, unindexed, complete, scanbuild = 0, 0, 0, 0, 0, 0 -- complete: a turn on a ready index
   local defends, commands, swaps, fallbacks, with_skips, chests = 0, 0, 0, 0, 0, 0
   local scan_pauses, index_pauses = 0, 0

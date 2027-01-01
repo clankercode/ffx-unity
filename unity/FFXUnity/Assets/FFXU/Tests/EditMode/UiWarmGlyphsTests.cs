@@ -44,7 +44,7 @@ namespace FFXU.Tests
                 string[] lines = File.ReadAllLines(path);
                 for (int i = 0; i < lines.Length; i++)
                 {
-                    if (CSharpSkipped.IsMatch(lines[i])) continue;
+                    if (!HasSymbol(lines[i]) || CSharpSkipped.IsMatch(lines[i])) continue;
                     // PauseView.LanguageGlyphs lists per-language Western warm-up tables (validated by its own test).
                     if (fileName == "PauseView.cs" && lines[i].TrimStart().StartsWith("\"", StringComparison.Ordinal) && lines[i].Contains("=>"))
                         continue;
@@ -378,6 +378,13 @@ namespace FFXU.Tests
                     RecordChar((char)cp, location, missing);
                 }
             }
+        }
+
+        /// <summary>Whether a line has a character <see cref="RecordChar"/> would look at (none under 0x80).</summary>
+        private static bool HasSymbol(string line)
+        {
+            foreach (char c in line) if (c >= 0x80) return true;
+            return false;
         }
 
         private static void RecordUnwarmed(string text, string location, SortedDictionary<char, string> missing)
