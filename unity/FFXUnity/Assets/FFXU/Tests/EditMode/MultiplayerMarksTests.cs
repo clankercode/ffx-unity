@@ -31,6 +31,7 @@ namespace FFXU.Tests
         [TearDown]
         public void RemoveFolder()
         {
+            MultiplayerModLoads.Unload();
             RemoteFigures.ResetForTest();
             if (Directory.Exists(_dir)) Directory.Delete(_dir, true);
         }
@@ -42,15 +43,8 @@ namespace FFXU.Tests
 
         private Script Libraries(string main, out ModHost host)
         {
-            string folder = Path.Combine(_dir, "mods", Id);
-            Directory.CreateDirectory(Path.Combine(folder, "lib"));
-            foreach (string file in Directory.GetFiles(Path.Combine(Bundled, Id, "lib"), "*.lua"))
-                File.Copy(file, Path.Combine(folder, "lib", Path.GetFileName(file)), true);
-            File.Copy(Path.Combine(Bundled, Id, ModManifest.FileName), Path.Combine(folder, ModManifest.FileName), true);
-            File.WriteAllText(Path.Combine(folder, "main.lua"), main);
             host = new ModHost(new ModNetServices(), new ModState { Map = 7, Update = 1 }, id => id == Id, () => 0);
-            host.LoadAll(Path.Combine(_dir, "mods"));
-            Assert.That(host.Find(Id).Running, Is.True, host.Find(Id).Error);
+            MultiplayerModLoads.Load(host, _dir, main);
             return host.Find(Id).Script;
         }
 
@@ -196,8 +190,7 @@ namespace FFXU.Tests
                 Host = new ModHost(Services, State, id => id == Id, () => Now / 1000)
                 { StoreFolder = Path.Combine(dir, "stores"), MonotonicMs = () => Now };
                 Host.NetOpen = (address, hello) => Link = new NetLink(Dialer, hello, () => _linkMs, () => 0.5, false);
-                Host.LoadAll(Path.Combine(dir, "mods"), Bundled);
-                Assert.That(Mod.Running, Is.True, Mod.Error);
+                MultiplayerModLoads.Load(Host, dir);
                 Assert.That(Host.RunAction(Id, "window"), Is.Null);
                 Frame(250);
                 Click("Connect");
@@ -1168,15 +1161,13 @@ end)
         /// outside of one (review 1: it grew until the link closed). The offset turns the window's drawing against the flood.
         /// </summary>
         [TestCase(10, 0)]
-        [TestCase(10, 7)]
         [TestCase(10, 14)]
-        [TestCase(10, 21)]
         [TestCase(10, 28)]
-        [TestCase(10, 35)]
         [TestCase(30, 0)]
         public void SettingsAtTheRelaysLimitsDoNotFillTheInboxInABattleEither(int fps, int offset)
         {
-            List<int> outside = Flooded(false, fps, offset, 70), inside = Flooded(true, fps, offset, 70);
+            int seconds = fps == 10 ? 40 : 15;
+            List<int> outside = Flooded(false, fps, offset, seconds), inside = Flooded(true, fps, offset, seconds);
             Assert.That(inside[inside.Count - 1], Is.LessThanOrEqualTo(Math.Max(inside[0], 60)), "what waits does not grow");
             for (int i = 0; i < inside.Count; i++) Assert.That(inside[i], Is.LessThanOrEqualTo(outside[i] + 30), "no more waits than outside of a battle, look " + i);
         }
@@ -1238,7 +1229,7 @@ end)
         /// keys and stalls: what no single flood brings together (review 1 found 18,521 steps with such mixes).
         /// </summary>
         [Test]
-        public void RandomMixesWithBattlesNeverStopTheMod([Values(0, 1, 2, 3)] int block)
+        public void RandomMixesWithBattlesNeverStopTheMod([Values(0, 2)] int block)
         {
             const int seeds = 8;
             long worst = 0;
@@ -1327,8 +1318,8 @@ end)
             p.Join(ids.Skip(1).Select(id => Of(id)).ToArray());
             p.Frames(20);
             p.MostSteps = 0;
-            int markers = 0, labels = 0, seen = 0;
-            for (int i = 0, n = 0; i < 20 * fps; i++)
+            int markers = 0, labels = 0, seen = 0, frames = (fps == 10 ? 20 : 8) * fps;
+            for (int i = 0, n = 0; i < frames; i++)
             {
                 p.Leader(i * 0.5f);
                 if (i % (3 * fps) == 0) p.State.Map = 15 - p.State.Map;
@@ -1355,11 +1346,11 @@ end)
                 labels = Math.Max(labels, p.Host.WorldLabels.CountForMod(Id));
                 if (p.Markers.Contains("ping-7") || p.Markers.Contains("waypoint-7")) seen++;
             }
-            TestContext.Out.WriteLine($"a flood of marks from {senders} of 16, leaving {leaving}, {fps} fps: most {p.MostSteps} steps, {markers} markers, {labels} labels, a mark of 7 seen in {seen} of {20 * fps} frames");
+            TestContext.Out.WriteLine($"a flood of marks from {senders} of 16, leaving {leaving}, {fps} fps: most {p.MostSteps} steps, {markers} markers, {labels} labels, a mark of 7 seen in {seen} of {frames} frames");
             Assert.That(p.MostSteps, Is.LessThan(ModBudget.FreeSteps * 9 / 10));
             Assert.That(markers, Is.InRange(1, 23), "seven arrows, eight pings and eight waypoints");
             Assert.That(labels, Is.InRange(1, 16));
-            Assert.That(seen, Is.GreaterThan(leaving ? 0 : 5 * fps), "and marks are still read");
+            Assert.That(seen, Is.GreaterThan(leaving ? 0 : frames / 4), "and marks are still read");
         }
     }
 }

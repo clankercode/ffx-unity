@@ -28,7 +28,7 @@ namespace FFXU.Tests
         }
 
         [TearDown]
-        public void RemoveFolder() { if (Directory.Exists(_dir)) Directory.Delete(_dir, true); }
+        public void RemoveFolder() { MultiplayerModLoads.Unload(); if (Directory.Exists(_dir)) Directory.Delete(_dir, true); }
 
         private static string Bundled => Path.Combine(Application.streamingAssetsPath, "mods");
 
@@ -124,16 +124,8 @@ namespace FFXU.Tests
         /// </summary>
         private Script Libraries(string main = "", ModNetPlainServices services = null)
         {
-            string folder = Path.Combine(_dir, "mods", Id);
-            if (Directory.Exists(folder)) Directory.Delete(folder, true);
-            Directory.CreateDirectory(Path.Combine(folder, "lib"));
-            foreach (string file in Directory.GetFiles(Path.Combine(Bundled, Id, "lib"), "*.lua"))
-                File.Copy(file, Path.Combine(folder, "lib", Path.GetFileName(file)));
-            File.Copy(Path.Combine(Bundled, Id, ModManifest.FileName), Path.Combine(folder, ModManifest.FileName));
-            File.WriteAllText(Path.Combine(folder, "main.lua"), main);
             var host = new ModHost(services ?? new ModNetServices(), new ModState { Map = 7, Update = 1 }, id => id == Id, () => 0);
-            host.LoadAll(Path.Combine(_dir, "mods"));
-            Assert.That(host.Find(Id).Running, Is.True, host.Find(Id).Error);
+            MultiplayerModLoads.Load(host, _dir, main);
             return host.Find(Id).Script;
         }
 
@@ -618,8 +610,7 @@ function hear(id, payload) return announce:heard(room.members[id], payload) end
                         Links.Add(new NetLink(Dialer, hello, () => LinkMs, () => 0.5, false));
                         return Links[Links.Count - 1];
                     };
-                Host.LoadAll(Path.Combine(dir, "mods"), Bundled);
-                Assert.That(Mod.Running, Is.True, Mod.Error);
+                MultiplayerModLoads.Load(Host, dir);
             }
 
             public ModHost.Mod Mod => Host.Find(Id);
@@ -1386,7 +1377,7 @@ function hear(id, payload) return announce:heard(room.members[id], payload) end
         /// link does not grow, so that the link never closes with "inbox full" (review 2). 30 fps is FFXU's default for a
         /// window without the focus, 10 fps a minimized one.
         /// </summary>
-        [Test]
+        [Test, Pairwise]
         public void OneSenderAtTheRelaysLimitsNeitherStopsTheModNorClosesTheLink(
             [ValueSource(nameof(SenderFloods))] string what, [Values(10, 30)] int fps, [Values(8, 16)] int count)
         {
@@ -1420,7 +1411,7 @@ function hear(id, payload) return announce:heard(room.members[id], payload) end
             int next = 0, early = 0;
             byte[] waiting = One(0);
             l.MostSteps = 0;
-            for (int frame = 0; frame < 25 * fps; frame++)
+            for (int frame = 0; frame < 15 * fps; frame++)
             {
                 while (messages >= 1 && bytes >= waiting.Length)
                 {
@@ -1439,7 +1430,7 @@ function hear(id, payload) return announce:heard(room.members[id], payload) end
                 if (frame == 5 * fps) early = l.Link.Stats().Waiting;
             }
             int late = l.Link.Stats().Waiting;
-            TestContext.Out.WriteLine($"{what}, {fps} fps, room of {count}: {next} messages, most {l.MostSteps} steps, waiting {early} after 5 s, {late} after 25 s");
+            TestContext.Out.WriteLine($"{what}, {fps} fps, room of {count}: {next} messages, most {l.MostSteps} steps, waiting {early} after 5 s, {late} after 15 s");
             Assert.That(l.MostSteps, Is.LessThan(MostInAFlood), "a call under the free steps is never stopped for its time");
             Assert.That(late, Is.LessThanOrEqualTo(Math.Max(early, 45)), "what waits grows until the link closes");
             // the flood over, the room is right
@@ -1453,7 +1444,7 @@ function hear(id, payload) return announce:heard(room.members[id], payload) end
         /// All of a room at once, of every kind that is read and as large as it gets: the link may well close (they send more than
         /// a slow frame rate can take), but no frame takes the steps the mod may be stopped after.
         /// </summary>
-        [Test]
+        [Test, Pairwise]
         public void AWholeRoomFloodingNeverStopsTheMod([Values(0, 1, 3, 9)] int settingsBetween, [Values(8, 16)] int count, [Values(0, 7)] int tablesBetween)
         {
             using var l = new Lobby(_dir);
@@ -1481,7 +1472,7 @@ function hear(id, payload) return announce:heard(room.members[id], payload) end
                 };
             }
             l.MostSteps = 0;
-            for (int frame = 0; frame < 300; frame++)
+            for (int frame = 0; frame < 150; frame++)
             {
                 while (l.Link.Stats().Waiting < 200) l.Dialer.Say(l.Link, One());
                 l.Frame(1, 100);

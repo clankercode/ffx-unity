@@ -146,7 +146,7 @@ namespace FFXU.Tests
                 Assert.DoesNotThrow(() => s = StartCodec.Read(b, out why), "round " + n);
                 if (s == null) { Assert.That(why, Is.Not.Empty); continue; }
                 read++;
-                Assert.That(Body(s), Is.EqualTo(b), "what is read is written the same");
+                Assert.That(Body(s).AsSpan().SequenceEqual(b), Is.True, "what is read is written the same, round " + n); // (NUnit takes some 17 ms to compare two Starts)
             }
             Assert.That(read, Is.GreaterThan(100), "a stat or a name may be any");
         }

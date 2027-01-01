@@ -28,23 +28,15 @@ namespace FFXU.Tests
         }
 
         [TearDown]
-        public void RemoveFolder() { if (Directory.Exists(_dir)) Directory.Delete(_dir, true); }
+        public void RemoveFolder() { MultiplayerModLoads.Unload(); (_host, _mod) = (null, null); if (Directory.Exists(_dir)) Directory.Delete(_dir, true); }
 
         private static string Bundled => Path.Combine(Application.streamingAssetsPath, "mods");
 
         /// <summary>The mod's libraries in a mod's sandbox with <paramref name="main"/> in place of its main.lua.</summary>
         private Script Libraries(string main = "")
         {
-            string folder = Path.Combine(_dir, "mods", Id);
-            Directory.CreateDirectory(Path.Combine(folder, "lib"));
-            foreach (string file in Directory.GetFiles(Path.Combine(Bundled, Id, "lib"), "*.lua"))
-                File.Copy(file, Path.Combine(folder, "lib", Path.GetFileName(file)), true);
-            File.Copy(Path.Combine(Bundled, Id, ModManifest.FileName), Path.Combine(folder, ModManifest.FileName), true);
-            File.WriteAllText(Path.Combine(folder, "main.lua"), main);
             var host = _host = new ModHost(new ModNetServices(), new ModState { Map = 7, Update = 1 }, id => id == Id, () => 0);
-            host.LoadAll(Path.Combine(_dir, "mods"));
-            _mod = host.Find(Id);
-            Assert.That(_mod.Running, Is.True, _mod.Error);
+            _mod = MultiplayerModLoads.Load(host, _dir, main);
             return _mod.Script;
         }
 

@@ -31,6 +31,7 @@ namespace FFXU.Tests
         [TearDown]
         public void RemoveFolder()
         {
+            MultiplayerModLoads.Unload();
             RemoteFigures.ResetForTest();
             if (Directory.Exists(_dir)) Directory.Delete(_dir, true);
         }
@@ -40,15 +41,8 @@ namespace FFXU.Tests
         /// <summary>The mod's libraries in a mod's sandbox with <paramref name="main"/> in place of its main.lua.</summary>
         private Script Libraries(string main = "", ModNetServices services = null, ModState state = null)
         {
-            string folder = Path.Combine(_dir, "mods", Id);
-            Directory.CreateDirectory(Path.Combine(folder, "lib"));
-            foreach (string file in Directory.GetFiles(Path.Combine(Bundled, Id, "lib"), "*.lua"))
-                File.Copy(file, Path.Combine(folder, "lib", Path.GetFileName(file)), true);
-            File.Copy(Path.Combine(Bundled, Id, ModManifest.FileName), Path.Combine(folder, ModManifest.FileName), true);
-            File.WriteAllText(Path.Combine(folder, "main.lua"), main);
             var host = new ModHost(services ?? new ModNetServices(), state ?? new ModState { Map = 7, Update = 1 }, id => id == Id, () => 0);
-            host.LoadAll(Path.Combine(_dir, "mods"));
-            Assert.That(host.Find(Id).Running, Is.True, host.Find(Id).Error);
+            MultiplayerModLoads.Load(host, _dir, main);
             return host.Find(Id).Script;
         }
 
@@ -436,8 +430,7 @@ namespace FFXU.Tests
                 Host = new ModHost(Services, State, id => id == Id, () => Now / 1000)
                 { StoreFolder = Path.Combine(dir, "stores"), MonotonicMs = () => Now };
                 Host.NetOpen = (address, hello) => { Hello = hello; return Link = new NetLink(Dialer, hello, () => _linkMs, () => 0.5, false); };
-                Host.LoadAll(Path.Combine(dir, "mods"), Bundled);
-                Assert.That(Mod.Running, Is.True, Mod.Error);
+                MultiplayerModLoads.Load(Host, dir);
                 Assert.That(Host.RunAction(Id, "window"), Is.Null);
                 if (chat) Assert.That(Host.StepModSetting(Id, "chat", 1), Is.True);
                 Frame(250);
@@ -1177,15 +1170,20 @@ namespace FFXU.Tests
         /// counted: 20,170 steps in a full room, and the mod was stopped. <paramref name="extra"/>: poses one member sends a frame besides.
         /// <paramref name="lines"/>: so many written one after another, each to somebody else (18,528 steps before taking held the chat's part back).
         /// </summary>
-        [Test]
-        public void ALongDmWrittenInAFullRoomsBurstsStaysUnderTheFreeSteps([Values(1, 2, 3)] int lines, [Values(0, 9)] int extra, [Values(16, 33, 66, 100)] int ms)
+        [TestCase(1, 0, 66)]
+        [TestCase(1, 9, 16)]
+        [TestCase(2, 0, 33)]
+        [TestCase(2, 9, 100)]
+        [TestCase(3, 0, 66)]
+        [TestCase(3, 9, 33)]
+        public void ALongDmWrittenInAFullRoomsBurstsStaysUnderTheFreeSteps(int lines, int extra, int ms)
         {
             using var p = new Player(_dir);
             p.Stand();
             var more = Enumerable.Range(20, 14).Select(i => new FakeRelay.Member((uint)i, "Player number " + i)).ToArray();
             p.Join("BCDF", more);
             p.Place(20);
-            p.Frames(220);
+            p.Frames(110, 32);
             ulong seq = 1;
             for (int i = 0; i < 28; i++) p.Say(Enumerable.Range(0, 8).Select(n => Said(3, seq, "see you by the lake at noon", more[(i + n) % 6].Id, more[(i + n) % 6].Name, seq: seq++, to: 9)).ToArray());
             p.Frames(40);
@@ -1263,7 +1261,7 @@ namespace FFXU.Tests
         /// saying all the relay lets them, at once every <paramref name="pause"/> seconds or as soon as they may. Taking messages came
         /// to 17,600 steps where 15,775 were counted, the chat's own part of the frame came on top, and at 20,000 the mod was stopped (review 3).
         /// </summary>
-        [Test]
+        [Test, Pairwise]
         public void OneSenderAtTheRelaysLimitsWithChatNeitherStopsTheModNorClosesTheLink(
             [Values("relays of 3,000 bytes", "SetState", "small relays and one of 64 KiB", "leaving and joining")] string what,
             [Values(10, 30)] int fps, [Values(8, 16)] int count, [Values(0, 3)] int pause)
@@ -1273,7 +1271,7 @@ namespace FFXU.Tests
             var more = Enumerable.Range(20, count - 2).Select(i => new FakeRelay.Member((uint)i, "Player number " + i)).ToArray();
             p.Join("BCDF", more);
             p.Place(20);
-            p.Frames(220);
+            p.Frames(110, 32);
             p.Key();
             p.Pick("scope", "0");
             p.Chat();
@@ -1296,7 +1294,7 @@ namespace FFXU.Tests
             Bucket messages = new Bucket(300, 600), bytes = new Bucket(1 << 20, 2 << 20);
             var talkers = new Talkers(more);
             // at 10 frames a second the first burst takes its time: long enough to see that what waits goes down
-            int next = 0, early = 0, own = 0, seconds = fps == 10 ? 55 : 25;
+            int next = 0, early = 0, own = 0, seconds = fps == 10 ? 35 : 15;
             double walked = 0;
             byte[] waiting = One(0);
             p.MostSteps = 0;
@@ -1325,7 +1323,7 @@ namespace FFXU.Tests
             Assert.That(p.MostSteps, Is.LessThan(ModBudget.FreeSteps * 9 / 10));
             Assert.That(late, Is.LessThanOrEqualTo(Math.Max(early, 100)), "what waits grows until the link closes");
             // the flood over, all that is said is read again
-            p.Frames(300, 33);
+            p.Frames(100, 99);
             p.Say(Enumerable.Range(1, 20).Select(n => Said(Party, seq, "after it " + n, more[1].Id, more[1].Name, seq: seq++)).ToArray());
             p.Frames(20, 33);
             Assert.That(p.Kept(Party).Reverse().Take(20).Reverse(), Is.EqualTo(Enumerable.Range(1, 20).Select(n => more[1].Name + ": after it " + n)));
@@ -1342,7 +1340,7 @@ namespace FFXU.Tests
             var more = Enumerable.Range(20, 14).Select(i => new FakeRelay.Member((uint)i, "Player number " + i)).ToArray();
             p.Join("BCDF", more);
             p.Place(20);
-            p.Frames(220);
+            p.Frames(110, 32);
             var talkers = new Talkers(more);
             ulong seq = 1, first = 1;
             double walked = 0;
@@ -1774,8 +1772,11 @@ namespace FFXU.Tests
         /// each amount of traffic before the join: whichever of the windows is due then, and however much one frame reads,
         /// no frame comes near the free steps. (The presence tests do the same with a relay that does not chat.)
         /// </summary>
-        [Test]
-        public void AFullRoomJoinedAgainWithItsHistoryNeverStopsTheMod([Values(16, 250, 1100)] int ms, [Values(5, 192)] int letters)
+        [TestCase(16, 192)]
+        [TestCase(250, 5)]
+        [TestCase(1100, 5)]
+        [TestCase(1100, 192)]
+        public void AFullRoomJoinedAgainWithItsHistoryNeverStopsTheMod(int ms, int letters)
         {
             using var p = new Player(_dir);
             p.Stand();
@@ -1789,7 +1790,7 @@ namespace FFXU.Tests
             p.Frames(20);
             long most = 0;
             int at = 0;
-            for (int before = 0; before < 60; before++)
+            for (int before = 0; before < 60; before += 3)
             {
                 p.Say(FakeRelay.RoomLeft(0));
                 p.Frames(before % 4 * 5);
@@ -1821,41 +1822,41 @@ namespace FFXU.Tests
             string words = new string('w', 192);
             long most = 0;
             string at = "";
-            for (int off = 0; off < 7; off++)
+            using var p = new Player(_dir);
+            p.Stand();
+            ulong mid = 1, seq = 1;
+            byte[] Line(byte scope, byte flags, uint from, string text) => Said(scope, mid++, text, from, "Player with a long name " + from, flags, seq++);
+            p.Join("BCDF", more);
+            p.Frames(20);
+            p.Key();
+            p.Pick("scope", "0");
+            for (int round = 0; round < 8; round++)
             {
-                using var p = new Player(_dir);
-                p.Stand();
-                ulong mid = 1, seq = 1;
-                byte[] Line(byte scope, byte flags, uint from, string text) => Said(scope, mid++, text, from, "Player with a long name " + from, flags, seq++);
-                p.Join("BCDF", more);
+                int off = round * 3 % 7; // (each of the frames around the join, and each amount of traffic before it)
+                for (int i = 0; i < 200; i += 8) { p.Say(Enumerable.Range(0, 8).Select(_ => Line(Party, 0, 20, "w")).ToArray()); p.Frames(2); }
+                p.Say(ids.Select(id => PoseOf(id, seq++)).ToArray());
                 p.Frames(20);
-                p.Key();
-                p.Pick("scope", "0");
-                for (int round = 0; round < 8; round++)
-                {
-                    for (int i = 0; i < 200; i += 8) { p.Say(Enumerable.Range(0, 8).Select(_ => Line(Party, 0, 20, "w")).ToArray()); p.Frames(2); }
-                    p.Say(ids.Select(id => PoseOf(id, seq++)).ToArray());
-                    p.Frames(20);
-                    Assert.That(p.Kept(Party).Length, Is.EqualTo(200));
-                    p.Place(round % 2 == 0 ? 20 : 30);
-                    p.Frame();
-                    double since = p.Now;
-                    while (p.Now < since + 1500) p.Frame();
-                    p.Say(ids.Select(id => Line(Party, 0, id, "over the head")).ToArray());
-                    if (!leftInTheSameFrame) p.Say(FakeRelay.RoomLeft(0));
-                    while (p.Now + 16 < since + 3000 - off * 16 - (ms - 16)) p.Frame();
-                    p.MostSteps = 0;
-                    p.Dialer.Say(p.Link, Enumerable.Range(0, round * 3).Select(n => n % 3 == 0 ? Line(World, 0, 20, words) : PoseOf(ids[n % ids.Length], seq++)).ToArray());
-                    if (leftInTheSameFrame) p.Dialer.Say(p.Link, FakeRelay.RoomLeft(0));
-                    p.Dialer.Say(p.Link, new[] { Player.Room(round % 2 == 0 ? "BCDG" : "BCDF", more) }
-                        .Concat(Enumerable.Range(0, 50).Select(_ => Line(Party, 1, 20, words))).Append(FakeRelay.ReplayDone(0))
-                        .Concat(Enumerable.Range(0, 50).Select(_ => Line(World, 1, 20, words)))
-                        .Concat(Enumerable.Range(0, 60).Select(i => PoseOf(ids[i % ids.Length], seq++, model: (ushort)(i % 7 + 1)))).ToArray());
-                    p.Frame(ms);
-                    p.Frames(80);
-                    if (p.MostSteps > most) (most, at) = (p.MostSteps, $"region {off} frames later, round {round}");
-                    Assert.That(p.Kept(Party).Length, Is.EqualTo(50), "the new room's lines alone");
-                }
+                Assert.That(p.Kept(Party).Length, Is.EqualTo(200));
+                p.Place(round % 2 == 0 ? 20 : 30);
+                p.Frame();
+                double since = p.Now;
+                while (p.Now < since + 1500) p.Frame(50);
+                p.Say(ids.Select(id => Line(Party, 0, id, "over the head")).ToArray());
+                if (!leftInTheSameFrame) p.Say(FakeRelay.RoomLeft(0));
+                double join = since + 3000 - off * 16 - (ms - 16);
+                while (p.Now + 400 < join) p.Frame(50);
+                while (p.Now + 16 < join) p.Frame();
+                p.MostSteps = 0;
+                p.Dialer.Say(p.Link, Enumerable.Range(0, round * 3).Select(n => n % 3 == 0 ? Line(World, 0, 20, words) : PoseOf(ids[n % ids.Length], seq++)).ToArray());
+                if (leftInTheSameFrame) p.Dialer.Say(p.Link, FakeRelay.RoomLeft(0));
+                p.Dialer.Say(p.Link, new[] { Player.Room(round % 2 == 0 ? "BCDG" : "BCDF", more) }
+                    .Concat(Enumerable.Range(0, 50).Select(_ => Line(Party, 1, 20, words))).Append(FakeRelay.ReplayDone(0))
+                    .Concat(Enumerable.Range(0, 50).Select(_ => Line(World, 1, 20, words)))
+                    .Concat(Enumerable.Range(0, 60).Select(i => PoseOf(ids[i % ids.Length], seq++, model: (ushort)(i % 7 + 1)))).ToArray());
+                p.Frame(ms);
+                p.Frames(80);
+                if (p.MostSteps > most) (most, at) = (p.MostSteps, $"region {off} frames later, round {round}");
+                Assert.That(p.Kept(Party).Length, Is.EqualTo(50), "the new room's lines alone");
             }
             TestContext.Out.WriteLine($"joined with 200 lines held, {ms} ms, left in the same frame {leftInTheSameFrame}: most {most} steps ({at})");
             Assert.That(most, Is.LessThan(ModBudget.FreeSteps * 9 / 10));

@@ -30,23 +30,12 @@ namespace FFXU.Tests
         [TearDown]
         public void RemoveFolder()
         {
+            MultiplayerModLoads.Unload();
             RemoteFigures.ResetForTest();
             if (Directory.Exists(_dir)) Directory.Delete(_dir, true);
         }
 
         private static string Bundled => Path.Combine(Application.streamingAssetsPath, "mods");
-
-        /// <summary>The bundled mod in a folder of its own, with another main.lua or one with more at its end.</summary>
-        private static string Copy(string dir, string main = null, string more = "")
-        {
-            string folder = Path.Combine(dir, "mods", Id);
-            Directory.CreateDirectory(Path.Combine(folder, "lib"));
-            foreach (string file in Directory.GetFiles(Path.Combine(Bundled, Id, "lib"), "*.lua"))
-                File.Copy(file, Path.Combine(folder, "lib", Path.GetFileName(file)), true);
-            File.Copy(Path.Combine(Bundled, Id, ModManifest.FileName), Path.Combine(folder, ModManifest.FileName), true);
-            File.WriteAllText(Path.Combine(folder, "main.lua"), main ?? File.ReadAllText(Path.Combine(Bundled, Id, "main.lua")) + "\n" + more);
-            return Path.Combine(dir, "mods");
-        }
 
         // ---- lib/handover.lua over a fake link: the game's side of it (`game`) is the test's ---------------------------
 
@@ -76,8 +65,7 @@ end
         private Script Library()
         {
             var host = new ModHost(new ModNetServices(), new ModState { Map = 7, Update = 1 }, id => id == Id, () => 0);
-            host.LoadAll(Copy(_dir, Main));
-            Assert.That(host.Find(Id).Running, Is.True, host.Find(Id).Error);
+            MultiplayerModLoads.Load(host, _dir, Main);
             return host.Find(Id).Script;
         }
 
@@ -445,13 +433,11 @@ end
                 (Me, Name, _live) = (me, name, relay != null);
                 Services.Automated = _live;
                 Services.Flag = relay;
-                string mods = Copy(Path.Combine(dir, name), more: more);
                 Host = new ModHost(Services, new ModState { Map = 7, Update = 1 }, id => id == Id, () => Now / 1000)
                 { StoreFolder = Path.Combine(dir, name, "stores"), MonotonicMs = () => Now };
                 // the scripted link's own clock stands still, so that it neither pings nor times out
                 if (!_live) Host.NetOpen = (address, hello) => Link = new NetLink(Dialer, hello, () => LinkMs, () => 0.5, false);
-                Host.LoadAll(mods);
-                Assert.That(Mod.Running, Is.True, Mod.Error);
+                MultiplayerModLoads.Load(Host, Path.Combine(dir, name), MultiplayerModLoads.Main + "\n" + more);
                 Assert.That(Host.RunAction(Id, "window"), Is.Null);
                 Frame();
                 Host.InputChanged(Window, Item("name").Input, name);

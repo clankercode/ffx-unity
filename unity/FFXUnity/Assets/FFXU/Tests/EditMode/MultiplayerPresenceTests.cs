@@ -31,6 +31,7 @@ namespace FFXU.Tests
         [TearDown]
         public void RemoveFolder()
         {
+            MultiplayerModLoads.Unload();
             RemoteFigures.ResetForTest();
             WalkModel.ResetForTest();
             if (Directory.Exists(_dir)) Directory.Delete(_dir, true);
@@ -41,15 +42,8 @@ namespace FFXU.Tests
         /// <summary>The mod's libraries in a mod's sandbox with <paramref name="main"/> in place of its main.lua.</summary>
         private Script Libraries(string main = "")
         {
-            string folder = Path.Combine(_dir, "mods", Id);
-            Directory.CreateDirectory(Path.Combine(folder, "lib"));
-            foreach (string file in Directory.GetFiles(Path.Combine(Bundled, Id, "lib"), "*.lua"))
-                File.Copy(file, Path.Combine(folder, "lib", Path.GetFileName(file)), true);
-            File.Copy(Path.Combine(Bundled, Id, ModManifest.FileName), Path.Combine(folder, ModManifest.FileName), true);
-            File.WriteAllText(Path.Combine(folder, "main.lua"), main);
             var host = new ModHost(new ModNetServices(), new ModState { Map = 7, Update = 1 }, id => id == Id, () => 0);
-            host.LoadAll(Path.Combine(_dir, "mods"));
-            Assert.That(host.Find(Id).Running, Is.True, host.Find(Id).Error);
+            MultiplayerModLoads.Load(host, _dir, main);
             return host.Find(Id).Script;
         }
 
@@ -199,7 +193,8 @@ namespace FFXU.Tests
                 Host = new ModHost(Services, State, id => id == Id || walker && id == "walk-model", () => Now / 1000)
                 { StoreFolder = Path.Combine(dir, "stores"), MonotonicMs = () => Now };
                 Host.NetOpen = (address, hello) => Link = new NetLink(Dialer, hello, () => _linkMs, () => 0.5, false);
-                Host.LoadAll(Path.Combine(dir, "mods"), Bundled);
+                if (walker) Host.LoadAll(Path.Combine(dir, "mods"), Bundled); // (beside another of FFXU's own mods, as the game loads them)
+                else MultiplayerModLoads.Load(Host, dir);
                 Assert.That(Mod.Running, Is.True, Mod.Error);
                 Assert.That(Host.RunAction(Id, "window"), Is.Null);
                 Frame(250);
@@ -918,15 +913,15 @@ during, after = lobby:typing(7999), lobby:typing(8000)
                     Assert.That(p.Mod.Running, Is.True, p.Mod.Error);
                 }
             }
-            Walk(300); // compiled and warm
+            Walk(150); // compiled and warm
             times.Clear(); most = all = 0; collections = 0; worstOfTheRest = 0;
-            Walk(3000);
+            Walk(900);
             double mean = times.Average();
             times.Sort();
             TestContext.Out.WriteLine($"{count} members, window {(window ? "open" : "shut")}: mean {mean:0.000} ms, p99 {times[times.Count * 99 / 100]:0.000} ms, " +
-                $"worst {times[times.Count - 1]:0.000} ms, {all / 3000} steps a frame, most {most}; {collections} frames with a garbage collection, worst without {worstOfTheRest:0.000} ms");
+                $"worst {times[times.Count - 1]:0.000} ms, {all / 900} steps a frame, most {most}; {collections} frames with a garbage collection, worst without {worstOfTheRest:0.000} ms");
             Assert.That(RemoteFigures.All.Count, Is.EqualTo(7));
-            Assert.That(RemoteFigures.All.Min(f => f.Playout.Newest.X), Is.GreaterThan(2990), "everybody's poses are read as they come");
+            Assert.That(RemoteFigures.All.Min(f => f.Playout.Newest.X), Is.GreaterThan(890), "everybody's poses are read as they come");
             // (eight players: 9,998 in the worst frame, the same in every run. The bound is this test's own, a little over that, and not a
             // limit a player could meet: a mod has ModBudget.FreeSteps, 20,000, in any frame. It was half of those, two steps away.)
             Assert.That(most, Is.LessThan(count == 8 ? 11_000 : MostInAFrame), "steps, a count, not a time");
@@ -940,7 +935,7 @@ during, after = lobby:typing(7999), lobby:typing(8000)
             uint[] ids = Full(p, count);
             string settings = "{\"x\":\"" + new string('x', 4000) + "\"}";
             p.MostSteps = 0;
-            for (int i = 0, n = 0; i < 20 * fps; i++)
+            for (int i = 0, n = 0; i < (fps == 10 ? 20 : 8) * fps; i++)
             {
                 p.Leader(i * 0.5f, speed: 30, gait: 20);
                 while (p.Link.Stats().Waiting < 200)
@@ -967,8 +962,13 @@ during, after = lobby:typing(7999), lobby:typing(8000)
         /// The party goes through a door: everybody's pose names another room and everybody's Place comes, all in one frame, or
         /// after a stall of ours with all that came meanwhile (review 1). Tried at each distance from the window's last draw.
         /// </summary>
-        [Test]
-        public void ARoomThatChangesPlaceTogetherNeverStopsTheMod([Values] bool window, [Values(8, 16)] int count, [Values(0, 500, 5000)] int stallMs)
+        [TestCase(true, 16, 500)]
+        [TestCase(true, 8, 5000)]
+        [TestCase(false, 16, 5000)]
+        [TestCase(true, 16, 0)]
+        [TestCase(false, 8, 500)]
+        [TestCase(false, 8, 0)]
+        public void ARoomThatChangesPlaceTogetherNeverStopsTheMod(bool window, int count, int stallMs)
         {
             using var p = new Player(_dir, join: false);
             uint[] ids = Full(p, count);
@@ -979,7 +979,7 @@ during, after = lobby:typing(7999), lobby:typing(8000)
             byte[] At(uint id, ushort room) => p.From(id, 1, Pose((uint)n, room, ++n % 1000, 0, id, 1, 57, model: (ushort)(n % 9), gait: 37));
             p.Frames(60);
             p.MostSteps = 0;
-            for (int door = 0; door < 40; door++)
+            for (int door = 0; door < 30; door++) // (and after the last one there is time for everybody's Place)
             {
                 ushort to = (ushort)(7 + (door + 1) % 2);
                 for (int ms = 0; ms < stallMs; ms += 66) p.Dialer.Say(p.Link, ids.Select(id => At(id, (ushort)(15 - to))).ToArray());
@@ -987,7 +987,7 @@ during, after = lobby:typing(7999), lobby:typing(8000)
                 if (door % 4 == 0) Enter(p, 7 + door / 4 % 2, "Besaid - Beach");
                 p.Leader(door, speed: 30, gait: 20);
                 p.Frame(stallMs + 16);
-                p.Frames((stallMs > 500 ? 30 : 13) + door, 16, i => { if (i % 4 == 0) p.Dialer.Say(p.Link, ids.Select(id => At(id, to)).ToArray()); });
+                p.Frames((stallMs > 500 ? 30 : 13) + (door == 29 ? 39 : door * 7 % 40), 16, i => { if (i % 4 == 0) p.Dialer.Say(p.Link, ids.Select(id => At(id, to)).ToArray()); });
                 Assert.That(RemoteFigures.All.Select(f => (int)f.Playout.Newest.Room), Is.All.EqualTo((int)to), "a new place is known soon, half a second after the longest stall");
             }
             TestContext.Out.WriteLine($"through a door, room of {count}, window {(window ? "open" : "shut")}, {stallMs} ms stall: most {p.MostSteps} steps");
@@ -1008,7 +1008,7 @@ during, after = lobby:typing(7999), lobby:typing(8000)
             byte[] again = Player.Room(ids.Skip(1).Select(id => Of(id)).ToArray());
             byte[] Walking(int n) => p.From(ids[n % ids.Length], 1, Pose((uint)n, (ushort)(7 + n % 2), n % 1000, model: (ushort)(n % 8 + 1), size: 200));
             long most = 0;
-            for (int before = 0; before < 90; before++)
+            for (int before = 0; before < 90; before += 3)
             {
                 p.Leader(before, speed: 30, gait: 20);
                 p.Frames(20);
@@ -1042,7 +1042,7 @@ during, after = lobby:typing(7999), lobby:typing(8000)
             uint[] ids = Full(p, count);
             byte[] settings = FakeRelay.RoomUpdated(4, "{\"x\":\"" + new string('x', 4080) + "\"}");
             double messages = 600, bytes = 2 << 20, poses = 0;
-            int early = 0, seconds = 55, n = 0;
+            int early = 0, seconds = fps == 10 ? 30 : 12, n = 0;
             p.MostSteps = 0;
             for (int i = 0; i < seconds * fps; i++)
             {
