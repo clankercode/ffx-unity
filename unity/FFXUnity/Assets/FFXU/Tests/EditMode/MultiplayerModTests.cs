@@ -589,6 +589,7 @@ function hear(id, payload) return announce:heard(room.members[id], payload) end
             public readonly ModNetServices Services;
             public readonly ModNetFakeDialer Dialer = new ModNetFakeDialer();
             public readonly List<NetLink> Links = new List<NetLink>();
+            public readonly ModState State = new ModState { Map = 7, Update = 1 };
             public readonly ModHost Host;
             public NetHello Hello;
             public double Now = 1000;
@@ -597,10 +598,10 @@ function hear(id, payload) return announce:heard(room.members[id], payload) end
             /// <summary>The most steps one frame handler took since it was last set to 0: a count, not a time.</summary>
             public long MostSteps;
 
-            public Lobby(string dir, string relay = null)
+            public Lobby(string dir, string relay = null, ModNetServices services = null)
             {
-                Services = new ModNetServices { Automated = relay != null, Flag = relay };
-                Host = new ModHost(Services, new ModState { Map = 7, Update = 1 }, id => id == Id, () => Now / 1000)
+                Services = services ?? new ModNetServices { Automated = relay != null, Flag = relay };
+                Host = new ModHost(Services, State, id => id == Id, () => Now / 1000)
                 { StoreFolder = Path.Combine(dir, "stores"), MonotonicMs = () => Now };
                 // the scripted link's own clock stands still, so that it neither pings nor times out
                 if (relay == null)
@@ -726,6 +727,119 @@ function hear(id, payload) return announce:heard(room.members[id], payload) end
             Assert.That(l.Has("Not connected") && l.Has("Disconnected."), l.Text);
             Assert.That(l.Host.RunAction(Id, "window"), Is.Null);
             Assert.That(l.Window, Is.Null);
+        }
+
+        // ---- the window's key ---------------------------------------------------------------------------------------
+
+        /// <summary>The mod's keys; those in <see cref="Taken"/> are somebody else's.</summary>
+        private sealed class KeysTaken : ModNetServices, IModServices
+        {
+            public readonly List<string> Bound = new List<string>(), Taken = new List<string>();
+            string IModServices.BindKey(string modId, string modName, string name, string key, string label)
+            {
+                if (Taken.Contains(key)) return key + " is held by another mod";
+                Bound.Add(name + "=" + key);
+                return null;
+            }
+        }
+
+        /// <summary>The mod's keys through FFXU's own table, as the player's game binds them.</summary>
+        private sealed class RealKeys : ModNetServices, IModServices
+        {
+            public readonly FFXU.Runtime.UserSettings Prefs = new FFXU.Runtime.UserSettings();
+            string IModServices.BindKey(string modId, string modName, string name, string key, string label) =>
+                FFXU.Runtime.ModKeys.Bind(Prefs, modId, modName, name, key, label);
+            void IModServices.ReleaseKeys(string modId) => FFXU.Runtime.ModKeys.Release(modId);
+        }
+
+        private static ModMenuAction WindowRow(Lobby l) => l.Mod.Actions.Single(a => a.Id == "window");
+
+        [TestCase("", "lobby=Period", "[.]")]
+        [TestCase("Period", "lobby=Digit6", "[6]")]
+        [TestCase("Period Digit6", "lobby=NumpadDivide", "[numpad /]")]
+        [TestCase("Period Digit6 NumpadDivide", "", null)]
+        public void TheWindowsKeyIsTheFirstFreeOneAndTheRowNamesIt(string taken, string bound, string shown)
+        {
+            var keys = new KeysTaken();
+            keys.Taken.AddRange(taken.Split(' '));
+            using var l = new Lobby(_dir, services: keys);
+            Assert.That(string.Join(" ", keys.Bound), Is.EqualTo(bound), "taken as the mod loads, and no other key");
+            if (shown != null) Assert.That(WindowRow(l).Description, Does.EndWith("Key: " + shown));
+            else Assert.That(WindowRow(l).Description, Does.Not.Contain("Key:"));
+            l.Open();
+            Assert.That(l.Window, Is.Not.Null, "the row works whoever has the keys");
+        }
+
+        /// <summary>In the player's game . steps the battle's cameras and FFXU gives it to no mod: there has to be another.</summary>
+        [Test]
+        public void WithFfxusOwnKeysTheWindowStillHasOne()
+        {
+            FFXU.Runtime.ModKeys.ClearForTest();
+            try
+            {
+                string Held() => string.Join(" ", FFXU.Runtime.ModKeys.Entries.Select(e => e.Name + "=" + e.Key));
+                var keys = new RealKeys();
+                using (var l = new Lobby(_dir, services: keys))
+                {
+                    Assert.That(Held(), Is.EqualTo("lobby=Digit6"));
+                    Assert.That(WindowRow(l).Description, Does.EndWith("Key: [6]"));
+                }
+                foreach (string key in new[] { "Digit6", "NumpadDivide" })
+                    Assert.That(FFXU.Runtime.FfxuKeys.ModConflict(keys.Prefs, FFXU.Runtime.ModKeys.Parse(key)), Is.Null, key + " is nobody's by default");
+                // the player gave the cameras another key
+                FFXU.Runtime.ModKeys.ClearForTest();
+                keys.Prefs.FfxuKeyBindings = new[] { new FFXU.Runtime.FfxuKeyBinding { Id = "camera-next", Key = "Numpad9" } };
+                using (new Lobby(_dir, services: keys)) Assert.That(Held(), Is.EqualTo("lobby=Period"));
+            }
+            finally { FFXU.Runtime.ModKeys.ClearForTest(); }
+        }
+
+        [Test]
+        public void TheKeyOpensAndClosesTheWindowAndTheRowFollows()
+        {
+            using var l = new Lobby(_dir);
+            void Key() { l.Host.BoundKey(Id, "lobby"); l.Frame(); }
+            void Is_(bool open, string when) =>
+                Assert.That((l.Window != null, WindowRow(l).Checked), Is.EqualTo((open, open)), when);
+            Is_(false, "loaded");
+            Key();
+            Is_(true, "the key opens it");
+            Assert.That(l.Links, Is.Empty, "and connects nothing");
+            Key();
+            Is_(false, "the key closes it");
+            l.Open();
+            Is_(true, "the row opens it");
+            Key();
+            Is_(false, "and the key closes that");
+            Key();
+            Assert.That(l.Host.RunAction(Id, "window"), Is.Null);
+            l.Frame();
+            Is_(false, "the row closes what the key opened");
+            Key();
+            l.Host.CloseByPlayer(l.Window);
+            l.Frame();
+            Is_(false, "its own [x]");
+            Key();
+            Is_(true, "opened again after that");
+            l.Host.BoundKey(Id, "ping");
+            l.Frame();
+            Is_(true, "another key of the mod's does nothing to it");
+        }
+
+        /// <summary>The window is not drawn in a battle or a menu of the game: a press there would change it unseen.</summary>
+        [TestCase(1)]
+        [TestCase(2)]
+        public void WhereTheWindowIsAwayTheKeyDoesNothing(int bits)
+        {
+            using var l = new Lobby(_dir);
+            l.State.SceneBits = bits;
+            l.Host.BoundKey(Id, "lobby");
+            l.Frame();
+            Assert.That((l.Window != null, WindowRow(l).Checked), Is.EqualTo((false, false)));
+            l.State.SceneBits = 0;
+            l.Host.BoundKey(Id, "lobby");
+            l.Frame();
+            Assert.That((l.Window != null, WindowRow(l).Checked), Is.EqualTo((true, true)));
         }
 
         [Test]

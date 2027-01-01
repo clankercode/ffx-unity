@@ -29,7 +29,7 @@ local TAKEN = 2
 local band, bor = bit32.band, bit32.bor
 
 -- Our keys, each with those tried in this order: free in FFXU, and no other part of the mod asks for them (chat: / L N B;
--- marks: , 9 ; 0; follow: F10 8 7 6).
+-- marks: , 9 ; 0; follow: F10 8 7 6; the window: . 6 numpad /).
 local KEYS = {
   walk_as = { "Multiplayer: walk as somebody near you, or as yourself again", { "Y", "Equals" } },
   carry = { "Multiplayer: the fiends you bring as the hunter", { "Quote", "Delete" } },
