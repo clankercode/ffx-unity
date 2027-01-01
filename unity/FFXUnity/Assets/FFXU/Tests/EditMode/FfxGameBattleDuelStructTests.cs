@@ -20,7 +20,7 @@ namespace FFXU.Tests
         public void TheStructsHaveTheNativeSizesAndOffsets()
         {
             Assert.That((Marshal.SizeOf<FfxGame.BattleDuel>(), Marshal.SizeOf<FfxGame.BattleDuelStatus>()), Is.EqualTo((572, 16)));
-            Assert.That(new[] { "TeamA", "TeamB", "Given", "Reserved", "SharedB", "BagB", "Abilities" }.Select(At<FfxGame.BattleDuel>),
+            Assert.That(new[] { "TeamA", "TeamB", "Given", "Flags", "SharedB", "BagB", "Abilities" }.Select(At<FfxGame.BattleDuel>),
                 Is.EqualTo(new[] { 0, 3, 6, 7, 8, 40, 376 }));
             Assert.That(new[] { "Stage", "Result", "Forfeit", "Hidden" }.Select(At<FfxGame.BattleDuelStatus>), Is.EqualTo(new[] { 0, 4, 8, 12 }));
             Assert.That((FfxGame.DuelBagBytes, FfxGame.DuelAbilityBytes * FfxGame.DuelCharacters), Is.EqualTo((PvpBag.Bytes, 196)));
@@ -53,6 +53,17 @@ namespace FFXU.Tests
             Assert.That(raw.Skip(40).Take(336), Is.EqualTo(s.Opponent.TeamB.Bag.ToBytes()));
             for (byte c = 0; c < 6; c++) Assert.That(raw.Skip(376 + 28 * c).Take(28), Is.EqualTo(field.AbilityTable[c]), "character " + c);
             Assert.That(raw.Skip(376 + 28 * 6), Is.All.Zero, "nobody's");
+        }
+
+        /// <summary>The block's flag is the native one, on both games.</summary>
+        [Test]
+        public void TheAutoLifeFlagReachesTheGame()
+        {
+            var s = DuelSamples.Start();
+            var field = PvpApply.Field(s.Save, s.Opponent, out _);
+            Assert.That(SharedBattle.Native(s.Opponent, field).Flags, Is.Zero);
+            s.Opponent.Flags = OpponentBlock.AutoLife;
+            Assert.That(SharedBattle.Native(s.Opponent, field).Flags, Is.EqualTo(FfxGame.DuelAutoLife).And.EqualTo(1));
         }
 
         [Test]

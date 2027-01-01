@@ -140,7 +140,7 @@ namespace FFXU.Modding
             if (agreed == null) return null;
             var teamA = OpponentTeam.Read(team, out why);
             if (teamA == null) return null;
-            return new DuelAgreement { DuelId = agreed.DuelId, Challenger = challenger, Accepter = accepter, Bracket = agreed.Bracket, PicksA = agreed.TeamA,
+            return new DuelAgreement { DuelId = agreed.DuelId, Challenger = challenger, Accepter = accepter, Bracket = agreed.Bracket, Flags = agreed.Flags, PicksA = agreed.TeamA,
                 PicksB = agreed.TeamB.Characters, RecordsA = teamA, RecordsB = agreed.TeamB };
         }
 

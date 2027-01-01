@@ -25,7 +25,7 @@ use ffx_battle::menu::bridge::{END_FORCED, MS_GET_BATTLE_END_STATUS, PARTY};
 use ffx_battle::pos::bridge::POS_FILE;
 use ffx_battle::read::bridge::{MS_CALC_CHR_DIR_ALL, MS_SET_RAM_CHR_DATA};
 use ffx_battle::save_param::bridge::MS_SET_RAM_CHR;
-use ffx_battle::state::bridge::{STATUS, UNDERWATER};
+use ffx_battle::state::bridge::{COMMAND_CUE, COMMAND_CUE_COUNT, CUE_SIZE, STATUS, UNDERWATER};
 use ffx_bridge::Mem;
 use ffx_host::exec::{Exec, Next};
 use ffx_host::table::{Args, Conv, Link, Ret, Table};
@@ -92,11 +92,17 @@ const FACINGS: [u32; 3] = [0x514, 0x518, 0x49c];
 const PLACES: [u32; 3] = [0x4fc, 0x500, 0x509];
 const STATS: u32 = 0x5a8;
 const HP: u32 = 0x5d0;
+/// Statuses (u16), and Auto-Life among them.
+const STATUSES: u32 = 0x616;
+const AUTO_LIFE: u16 = 0x200;
 const IN_BATTLE: u32 = 0xdc8;
 const KO: u32 = 0xdcc;
 const FLED: u32 = 0xdcd;
 const STONE: u32 = 0xdce;
 const ACTIVE: u32 = 0xdd3;
+
+/// The command Auto-Life queues for the actor it brings back (`MsAutoRelifeProcess`), on itself.
+const AUTO_LIFE_COMMAND: u16 = 0x311f;
 
 const MONSTERS: std::ops::Range<u32> = 0x14..0x1c;
 const NOBODY: u8 = 0xff;
@@ -140,6 +146,9 @@ pub enum Outcome {
     BForfeits = 5,
 }
 
+/// [`Setup::flags`]: who comes back by Auto-Life is not out. Only when both games play by it (`FFXU_DUEL_AUTO_LIFE`).
+pub const REVIVES: u8 = 1;
+
 /// What a duel is beyond its Start (`ffxu_battle_duel` in `native/include/ffx_unity_core.h`).
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -149,7 +158,8 @@ pub struct Setup {
     pub team_b: [u8; SIDE],
     /// The characters whose record in `abilities` counts, a bit each.
     pub given: u8,
-    pub reserved: u8,
+    /// [`REVIVES`].
+    pub flags: u8,
     /// Team B's own of what the save block has once: the commands all its characters share, and its items.
     pub shared_b: [u8; SHARED_LEN],
     pub bag_b: [u8; BAG],
@@ -170,7 +180,7 @@ impl Setup {
             && whole(&self.team_a)
             && whole(&self.team_b)
             && six().fold(0u8, |m, c| m | 1 << c).count_ones() as usize == six().count()
-            && self.reserved == 0
+            && self.flags & !REVIVES == 0
             && self.given & 0x80 == 0
             && block.len() == SAVE_BLOCK_LEN
             && block[IN_PARTY..][..SIDE] == self.team_a
@@ -251,12 +261,26 @@ struct Stand {
     fled: bool,
 }
 
-fn stand(mem: &impl Mem, actor: u32) -> Stand {
+/// `revives` ([`REVIVES`]): who has Auto-Life left, or is being brought back by it, is not out. The game KOs such an actor
+/// like any other, takes its statuses and queues [`AUTO_LIFE_COMMAND`] for it, all in one step (`MsDamageCheckDeath`); the
+/// entry stays in the queue until the command is over, and by then the actor has HP again. Between the blows of one command
+/// it has no HP, is not KO'd yet and still has the status.
+fn stand(mem: &impl Mem, actor: u32, revives: bool) -> Stand {
     let a = ms_get_chr(mem, actor);
     let on = |o: u32| mem.read::<u8>(a.wrapping_add(o)) != 0;
     let fled = on(FLED);
     let whole = on(IN_BATTLE) && on(LIVE as u32) && on(ACTIVE) && !on(KO) && !on(STONE);
-    Stand { actor, able: whole && !fled && mem.read::<i32>(a.wrapping_add(HP)) > 0, fled }
+    let lives = mem.read::<i32>(a.wrapping_add(HP)) > 0
+        || revives && mem.read::<u16>(a.wrapping_add(STATUSES)) & AUTO_LIFE != 0;
+    let comes_back = revives && on(KO) && auto_life_queued(mem, actor);
+    Stand { actor, able: !fled && (whole && lives || comes_back), fled }
+}
+
+/// Whether the command that Auto-Life brings `actor` back with is queued, or runs.
+fn auto_life_queued(mem: &impl Mem, actor: u32) -> bool {
+    let base = COMMAND_CUE.ptr(mem).addr;
+    let n = u32::try_from(COMMAND_CUE_COUNT.get(mem)).unwrap_or(0);
+    (0..n).map(|k| base + CUE_SIZE * k).any(|e| u32::from(mem.read::<u8>(e)) == actor && mem.read::<u16>(e + 8) == AUTO_LIFE_COMMAND)
 }
 
 /// A side that left has lost, then one with somebody fled, then one with nobody able. Flee marks both teams as fled:
@@ -321,7 +345,8 @@ impl Run {
             self.result = if self.off {
                 Outcome::Draw
             } else {
-                outcome(&self.setup, self.forfeit, turn, self.setup.duelists().map(|c| stand(mem, c.into())))
+                let revives = self.setup.flags & REVIVES != 0;
+                outcome(&self.setup, self.forfeit, turn, self.setup.duelists().map(|c| stand(mem, c.into(), revives)))
             };
         }
         let forced = END_FORCED.get(mem);

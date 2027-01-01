@@ -372,6 +372,8 @@ namespace FFXU.Tests
             Assert.That((r.Of(1).Single().From, r.Of(1).Single().Target, start.Label, start.Flags, start.Rules), Is.EqualTo((9u, 0u, 0x01A90005u, BattleStart.Scripted, (byte)0xA3)));
             Assert.That(start.Seats.Take(8), Is.EqualTo(new uint[] { 9, 7, 7, 9, 9, 7, 0, 0 }), "who was not picked has no seat");
             Assert.That(start.Battle >> 16, Is.EqualTo(9u), "the challenger's number is in it");
+            Assert.That(start.Opponent.Flags, Is.EqualTo(OpponentBlock.AutoLife), "both FFXUs know it");
+            Assert.That(r.Players.Select(p => p.Game.Duelled.Flags), Is.All.EqualTo(FfxGame.DuelAutoLife), "and both games play by it");
             foreach (var p in r.Players)
             {
                 Assert.That(p.Game.Calls, Does.Contain("borrow duel").And.Contain("drive duel"), p.Name);
@@ -890,6 +892,7 @@ namespace FFXU.Tests
             r.Ready("Tidus");
             r.Until(() => r.Of(1).Count == 1, "our Start");
             Assert.That(sam.Problem(r.Of(1).Single().Payload), Is.Null, "the desktop's own check takes it");
+            Assert.That(StartCodec.Read(r.Of(1).Single().Payload, out _).Opponent.Flags, Is.Zero, "the desktop refuses a block with a flag, and judges by the older rule");
             uint battle = BitConverter.ToUInt32(r.Of(1).Single().Payload, 1);
             r.Until(() => tidus.Game.AtBarrier, "the battle");
             tidus.Services.Scores.Begins();
@@ -910,6 +913,21 @@ namespace FFXU.Tests
             Room.Home(tidus);
             r.Frames(20);
             Assert.That(tidus.Text("duel"), Does.Contain("Sam forfeits. You win the duel"));
+        }
+
+        /// <summary>One of the two has not heard "duel_auto_life" of the other: an FFXU from before it, or an announce that was lost. The
+        /// Start says by which rule the duel goes, and both games go by it.</summary>
+        [TestCase("Tidus", (byte)0)]
+        [TestCase("Yuna", OpponentBlock.AutoLife)]
+        public void TheChallengersStartSaysWhetherAutoLifeCounts(string unaware, byte flags)
+        {
+            using var r = new Room(_dir);
+            r[unaware].Do($"ROOM.members[{r[unaware == "Tidus" ? "Yuna" : "Tidus"].Id}].ffxu.features.duel_auto_life = nil");
+            r.Fight();
+            Assert.That(StartCodec.Read(r.Of(1).Single().Payload, out _).Opponent.Flags, Is.EqualTo(flags));
+            Assert.That(r.Players.Select(p => p.Game.Duelled.Flags), Is.All.EqualTo((byte)(flags == 0 ? 0 : FfxGame.DuelAutoLife)), "the same in both games");
+            Assert.That(r.Of(9), Is.Empty, "nobody refused the Start");
+            r.Ends(PvpResult.AWins);
         }
 
         [TestCase((byte)0x21)]
@@ -941,6 +959,7 @@ namespace FFXU.Tests
             r.Relay(Stranger.Id, 0, 3, Small(2, battle));
             r.Until(() => tidus.Game.AtBarrier, "our game plays his Start");
             Assert.That(tidus.Game.Rules, Is.EqualTo((uint)rules & 0x83));
+            Assert.That(tidus.Game.Duelled.Flags, Is.Zero, "by his rule, not by ours");
             tidus.Services.Scores.Begins();
             tidus.Game.DuelLoads();
             r.Until(() => r.Of(2).Any(m => m.From == 9), "our Ready");

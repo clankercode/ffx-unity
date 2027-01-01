@@ -46,6 +46,14 @@ Everything read from another player is refused with a reason, never with an exce
 9. **The end:** a `duel` event says who has won, as soon as the game knows it, and the player's save is back byte for byte: a
    duel wins, spends and loses nothing.
 
+## Auto-Life
+
+Whom Auto-Life brings back is not out, if both games are FFXUs that know this rule. Each says so in its announce
+("duel_auto_life"), and the challenger's Start has it as flag `0x80` of the opponent block (`OpponentBlock.AutoLife`). The
+accepter plays by what the Start says. The desktop mod and the web client refuse a block with any flag and judge without this
+rule, so against them the flag is 0 and a team has lost when its last one falls, whatever they have on. They would need the
+rule and a way to say so: the desktop mod's `PvpTeams.Result` and its `pvp_flags`.
+
 ## What is easy to get wrong
 
 - **The bags in the hash are the Start's**, and stay the same all battle: A's from the Start's save, B's from the block. The game's

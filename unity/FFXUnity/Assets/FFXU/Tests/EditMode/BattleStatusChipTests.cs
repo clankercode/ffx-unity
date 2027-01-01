@@ -183,6 +183,7 @@ namespace FFXU.Tests
                 // a target pick over the party (the game's own list for the side), with one battler under the cursor
                 Snap.World.Battle = true;
                 Snap.Menus.BattleIds = Array.Empty<byte>();
+                Snap.Menus.BattleWindow = 1;
                 Snap.Menus.BattleTarget.Open = true;
                 Snap.Menus.BattleTarget.Side = 0;
                 Snap.Menus.BattleTarget.Character = 0;
@@ -514,6 +515,7 @@ namespace FFXU.Tests
                 var snap = new Snapshot { Update = 77 };
                 snap.World.Battle = true;
                 snap.Menus.BattleIds = Array.Empty<byte>();
+                snap.Menus.BattleWindow = 1;
                 snap.Menus.BattleTarget.Open = true;
                 snap.Menus.BattleTarget.Side = 0;
                 snap.Menus.BattleTarget.Character = 0;

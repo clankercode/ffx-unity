@@ -14,6 +14,8 @@ namespace FFXU.Modding.Net
     {
         public uint DuelId, Challenger, Accepter;
         public byte Bracket;
+        /// <summary>The opponent block's flags (<see cref="OpponentBlock.AutoLife"/>).</summary>
+        public byte Flags;
         /// <summary>The picks in their order; the records are in the same order.</summary>
         public byte[] PicksA, PicksB;
         public OpponentTeam RecordsA, RecordsB;
@@ -51,7 +53,7 @@ namespace FFXU.Modding.Net
         /// <summary>The Start's opponent block.</summary>
         public static OpponentBlock Block(DuelAgreement agreed) => new OpponentBlock
         {
-            Bracket = agreed.Bracket, DuelId = agreed.DuelId, TeamA = (byte[])agreed.PicksA.Clone(),
+            Bracket = agreed.Bracket, DuelId = agreed.DuelId, Flags = agreed.Flags, TeamA = (byte[])agreed.PicksA.Clone(),
             SumsA = agreed.RecordsA.Records.Select(r => r.Sums).ToArray(), TeamB = agreed.RecordsB,
         };
 
@@ -104,6 +106,7 @@ namespace FFXU.Modding.Net
             if (block.Problem() is { } broken) return broken;
             if (block.DuelId != agreed.DuelId) return "the block is another duel's";
             if (block.Bracket != agreed.Bracket) return $"the bracket is {block.Bracket}, not {agreed.Bracket}";
+            if (block.Flags != agreed.Flags) return $"the block's flags are 0x{block.Flags:X2}, not 0x{agreed.Flags:X2}";
             if (!block.TeamA.AsSpan().SequenceEqual(agreed.PicksA)) return "team A is not the one picked";
             if (!block.TeamB.Write(out _).AsSpan().SequenceEqual(agreed.RecordsB.Write(out _))) return "team B is not the one its player sent";
             if (block.TeamB.Playable() is { } unplayable) return "team B: " + unplayable;

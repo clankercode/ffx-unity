@@ -360,7 +360,8 @@ namespace FFXU.Runtime.UI
             var m = s.Menus;
             var target = m.BattleTarget;
             bool targeting = target.Open && !s.Boosters.AutoBattle;
-            bool open = s.World.Battle && !m.EscMenu && !m.BattleEnd.Open && (targeting || m.BattleWindow != 0 && m.BattleDepth >= 0 && m.BattleIds.Length >= 2);
+            // lane mp-duel-hud-and-autolife: nothing is open in a turn that another player commands, as in a fiend's
+            bool open = s.World.Battle && !m.EscMenu && !m.BattleEnd.Open && BattleSides.PlayerChooses(m) && (targeting || m.BattleDepth >= 0 && m.BattleIds.Length >= 2);
             // while a command runs or the battle is ending the game's windows are shut (its target record stays set until the next turn)
             if (BattleData.Shared.View.ActingActor != BattleView.NoActor
                 || BattleData.Shared.Available && !BattleData.Shared.View.BattleActive) open = false;

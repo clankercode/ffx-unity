@@ -34,7 +34,7 @@ pub(in super::super) fn setup(a: &[u8], b: &[u8]) -> Setup {
         team_a: team(a),
         team_b: team(b),
         given: 0,
-        reserved: 0,
+        flags: 0,
         shared_b: [0xb0; SHARED_LEN],
         bag_b: [0; BAG],
         abilities: [[0; ABILITIES]; 7],
@@ -63,7 +63,8 @@ fn only_teams_the_block_can_load_make_a_duel() {
     assert!(!setup(&[0, 1, 7], &[3]).fits(&block([0, 1, 7], &[3])), "nobody's character");
     assert!(!setup(&[0, NOBODY, 2], &[3]).fits(&block([0, NOBODY, 2], &[3])), "a gap");
     assert!(!setup(&[0, 1, 2], &[3]).fits(&good[1..]), "a short block");
-    assert!(!Setup { reserved: 1, ..setup(&[0, 1, 2], &[3]) }.fits(&good));
+    assert!(Setup { flags: REVIVES, ..setup(&[0, 1, 2], &[3]) }.fits(&good));
+    assert!(!Setup { flags: 2, ..setup(&[0, 1, 2], &[3]) }.fits(&good), "a later version's");
     assert!(!Setup { given: 0x80, ..setup(&[0, 1, 2], &[3]) }.fits(&good));
 }
 
@@ -465,6 +466,115 @@ fn a_duel_ends_when_a_side_is_out() {
     begin(&mut e);
     END_FORCED.set(&mut e.mem(), 3);
     assert_eq!(ask(&mut e), (3, 3, 0));
+}
+
+/// The game's own revival, as `MsDamageCheckDeath` leaves it: KO'd, its statuses gone, and the command on itself queued.
+fn falls_with_auto_life(e: &Exec, i: u32) {
+    for (o, v) in [(KO, 1u8), (IN_BATTLE, 0)] {
+        put(e, i, o, v);
+    }
+    put(e, i, HP, 0i32);
+    put(e, i, STATUSES, 0u16);
+    queue(e, &[(i as u8, AUTO_LIFE_COMMAND)]);
+}
+
+/// The commands that are queued: whose, and which.
+fn queue(e: &Exec, commands: &[(u8, u16)]) {
+    let mut mem = e.mem();
+    let base = COMMAND_CUE.ptr(&mem).addr;
+    for (&(who, id), k) in commands.iter().zip(0u32..) {
+        mem.write(base + CUE_SIZE * k, who);
+        mem.write(base + CUE_SIZE * k + 8, id);
+    }
+    COMMAND_CUE_COUNT.set(&mut mem, commands.len() as i8);
+}
+
+fn duel_under(e: &mut Exec, flags: u8) {
+    END_FORCED.set(&mut e.mem(), 0);
+    queue(e, &[]);
+    read_file(&mut e.mem());
+    let block = block([0, 1, 2], &[3, 4, 5, 6]);
+    begin(e, Run::new(Setup { flags, ..setup(&[0, 1, 2], &[3, 4, 5]) }, &block), 0);
+    call(e, MS_SET_RAM_CHR_DATA, &[]);
+}
+
+#[test]
+fn auto_life_keeps_a_team_in_the_duel_until_it_is_used_up() {
+    let _one = fresh();
+    let mut e = game();
+    let ask = |e: &mut Exec| (call(e, MS_GET_BATTLE_END_STATUS, &[]), END_FORCED.get(&e.mem()), status().result);
+    let out = |e: &Exec, i: u32| {
+        put(e, i, HP, 0i32);
+        put(e, i, KO, 1u8);
+    };
+    for (team, last, lost) in [([0u32, 1], 2u32, Outcome::BWins), ([3, 4], 5, Outcome::AWins)] {
+        duel_under(&mut e, REVIVES);
+        team.iter().for_each(|&i| out(&e, i));
+        // between the blows of one command: no HP left, and not KO'd yet
+        put(&e, last, HP, 0i32);
+        put(&e, last, STATUSES, AUTO_LIFE);
+        assert_eq!(ask(&mut e), (0, 0, 0), "{last} is still being hit");
+        falls_with_auto_life(&e, last);
+        assert_eq!(ask(&mut e), (0, 0, 0), "{last} comes back");
+        // behind another's command too
+        queue(&e, &[(last as u8 ^ 1, 0x3000), (last as u8, AUTO_LIFE_COMMAND)]);
+        assert_eq!(ask(&mut e), (0, 0, 0), "{last} comes back after that");
+        // `MsRelife`, then the end of its command
+        put(&e, last, HP, 25i32);
+        put(&e, last, KO, 0u8);
+        put(&e, last, IN_BATTLE, 1u8);
+        queue(&e, &[]);
+        assert_eq!(ask(&mut e), (0, 0, 0), "{last} is back");
+        out(&e, last);
+        assert_eq!(ask(&mut e), (2, 2, lost as u32), "{last} has none left");
+    }
+}
+
+#[test]
+fn only_its_own_auto_life_keeps_an_actor_in_the_duel() {
+    let _one = fresh();
+    let mut e = game();
+    let ask = |e: &mut Exec| (call(e, MS_GET_BATTLE_END_STATUS, &[]), status().result);
+    let team_b_is_out = |e: &mut Exec, flags| {
+        duel_under(e, flags);
+        (3..6).for_each(|i| put(e, i, KO, 1u8));
+    };
+    // another's command, another's revival, and entries the queue no longer counts
+    for queued in [&[(5u8, 0x3000u16)][..], &[(0, AUTO_LIFE_COMMAND)]] {
+        team_b_is_out(&mut e, REVIVES);
+        queue(&e, queued);
+        assert_eq!(ask(&mut e), (2, Outcome::AWins as u32), "{queued:?}");
+    }
+    team_b_is_out(&mut e, REVIVES);
+    queue(&e, &[(5, AUTO_LIFE_COMMAND)]);
+    queue(&e, &[]);
+    assert_eq!(ask(&mut e), (2, Outcome::AWins as u32), "nothing is queued");
+    // a stone has HP and no revival
+    duel_under(&mut e, REVIVES);
+    (3..6).for_each(|i| put(&e, i, STONE, 1u8));
+    put(&e, 5, STATUSES, AUTO_LIFE);
+    assert_eq!(ask(&mut e), (2, Outcome::AWins as u32), "stone");
+    // who leaves has left, whoever comes back
+    duel_under(&mut e, REVIVES);
+    falls_with_auto_life(&e, 5);
+    put(&e, 5, FLED, 1u8);
+    assert_eq!(ask(&mut e), (2, Outcome::BForfeits as u32));
+    // both sides fall, and one comes back
+    duel_under(&mut e, REVIVES);
+    (0..5).for_each(|i| put(&e, i, KO, 1u8));
+    falls_with_auto_life(&e, 5);
+    assert_eq!(ask(&mut e), (2, Outcome::BWins as u32));
+}
+
+/// The desktop mod (and FFXU up to build 305) has decided the duel by then. Against one of those both games have to.
+#[test]
+fn without_the_rule_a_duel_ends_as_the_desktop_mods_does() {
+    let _one = fresh();
+    let mut e = game();
+    duel_under(&mut e, 0);
+    (3..5).for_each(|i| put(&e, i, KO, 1u8));
+    falls_with_auto_life(&e, 5);
+    assert_eq!((call(&mut e, MS_GET_BATTLE_END_STATUS, &[]), status().result), (2, Outcome::AWins as u32));
 }
 
 #[test]

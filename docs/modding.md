@@ -979,7 +979,8 @@ when the mod is turned back on).
 
 - `ffxu.state.battle_scene`: packed battle scene id (`field << 16 | formation`) for encounter-specific titles.
 - `ffxu.state.acting_actor`, `ffxu.state.acting_command`: currently executing battler index and command id (or `nil`).
-- `ffxu.state.battle_menu`, `ffxu.state.battle_help`: whether the battle command menu or top help bar is open.
+- `ffxu.state.battle_menu`, `ffxu.state.battle_help`: whether the battle command menu or top help bar is open. The menu counts
+  only while the player chooses: not in an opponent's turn of a duel.
 - On each enemy in `ffxu.state.battlers` and `ffxu.state.enemies`: `monster_id` (`0x1000 + mNNN`), `raw_hp`,
   `raw_max_hp`, `overkill` (native overkill flag or spent threshold counter), `targeted`, and `depth` (camera depth for
   front-to-back plate sorting).
@@ -3818,7 +3819,7 @@ them. `poll` gives a mod that does not hold the battle an empty list.
 
 | Name | What it does |
 | --- | --- |
-| `bs.supported()` | read-only `{ parity1, parity2, hash_no_cues, fiend_seats, overdrives, data_hash }`: what this game can do. `parity1` and `parity2` are the rules 1 and 2 of `arm`: use one only when every player's game has it. `overdrives`: this game can hold an Overdrive for the player who plays it and take their result, for a mod at `api = 64` or higher ([`ffxu.overdrive_sync`](#api-version-64)). `data_hash` is a digest of the commands, items and monster moves in memory, nil before the game has read them. It is worked out once for a running game, and again after a mod was loaded or stopped or changed its files. Two FFXU games with different ones play different battles |
+| `bs.supported()` | read-only `{ parity1, parity2, hash_no_cues, fiend_seats, overdrives, duel_auto_life, data_hash }`: what this game can do. `duel_auto_life`: a duel's opponent block may have the flag 0x80 ([Auto-Life](multiplayer-duels.md#auto-life)). `parity1` and `parity2` are the rules 1 and 2 of `arm`: use one only when every player's game has it. `overdrives`: this game can hold an Overdrive for the player who plays it and take their result, for a mod at `api = 64` or higher ([`ffxu.overdrive_sync`](#api-version-64)). `data_hash` is a digest of the commands, items and monster moves in memory, nil before the game has read them. It is worked out once for a running game, and again after a mod was loaded or stopped or changed its files. Two FFXU games with different ones play different battles |
 | `bs.acquire()`, `bs.release()` | take and give back the shared battle. Releasing it ends the sharing |
 | `bs.arm(role [, rules])` | `"host"`: this game's own battles are shared from now on and wait, loaded, for `go`. `"guest"`: `apply_start` may be used. `nil`: nothing is shared any more. `rules` is the host's byte, a sum of 1 (ParityV1: every game begins the battle from the same random numbers), 2 (ParityV2: the monsters choose from random numbers of their own, which nothing on the screen can change; 1 comes with it) and 128 (HashNoCues). Between FFXU games use 3. Needs an open link. A mod that is armed may arm again with another role or other rules, without `nil` in between; the seats stay. A battle of the player's own that waits then, before its `starting` was polled, is let go and played alone. Refused while a battle is shared |
 | `bs.set_seats(t)` | who commands each actor: `t[slot]` is `"local"` (this player), `"remote"` (another one), `"host"` (nobody is left for it, the host decides) or `"ai"` (the game itself, as for a slot left out). Slots: party and aeons 0 to 17, monsters 20 to 27. It may change at any time |

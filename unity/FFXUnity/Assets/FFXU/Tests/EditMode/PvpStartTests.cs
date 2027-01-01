@@ -62,6 +62,7 @@ namespace FFXU.Tests
             Not((s, b) => s.A = 1, "encounter");
             Not((s, b) => s.B = 1, "encounter");
             Not((s, b) => s.Flags |= BattleStart.TakeTurns, "flags");
+            Not((s, b) => b.Flags = OpponentBlock.AutoLife, "the block's flags");
             Not((s, b) => s.Rules = BattleStart.ParityV1, "rules");
             Not((s, b) => s.Rules = BattleStart.Pvp, "ParityV1");
             Not((s, b) => s.Rules |= BattleStart.FullParty, "Full party");

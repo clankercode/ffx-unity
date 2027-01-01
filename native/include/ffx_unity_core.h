@@ -525,10 +525,14 @@ int32_t ffxu_battle_sync_drive_start(ffxu_game *g, const ffxu_battle_start *star
  * While a duel's battle runs a mod's auto-battle (ffxu_autobattle_*) has no takeover, and the game's own (F4) is off.
  * The duel stays a battle of six when the sharing ends before it does. */
 #define FFXU_DUEL_STAGE 0x01A90005u
+/* Lane mp-duel-hud-and-autolife: a character that Auto-Life brings back is not out, so a team whose last one falls with it
+ * fights on. Without the flag such a team has lost the moment it falls, which is the desktop mod's rule. Both games of a
+ * duel need the same: set it only when the other game is known to play by it too. */
+#define FFXU_DUEL_AUTO_LIFE 1u
 typedef struct ffxu_battle_duel {  /* 572 bytes */
     uint8_t team_a[3], team_b[3];  /* characters 0 to 6, one to three a team; 0xff past them */
     uint8_t given;                 /* the characters whose abilities record counts, a bit each */
-    uint8_t reserved;              /* 0 */
+    uint8_t flags;                 /* 0 or FFXU_DUEL_AUTO_LIFE */
     uint8_t shared_b[0x20];        /* team B's shared commands (its save block's +0x3d6c) */
     uint8_t bag_b[0x150];          /* its items: 0x70 IDs of 2 bytes (+0x3ecc), 0x70 counts (+0x40cc). Hashed only */
     uint8_t abilities[7][0x1c];    /* per character: HP and MP (int32_t), 8 values, 12 bytes of learnt abilities */

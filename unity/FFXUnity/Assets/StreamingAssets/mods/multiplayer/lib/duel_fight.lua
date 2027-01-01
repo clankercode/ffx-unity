@@ -94,6 +94,7 @@ function fight:side()
     shared_save = function() return self.on == nil and sync.status().borrowed == true end,
     shared_battle = function() return battle:shows() end,
     no_cues = function() return self:no_cues() end,
+    auto_life = function(id) return self:auto_life(id) end,
     playable = function(team) return sync.duel_playable(team) end,
     party = function() return self:party() end,
     team = function(chars, bracket)
@@ -115,6 +116,13 @@ function fight:party()
     self.party_now, self.party_ms = self.sync.duel_party() or { pool = {}, front = {} }, now
   end
   return self.party_now
+end
+
+-- Does a character whom Auto-Life brings back fight on, in a duel with this player? When both FFXUs can play it so.
+function fight:auto_life(id)
+  local member, ok, can = self.room.members[id], pcall(self.sync.supported)
+  return ok and can ~= nil and can.duel_auto_life == true and member ~= nil and member.ffxu ~= nil
+    and member.ffxu.features.duel_auto_life == true
 end
 
 -- May the hash leave the sound cues out? When every other game in the room says that it can: FFXU's in its announce, the

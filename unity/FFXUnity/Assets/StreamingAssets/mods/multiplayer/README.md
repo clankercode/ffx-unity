@@ -254,6 +254,8 @@ Nothing is won or lost by it, and what is used up comes back.
 - **The fight**: who picked a character commands it, and plays its Overdrives. The room's time for a turn counts here too: who
   lets it run out acts on instinct. Both teams use the challenger's items. There are no aeons, no Switch and no auto-battle
   (F4 and the mods that play one step aside).
+- **Auto-Life** counts between two players of FFXU: a team whose last one falls with it fights on. Against the desktop mod, the web
+  version or an older FFXU, whose games know no such rule, the duel is over when the last one falls.
 - **Forfeit**, in the little window of the fight, pressed twice, loses the duel; so do Flee, leaving the room and a game that
   falls silent for two turns' time, or that floods the other's (more than 120 messages of the battle in 8 seconds, also before the
   fight began: then it loses as it begins). Before both games have loaded it is no loss: the duel is called off.

@@ -64,12 +64,31 @@ The escape rule is put back once the battle is freed. All the rest is in memory 
 
 **Who has won**, looked at in this order: a team that left has lost; then a team with somebody fled. Flee marks all
 six as fled, so then it is the team whose turn it was. Then a team with nobody able to fight has lost; both at once is
-a draw. The first answer stays: `ffxu_battle_sync_duel` has it from then on, `ffxu_battle_sync_duel_forfeit` answers 0, and
+a draw. With the duel's flag `FFXU_DUEL_AUTO_LIFE` a character that Auto-Life brings back counts as able (next section).
+The first answer stays: `ffxu_battle_sync_duel` has it from then on, `ffxu_battle_sync_duel_forfeit` answers 0, and
 the battle's END follows some seconds later. C# asks for it every frame and before anybody's leaving counts
 (`SharedBattle.HearResult`), so a winner who leaves in those seconds has still won.
 
 An Overdrive that throws its target out of the battle (Auron's `0x3064` can) marks that one as fled, so it decides the
 duel at once. The desktop mod's rule is the same.
+
+## Auto-Life
+
+The game KOs who falls with Auto-Life like anybody else: `+0xDCC` 1, no HP, and every status gone, Auto-Life too. In the same
+step (`MsDamageCheckDeath`) it queues the command `0x311F` of that actor on itself, which brings it back some frames later. An
+ordinary battle bears that: `MsGetBattleEndStatus` may say "lost" meanwhile, and the battle only ends if it still does once the
+queue is empty. A duel's first answer stays, so the last of a team lost the duel in the frame it fell, and then stood up.
+
+With `flags` `FFXU_DUEL_AUTO_LIFE` in `ffxu_battle_duel` an actor is able, too, while
+
+- it is KO'd and the queue (`0x0112AC70`) holds its `0x311F`, which stays there until the command is over; or
+- it has no HP left, is not KO'd yet, and has Auto-Life (`+0x616` bit 9): between the blows of one command.
+
+Once it is used up the next fall counts. Whoever fled or is stone is out as before.
+
+**Both games need the same rule.** The desktop mod's `PvpTeams.Result` has no such case, nor had FFXU up to build 305: they decide
+the duel when the last one falls. So the flag is set only when both games are FFXUs that know it
+([multiplayer-duels.md](multiplayer-duels.md#auto-life)). Against the others a duel ends as it did.
 
 ## The hash of a turn
 
@@ -99,6 +118,8 @@ The hooks need the carried patch [ffx-rust-duel-hook-routes](upstream/ffx-rust-d
   - `a_duel_of_six_is_the_same_on_two_games`: a duel between the six of a developer save, played to its end, then
     again from its recording on a game with another save, other random streams and another wait at the barrier. Every
     turn's hash is the same, and is worked out again from the recorded state.
+  - `a_duel_goes_on_while_auto_life_brings_the_last_one_back`: the last of a team falls with Auto-Life on, comes back and falls
+    again, with the flag; and without it the first fall decides.
   - `a_duels_windows_offer_the_other_team`: the game's own windows, for a member of each team; and F4, which was on, is
     off in the duel and chooses nothing.
   - `a_duels_overdrives_are_the_same_on_two_games`: ParityV2 and Overdrives in a duel, two of them with a mini-game that

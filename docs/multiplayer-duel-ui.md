@@ -16,6 +16,7 @@ everybody is in a party slot, so nothing may ask the slot: ask `BattleSides`.
 | `LocalTeam`, `ViewerTeam` | The player's team (-1 for a spectator), and the one the screen is drawn for (then team A) |
 | `IsFoeOfViewer(slot)` | Fights against the player at this screen |
 | `IsFoeOfActor(target, acting)` | On the game's side 1 when `acting` picks a target |
+| `PlayerChooses(menus)` | The player picks a command or a target now. Ask it before `Menus.BattleTarget` or the open list is believed |
 | `Result`, `Outcome` | How it ended, and in the words of `battle_end` for the viewer. Kept until the results are closed |
 | `ResultsAreADuels` | The results that are up, or come next, are a duel's |
 
@@ -43,6 +44,7 @@ BattleSides.Announce(new DuelSideSnapshot(
 | --- | --- |
 | **Aiming** | The game's side 1 is the other team of whoever picks. `AimWalk` asks for the acting battler |
 | **Gauges** | The player's team where the party is, with a title. The opponents in a smaller panel at the top left |
+| **The opponent's turn** | No commands, target list, mark or outline, as in a fiend's turn. The game opens no window then, and leaves the last pick in memory |
 | **Turn order** | `ctb-foe` for the opponents |
 | **Avatars** | The opponents stand before the turn order's foe colour. Everybody is framed as a party member |
 | **Mods** | `enemy` is true for the opponents, always `revealed`, without a `monster_id`. `battle_end` says how it went for the player: a draw or a duel called off is `"fled"` |

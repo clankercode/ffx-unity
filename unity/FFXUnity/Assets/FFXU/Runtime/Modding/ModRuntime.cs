@@ -1418,10 +1418,12 @@ namespace FFXU.Modding
             var v = data.View;
             _state.ActingActor = data.Available && v.InBattle && v.ActingActor != BattleView.NoActor ? v.ActingActor : -1;
             _state.ActingCommand = data.Available && v.InBattle && v.ActingCommand != 0xffff ? v.ActingCommand : -1;
-            _state.BattleMenu = s.Menus.BattleWindow != 0 || (data.Available && v.List.Open);
+            // (lane mp-duel-hud-and-autolife: the list and the pick stay as they were through a turn of another player's)
+            bool chooses = BattleSides.PlayerChooses(s.Menus), picks = chooses && s.Menus.BattleTarget.Open;
+            _state.BattleMenu = chooses;
             _state.BattleHelp = sensor.ShowHelp || (text != null && text.BattleStatus(s).Length != 0);
-            int targetActor = sensor.TargetActor != 0xff ? sensor.TargetActor : -1;
-            uint targetMask = s.Menus.BattleTarget.Open ? s.Menus.BattleTarget.Mask : 0u;
+            int targetActor = picks && sensor.TargetActor != 0xff ? sensor.TargetActor : -1;
+            uint targetMask = picks ? s.Menus.BattleTarget.Mask : 0u;
             if (data.Available && v.InBattle)
             {
                 var target = s.Menus.BattleTarget;
@@ -1446,9 +1448,9 @@ namespace FFXU.Modding
                     mb.Overkill = info.Monster && info.Overkill;
                     mb.OverkillThreshold = info.Monster && !sensor.NoOverkill ? info.OverkillThreshold : 0;
                     mb.OverkillLeft = info.Monster && !sensor.NoOverkill ? info.OverkillLeft : 0;
-                    mb.Targeted = info.Index == targetActor || (target.Open && info.Index < 32 && (targetMask & (1u << info.Index)) != 0);
+                    mb.Targeted = info.Index == targetActor || (picks && info.Index < 32 && (targetMask & (1u << info.Index)) != 0);
                     mb.Letter = data.Letter(info.Index);
-                    mb.Targetable = v.BattleActive && (target.Open
+                    mb.Targetable = v.BattleActive && (picks
                         ? TargetList.IsTargetable(v, target, s.Battlers, info.Index)
                         : !info.Dead);
                     if (info.Monster && data.AutoBattle.FindEnemy(info.Index, out var abEnemy))
@@ -3643,7 +3645,7 @@ namespace FFXU.Modding
             if (!ApiWanted(28)) return;
             EnsureMixNameLanguage();
             var list = BattleData.Shared.View.List;
-            bool mixMenu = _state.Battle && list.Open && list.Kind != 1 && list.Window == 0x14;
+            bool mixMenu = _state.Battle && _state.BattleMenu && list.Open && list.Kind != 1 && list.Window == 0x14;
             _state.MixMenu = mixMenu;
 
             // Single atomic load in the common case (no Mix used this frame -> 0 allocations).
