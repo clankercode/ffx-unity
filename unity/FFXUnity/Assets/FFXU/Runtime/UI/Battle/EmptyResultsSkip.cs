@@ -245,11 +245,35 @@ namespace FFXU.Runtime.UI.Battle
             if (!Skipping) SkippedCount++;
             Skipping = true;
             int scan = duel ? DuelScan(e.State) : WaitsForConfirm(e.State) ? ConfirmScan : 0;
-            if (scan != 0 && (!_tapped || unchecked(update - _lastTap) >= RetapUpdates) && tap(scan))
+            // a duel's waits each get their own clock, as auto battle's skip does: a tap in the gil wait must not hold
+            // the AP count (or the exchange) for six updates. The retry stays inside the one state.
+            if (duel)
+            {
+                if (scan != 0 && TapDue(e.State, update) && tap(scan)) _autoLast = update;
+            }
+            else if (scan != 0 && (!_tapped || unchecked(update - _lastTap) >= RetapUpdates) && tap(scan))
             {
                 _tapped = true;
                 _lastTap = update;
             }
+            return true;
+        }
+
+        /// <summary>
+        /// Whether a tap is due for <paramref name="state"/> at <paramref name="update"/>. A new state taps at once
+        /// (the clock is rewound by <see cref="RetapUpdates"/>); a state that holds retries only after that many game
+        /// updates, and never twice for the same update. Marks the update as tried either way.
+        /// </summary>
+        private bool TapDue(uint state, uint update)
+        {
+            if (_autoState != state)
+            {
+                _autoState = state;
+                _autoLast = unchecked(update - RetapUpdates);
+                _autoTried = unchecked(update - 1);
+            }
+            if (update == _autoTried || unchecked(update - _autoLast) < RetapUpdates) return false;
+            _autoTried = update;
             return true;
         }
 
@@ -264,14 +288,7 @@ namespace FFXU.Runtime.UI.Battle
         /// <summary>Lane B536: <see cref="AutoTap(uint,uint,Func{int,bool})"/> sending <paramref name="scan"/>; true when the host took the tap.</summary>
         private bool AutoTap(uint state, uint update, Func<int, bool> tap, int scan)
         {
-            if (_autoState != state)
-            {
-                _autoState = state;
-                _autoLast = unchecked(update - RetapUpdates);
-                _autoTried = unchecked(update - 1);
-            }
-            if (update == _autoTried || unchecked(update - _autoLast) < RetapUpdates) return false;
-            _autoTried = update;
+            if (!TapDue(state, update)) return false;
             if (!tap(scan)) return false;
             _autoLast = update;
             AutoTaps++;

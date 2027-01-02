@@ -112,18 +112,22 @@
 .duel-title { margin: 0 0 3px 12px; padding: 0; font-size: 15px; -unity-font-style: bold; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .battle-duel { border-top-color: #5cb8ff; }
 .battle-duel > .duel-title { color: #8fd0ff; max-width: 440px; }
-/* narrow enough for the status line and the Overdrive screens beside it, low enough for the longest command list under it */
+/* narrow enough for the status line and the Overdrive screens beside it, low enough for the longest command list under it.
+   The width is capped so a long name cannot grow the panel into the turn order; names and numbers ellipsize inside their columns. */
 .battle-rivals { padding: 4px 8px 5px 6px; border-color: #7a4a66; border-top-color: #d2789f; background-color: rgba(43, 17, 40, 0.92); }
+.ui-panel.battle-rivals { max-width: 380px; overflow: hidden; }
 .battle-rivals > .duel-title { font-size: 13px; margin: 0 0 1px 8px; color: #f0b4d0; max-width: 300px; }
 .battle-rivals > .party-row { height: 28px; padding-left: 5px; }
 .battle-rivals > .party-now { background-color: rgba(96, 40, 78, 0.8); }
-.battle-rivals .party-name { width: 74px; font-size: 15px; }
-.battle-rivals .party-stat { margin-left: 8px; }
-.battle-rivals .party-stat-hp { width: 106px; }
-.battle-rivals .party-stat-mp { width: 74px; }
-.battle-rivals .party-stat-od { width: 32px; }
-.battle-rivals .party-tag { font-size: 10px; color: #d9a3bf; }
-.battle-rivals .party-value { font-size: 13px; }
+.battle-rivals .party-name { width: 74px; min-width: 0; max-width: 74px; flex-shrink: 1; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.battle-rivals .party-head { min-width: 0; overflow: hidden; }
+.battle-rivals .party-stat { margin-left: 8px; min-width: 0; flex-shrink: 0; }
+/* 136 holds "99999 / 99999" at 13px beside the HP tag, so Break HP Limit does not paint into MP */
+.battle-rivals .party-stat-hp { width: 136px; min-width: 136px; max-width: 136px; overflow: hidden; }
+.battle-rivals .party-stat-mp { width: 74px; min-width: 74px; max-width: 74px; }
+.battle-rivals .party-stat-od { width: 32px; min-width: 32px; max-width: 32px; }
+.battle-rivals .party-tag { font-size: 10px; color: #d9a3bf; flex-shrink: 0; }
+.battle-rivals .party-value { font-size: 13px; min-width: 0; flex-shrink: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .battle-rivals .party-meter { height: 4px; margin-top: 1px; background-color: #4a2a40; }
 .battle-rivals .party-fill { height: 4px; }
 .battle-rivals .party-od-full .party-meter { background-color: #6b4a1e; }

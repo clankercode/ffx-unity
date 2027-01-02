@@ -36,6 +36,40 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void ADuelsWaitsEachTapOnTheirOwnClock()
+        {
+            var skip = new EmptyResultsSkip();
+            var e = EmptyFlee(EmptyResultsSkip.GilWaitState);
+            int taps = 0;
+            int last = 0;
+            bool take = true;
+            bool Tap(int scan) { last = scan; if (!take) return false; taps++; return true; }
+
+            bool Go(uint update) => skip.Step(e, true, update, 0, Tap, false, null, false, null, 0, null, true);
+            Assert.That(Go(10), Is.True);
+            Assert.That((taps, last), Is.EqualTo((1, Confirm)), "the gil wait is tapped at once");
+            Assert.That(Go(10), Is.True);
+            Assert.That(taps, Is.EqualTo(1), "the same update is not tapped twice");
+            Assert.That(Go(11), Is.True);
+            Assert.That(taps, Is.EqualTo(1), "the six-update retry stays inside the state");
+
+            e.State = AutoBattleResultsSkip.ApCountState;
+            Assert.That(Go(12), Is.True);
+            Assert.That(taps, Is.EqualTo(2), "the next wait is tapped at once, not six updates later");
+
+            take = false;
+            Assert.That(Go(18), Is.True);
+            Assert.That(taps, Is.EqualTo(2), "a tap the host could not take is not counted");
+            take = true;
+            Assert.That(Go(19), Is.True);
+            Assert.That(taps, Is.EqualTo(3), "the missed tap is retried on the next update of the same state");
+
+            e.State = AutoBattleResultsSkip.ExchangeState;
+            Assert.That(Go(20), Is.True);
+            Assert.That((taps, last), Is.EqualTo((4, AutoBattleResultsSkip.SelectScan)), "the exchange taps Select, on its own clock");
+        }
+
+        [Test]
         public void OnlyFullyEmptyResultsAreSkipped()
         {
             Assert.That(EmptyResultsSkip.IsEmpty(EmptyFlee(), false), Is.True, "the owner's flee: nothing on the screen");
