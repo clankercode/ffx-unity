@@ -24,7 +24,7 @@ pub(in super::super) fn pretend(on: bool) {
 }
 
 /// `a` and `b` fight a duel, already in their places.
-pub(in super::super) fn fight(e: &Exec, a: &[u8], b: &[u8]) {
+pub(in super::super) fn fight(e: &mut Exec, a: &[u8], b: &[u8]) {
     begin(e, Run { loaded: true, ..Run::new(setup(a, b), &block([0, 1, 2], &[3])) }, 0);
 }
 
@@ -332,7 +332,7 @@ fn a_stage_that_cannot_hold_six_ends_the_duel() {
         assert_eq!((status().stage, PARTY.get(&e.mem())[3], e.mem().read::<u8>(ESCAPE_RULE)), (1, NOBODY, 1), "{at:#x}");
         assert_eq!(call(&mut e, MS_GET_BATTLE_END_STATUS, &[]), 2, "{at:#x}");
         assert_eq!(status().result, Outcome::Draw as u32);
-        over(&e);
+        over(&mut e);
     }
 }
 const UNDERWATER_AT: u32 = 0x0112_c9ce;
@@ -409,7 +409,7 @@ fn whoever_asks_for_the_monsters_gets_the_other_team() {
     }
     let cursor = |e: &mut Exec, chr| call(e, 0x0079_9820, &[chr, THE_MONSTERS, command, 0]);
     let of = [cursor(&mut e, 0), cursor(&mut e, 4)];
-    over(&e);
+    over(&mut e);
     let native = cursor(&mut e, 0);
     assert_eq!((of[0] & !0x30, of[1] & !0x05, native), (0, 0, 0), "{of:x?}");
 }
@@ -426,7 +426,7 @@ fn a_duel_ends_when_a_side_is_out() {
     };
     // the game's own word: no monster stands, so it is won
     duel(&mut e);
-    over(&e);
+    over(&mut e);
     assert_ne!(ask(&mut e).0, 0);
     begin(&mut e);
     assert_eq!(ask(&mut e), (0, 0, 0), "both stand");
@@ -457,7 +457,7 @@ fn a_duel_ends_when_a_side_is_out() {
         assert!(!forfeit(3) && forfeit(who) && !forfeit(who));
         assert_eq!(ask(&mut e), (2, 2, result as u32));
         END_FORCED.set(&mut e.mem(), 0);
-        super::begin(&e, Run::new(setup(&[0, 1, 2], &[3]), &block([0, 1, 2], &[3])), 0);
+        super::begin(&mut e, Run::new(setup(&[0, 1, 2], &[3]), &block([0, 1, 2], &[3])), 0);
         assert_eq!(status().stage, 1);
         assert!(forfeit(who));
         assert_eq!(ask(&mut e), (2, 2, result as u32));
@@ -528,6 +528,64 @@ fn auto_life_keeps_a_team_in_the_duel_until_it_is_used_up() {
         out(&e, last);
         assert_eq!(ask(&mut e), (2, 2, lost as u32), "{last} has none left");
     }
+}
+
+/// The cue count is an `i8` the game caps at `0x3E`. A wild count must not walk the next globals. The id stays at `+8`.
+#[test]
+fn auto_life_does_not_walk_past_the_games_cue_cap() {
+    let _one = fresh();
+    let mut e = game();
+    let ask = |e: &mut Exec| call(e, MS_GET_BATTLE_END_STATUS, &[]);
+    duel_under(&mut e, REVIVES);
+    (3..6).for_each(|i| {
+        put(&e, i, HP, 0i32);
+        put(&e, i, KO, 1u8);
+        put(&e, i, IN_BATTLE, 0u8);
+    });
+    let base = COMMAND_CUE.ptr(&e.mem()).addr;
+    e.mem().write(base + CUE_SIZE * 0x3d, 5u8);
+    e.mem().write(base + CUE_SIZE * 0x3d + 8, AUTO_LIFE_COMMAND);
+    COMMAND_CUE_COUNT.set(&mut e.mem(), 0x7f_i8);
+    assert_eq!(ask(&mut e), 0, "index 0x3d is inside the cap, and the id is still at +8");
+    e.mem().write(base + CUE_SIZE * 0x3d + 8, 1u16);
+    e.mem().write(base + CUE_SIZE * 0x3e, 5u8);
+    e.mem().write(base + CUE_SIZE * 0x3e + 8, AUTO_LIFE_COMMAND);
+    assert_eq!(ask(&mut e), 2, "index 0x3e is past the cap");
+    COMMAND_CUE_COUNT.set(&mut e.mem(), -1i8);
+    assert_eq!(ask(&mut e), 2, "a negative count walks nothing");
+}
+
+/// A forfeit taken before the battle starts is kept by request number. A drop or a disarm does not lose it, and a
+/// drop of another number does not clear it.
+#[test]
+fn a_forfeit_before_the_battle_survives_a_drop() {
+    let _one = fresh();
+    let mut e = game();
+    let run = || Run::new(setup(&[0, 1, 2], &[3]), &block([0, 1, 2], &[3]));
+    asked(7);
+    assert!(forfeit(1));
+    dropped(9);
+    dropped(7);
+    disarmed();
+    begin(&mut e, run(), 7);
+    assert_eq!(status().forfeit, 1);
+    over(&mut e);
+
+    asked(8);
+    assert!(forfeit(0));
+    disarmed();
+    begin(&mut e, run(), 8);
+    assert_eq!(status().forfeit, 0);
+    over(&mut e);
+
+    asked(11);
+    assert!(forfeit(1));
+    dropped(11);
+    begin(&mut e, run(), 12);
+    assert_eq!(status().forfeit, 3, "another number does not take it");
+    over(&mut e);
+    begin(&mut e, run(), 11);
+    assert_eq!(status().forfeit, 1, "a drop of this number did not clear it");
 }
 
 #[test]
@@ -626,7 +684,7 @@ fn the_games_auto_battle_is_off_in_a_duel() {
     let mut e = game();
     let can = |e: &mut Exec| call(e, CAN_USE_AUTO_BATTLE, &[]);
     assert_eq!(can(&mut e), 1, "a battle of the game's own");
-    begin(&e, Run::new(setup(&[0, 1, 2], &[3, 4, 5]), &block([0, 1, 2], &[3, 4, 5, 6])), 0);
+    begin(&mut e, Run::new(setup(&[0, 1, 2], &[3, 4, 5]), &block([0, 1, 2], &[3, 4, 5, 6])), 0);
     assert_eq!(can(&mut e), 0, "as it loads");
     call(&mut e, MS_SET_RAM_CHR_DATA, &[]);
     assert_eq!(can(&mut e), 0, "in the duel");
@@ -645,7 +703,7 @@ fn a_duel_is_set_up_once() {
     assert!(places != 0 && e.mem().read::<u8>(ESCAPE_RULE) == ALWAYS);
     call(&mut e, MS_SET_RAM_CHR_DATA, &[]);
     assert_eq!(with(|r| (r.places, r.escape_rule_was)), Some((places, Some(1))));
-    over(&e);
+    over(&mut e);
     assert_eq!(e.mem().read::<u8>(ESCAPE_RULE), 1);
 }
 

@@ -2,6 +2,7 @@
 // FFXU (lane mp-scene-actors): lending, posing and giving back, over a small field in memory that the game's own
 // character step (`Ch_CalcMain`, ffx-rust's port) runs on; then through the hooks of a bare executor.
 
+use std::cell::Cell;
 use std::collections::HashMap;
 
 use ffx_bridge::Mem;
@@ -34,6 +35,26 @@ const SEQ_FRAME: u32 = 0x0083_77c0;
 const SAMPLE_CHANNELS: u32 = 0x0083_93c0;
 const PUSH_APART: u32 = 0x0083_d3b0;
 const ID_CHR_MOVE: u32 = 0x0083_e5f0;
+
+/// A dispose or group-move the next motion call makes, while `with_kept` has the desk out.
+#[derive(Clone, Copy)]
+enum Reenter {
+    Dispose(*const Desk, u32),
+    Group(*const Desk, u32, u32),
+}
+
+thread_local! {
+    static REENTER: Cell<Option<Reenter>> = const { Cell::new(None) };
+}
+
+fn reenter(w: &mut World) {
+    let Some(what) = REENTER.with(|c| c.take()) else { return };
+    // SAFETY: the desk is the test's local, and this call returns before that desk is dropped.
+    match what {
+        Reenter::Dispose(desk, chr) => unsafe { &*desk }.disposed(w, chr),
+        Reenter::Group(desk, new, old) => unsafe { &*desk }.group_moved(new, old),
+    }
+}
 
 const SLOTS: u32 = 60;
 const NPC: u32 = 2;
@@ -108,10 +129,12 @@ impl Host for World {
                 0
             }
             MOVE_MOTION => {
+                reenter(self);
                 ffx_chara::motion::bridge::ch_move_motion(self, args[0], &mut |w, f, a| w.call(f, a), &mut |_, _, _| 0.0);
                 0
             }
             SET_MOTION_SEQ => {
+                reenter(self);
                 let [chr, clip, loops, start, end] = args.try_into().unwrap();
                 let (start, end) = (start.cast_signed(), end.cast_signed());
                 ffx_chara::motion::bridge::ch_set_motion_seq(self, chr, clip, loops, start, end, &mut |w, f, a| w.call(f, a))
@@ -1116,6 +1139,35 @@ fn the_state_tells_whether_only_the_mod_hides_the_leader() {
     assert_eq!(state(&d), LEADER_BY_US, "until the game's thread shows him");
     d.boundary(&mut w, now);
     assert_eq!(state(&d), 0);
+}
+
+/// A motion that frees or moves a group must not lose that, and must not write the pose onto a record already gone.
+#[test]
+fn a_motion_that_disposes_does_not_keep_the_pose() {
+    let now = Instant::now();
+    let mut w = World::new();
+    let d = Desk::new();
+    d.borrow(&w, NPC, KEY, now).unwrap();
+    d.borrow(&w, OTHER, 0x2018, now).unwrap();
+    tick(&d, &mut w, now);
+    let pose_at = [99.0, 1.0, 99.0];
+    d.pose(&Pose { flags: POSE_GAIT, gait: 4.0, ..pose(NPC, pose_at) }, now).unwrap();
+    d.pose(&Pose { flags: POSE_GAIT, gait: 4.0, ..pose(OTHER, pose_at) }, now).unwrap();
+    REENTER.with(|c| c.set(Some(Reenter::Dispose(&d, chr(OTHER)))));
+    tick(&d, &mut w, now);
+    assert_eq!(w.pos(OTHER), [50.0, 0.0, 50.0], "the freed slot is not posed");
+    assert!(rows(&d).iter().all(|r| r.slot != OTHER), "the dispose was not lost");
+    assert!(rows(&d).iter().any(|r| r.slot == NPC));
+
+    // the one whose motion ran is given back too, and a group move during that motion is kept
+    let mut w = World::new();
+    let d = lent(&mut w, now);
+    d.pose(&Pose { flags: POSE_GAIT, gait: 4.0, ..pose(NPC, pose_at) }, now).unwrap();
+    REENTER.with(|c| c.set(Some(Reenter::Group(&d, GROUP + 0x100, GROUP))));
+    tick(&d, &mut w, now);
+    d.release(NPC, now).unwrap();
+    tick(&d, &mut w, now);
+    assert_eq!(w.u(chr(NPC) + 0x7e8), GROUP + 0x100, "the group move during the motion was kept");
 }
 
 // ---- the hooks

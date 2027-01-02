@@ -331,20 +331,44 @@ fn merge(own: &[u8], host: &[u8], keep: u32) -> Vec<u8> {
 }
 
 /// The player's own block as it goes back. The one exception to "byte for byte": when the player is in another
-/// room than at the borrow, the event record's place (map, entrance, return point) stays the live one, or the
-/// save would name a room the player is not in.
-fn own_block(own: &[u8], live: &[u8], room_changed: bool) -> Vec<u8> {
+/// room than at the borrow, the event record's place (map, entrance, return point) stays a place the player's
+/// game wrote (`place`), or the save would name a room the player is not in. `place` is that snapshot, never the
+/// host block on a first borrow.
+fn own_block(own: &[u8], place: &[u8], room_changed: bool) -> Vec<u8> {
     let mut out = own.to_vec();
     if room_changed {
-        let mut keep = |r: std::ops::Range<usize>| out[r.clone()].copy_from_slice(&live[r]);
+        let mut keep = |r: std::ops::Range<usize>| out[r.clone()].copy_from_slice(&place[r]);
         keep(0x00..0x10);
         keep(0xc0..0xd0);
-        if live[0xba..0xbc] == live[0x00..0x02] {
+        if place[0xba..0xbc] == place[0x00..0x02] {
             keep(0xa8..0xac);
             keep(0xb8..0xbc);
         }
     }
     out
+}
+
+/// A first borrow has no snapshot of the guest's place. The live block is the host's event record: copy none of it.
+/// Write only the room the player stands in now (`g_CurrentMapNo`). The entrance stays the guest's own — there is
+/// no live entrance that is not a byte of the host block.
+fn own_block_room(own: &[u8], map: u32) -> Vec<u8> {
+    let mut out = own.to_vec();
+    let room = u16::try_from(map).unwrap_or(0);
+    out[0..2].copy_from_slice(&room.to_le_bytes());
+    out
+}
+
+/// The block that goes back. `here` is the guest's place in `map`, when a second borrow kept one. Without it, and
+/// the room changed, the host block's event-record header is not the guest's place.
+fn restored(own: &[u8], here: Option<&(u32, Vec<u8>)>, live: &[u8], map: u32, moved: bool) -> Vec<u8> {
+    if !moved {
+        return own.to_vec();
+    }
+    match here {
+        Some(here) if here.0 == map => own_block(own, &here.1, true),
+        Some(_) => own_block(own, live, true),
+        None => own_block_room(own, map),
+    }
 }
 
 /// What a guest takes home.
@@ -516,7 +540,9 @@ impl Held {
         Self { here, unpaid: h.unpaid, commanded: h.commanded, ..Self::new(h.own, start, h.room) }
     }
 
-    /// The block whose place is the player's in `map` (for [`own_block`]).
+    /// The block whose place is the player's in `map`. A test of the second-borrow snapshot; [`restored`] is what
+    /// a restore writes.
+    #[cfg(test)]
     fn place<'a>(&'a self, map: u32, live: &'a [u8]) -> &'a [u8] {
         self.here.as_ref().filter(|here| here.0 == map).map_or(live, |here| &here.1)
     }
@@ -829,7 +855,7 @@ fn put_back(exec: &mut Exec, exit: impl FnOnce(&Held) -> &'static str, field: bo
     let live = read_block(exec);
     let map = exec.mem().read::<u32>(crate::map_jump::CURRENT_MAP);
     let moved = field && map != h.room && map != 0 && map != crate::map_jump::TITLE_MAP;
-    let own = own_block(&h.own, h.place(map, &live), moved);
+    let own = restored(&h.own, h.here.as_ref(), &live, map, moved);
     let spoils = if field { h.spoils(&live) } else { Spoils::default() };
     hand_over(exec, &own, || {
         *held() = None;
@@ -1116,6 +1142,30 @@ mod tests {
         let changed: Vec<usize> = (0..SIZE).filter(|&i| moved[i] != own[i]).collect();
         let place: Vec<usize> = (0..0x10).chain(0xa8..0xac).chain(0xb8..0xbc).chain(0xc0..0xd0).collect();
         assert_eq!(changed, place, "the place only");
+    }
+
+    /// A first borrow never stored the guest's place. A room change must not copy the host's event record.
+    #[test]
+    fn a_first_borrow_that_changes_room_keeps_the_hosts_story_out() {
+        let mut own = vec![0x11u8; SIZE];
+        own[0..2].copy_from_slice(&70u16.to_le_bytes());
+        own[0x0c] = 3;
+        let mut host = vec![0xeeu8; SIZE];
+        host[0..2].copy_from_slice(&5u16.to_le_bytes());
+        host[0x0c] = 9;
+        host[0xbec..0xbee].copy_from_slice(&1545u16.to_le_bytes());
+        let h = Held::new(own.clone(), host.clone(), 70);
+        assert!(h.here.is_none());
+        let back = restored(&h.own, h.here.as_ref(), &host, 67, true);
+        assert_eq!(u16::from_le_bytes([back[0], back[1]]), 67, "the room the player stands in");
+        assert_eq!(back[0x0c], 3, "not the host's entrance");
+        assert_eq!(&back[0x04..0x10], &own[0x04..0x10]);
+        assert_eq!(&back[0xc0..0xd0], &own[0xc0..0xd0]);
+        assert_eq!(&back[0xbec..0xbee], &own[0xbec..0xbee], "not the host's story");
+        // a second borrow's snapshot is still the place the guest's game wrote
+        let here = (67u32, host.clone());
+        let snapped = restored(&own, Some(&here), &vec![0x22; SIZE], 67, true);
+        assert_eq!(&snapped[0..0x10], &host[0..0x10]);
     }
 
     #[test]

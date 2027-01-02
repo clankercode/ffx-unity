@@ -277,10 +277,13 @@ fn stand(mem: &impl Mem, actor: u32, revives: bool) -> Stand {
 }
 
 /// Whether the command that Auto-Life brings `actor` back with is queued, or runs.
+/// The count is an `i8` the game caps at `0x3E` (`MsInsertInputCue`); a wild count must not walk the next globals.
 fn auto_life_queued(mem: &impl Mem, actor: u32) -> bool {
     let base = COMMAND_CUE.ptr(mem).addr;
-    let n = u32::try_from(COMMAND_CUE_COUNT.get(mem)).unwrap_or(0);
-    (0..n).map(|k| base + CUE_SIZE * k).any(|e| u32::from(mem.read::<u8>(e)) == actor && mem.read::<u16>(e + 8) == AUTO_LIFE_COMMAND)
+    let n = i32::from(COMMAND_CUE_COUNT.get(mem)).clamp(0, 0x3e) as u32;
+    (0..n)
+        .map(|k| base + CUE_SIZE * k)
+        .any(|e| u32::from(mem.read::<u8>(e)) == actor && mem.read::<u16>(e + 8) == AUTO_LIFE_COMMAND)
 }
 
 /// A side that left has lost, then one with somebody fled, then one with nobody able. Flee marks both teams as fled:
@@ -409,13 +412,18 @@ struct Waiting {
 struct State {
     run: Option<Run>,
     waiting: Option<Waiting>,
+    /// A forfeit taken for a request whose battle has not started, keyed by that request's number.
+    /// [`dropped`] and [`disarmed`] clear [`waiting`] and must not clear this: [`begin`] applies it whenever
+    /// the number matches. A drop of another number does not erase it.
+    pending_left: Option<(u64, u32)>,
     /// The last duel, once it is over; nothing yet from the moment another one was accepted.
     last: Status,
 }
 
 const NO_DUEL: Status = Status { stage: 0, result: 0, forfeit: 3, hidden: 0 };
 
-static STATE: Mutex<State> = Mutex::new(State { run: None, waiting: None, last: NO_DUEL });
+static STATE: Mutex<State> =
+    Mutex::new(State { run: None, waiting: None, pending_left: None, last: NO_DUEL });
 /// A duel's battle runs: the one gate every hook here reads first. Changed under [`STATE`]'s lock.
 static ON: AtomicBool = AtomicBool::new(false);
 
@@ -459,11 +467,20 @@ pub(super) fn disarmed() {
     state().waiting = None;
 }
 
-/// The battle that starts now is this duel, asked for by the request `number`. Who gave it up since then is out of it.
-pub(super) fn begin(e: &Exec, mut run: Run, number: u64) {
+/// A duel with a run, for a test that ends it. `Run` stays private.
+#[cfg(test)]
+pub(super) fn test_begin(e: &mut Exec) {
+    begin(e, Run::new(tests::setup(&[0], &[3]), &tests::block([0, 1, 2], &[3])), 3);
+}
+
+/// The battle that starts now is this duel, asked for by the request `number`. Who gave it up since then is out of it,
+/// including a forfeit [`dropped`] or [`disarmed`] cleared off [`waiting`] before this call.
+pub(super) fn begin(e: &mut Exec, mut run: Run, number: u64) {
     over(e);
     let mut s = state();
-    if let Some(who) = s.waiting.take_if(|w| w.number == number).and_then(|w| w.left) {
+    let from_waiting = s.waiting.take_if(|w| w.number == number).and_then(|w| w.left);
+    let from_pending = s.pending_left.take_if(|(n, _)| *n == number).map(|(_, who)| who);
+    if let Some(who) = from_waiting.or(from_pending) {
         run.leave(who);
     }
     s.run = Some(run);
@@ -471,7 +488,7 @@ pub(super) fn begin(e: &Exec, mut run: Run, number: u64) {
 }
 
 /// The duel's battle is freed, or did not start: what it changed outside the battle goes back.
-pub(super) fn over(e: &Exec) {
+pub(super) fn over(e: &mut Exec) {
     let run = {
         let mut s = state();
         ON.store(false, Ordering::Release);
@@ -486,9 +503,10 @@ pub(super) fn over(e: &Exec) {
     if run.places != 0 {
         e.release(run.places);
     }
-    // else the game frees the battle next, its weapons' effects with it
+    // else the game frees the battle next, its weapons' effects with it. When the battle is already gone,
+    // nothing calls `op_et_weapon_free_all`, so the extra slots' units go here.
     if STATUS.get(&e.mem()) == 0 {
-        weapon_slots::clear();
+        weapon_slots::free_extra(e);
     }
     ffx_host::log::note(&format!("ffx duel: over, {:?}", run.result));
 }
@@ -498,6 +516,7 @@ pub(super) fn reset() {
     let mut s = state();
     s.run = None;
     s.waiting = None;
+    s.pending_left = None;
     s.last = NO_DUEL;
     ON.store(false, Ordering::Release);
     drop(s);
@@ -520,7 +539,10 @@ pub fn forfeit(who: u32) -> bool {
     }
     match &mut s.waiting {
         Some(w) if w.left.is_none() && who <= OFF => {
+            let number = w.number;
             w.left = Some(who);
+            // kept by number: a later drop or disarm of `waiting` must not lose a forfeit already taken
+            s.pending_left = Some((number, who));
             true
         }
         _ => false,

@@ -5,13 +5,14 @@
 //!
 //! The game keeps the weapons that have an effect in four slots ([`WEAPONS`] and three arrays beside it) and drops a
 //! fifth without a word; that weapon's first effect then looks itself up and finds nothing. Six duelists can own one
-//! each, so a weapon that finds the four taken goes into one of [`MORE`] slots kept here, and the seven functions other
-//! code calls answer for those too. The game's own slots, and all it says of them, stay as they are.
+//! each, so a weapon that finds the four taken goes into one of [`MORE`] slots kept here, and the functions other
+//! code calls — including `opus_get_weapon_index`, which the game's own free and unit paths call — answer for those
+//! too. The game's own slots, and all it says of them, stay as they are.
 //!
 //! A slot here is taken in a duel only. The effects are this game's own picture: nothing of them is hashed or drawn from
 //! the battle's random numbers.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use ffx_bridge::{Global, Mem};
@@ -26,6 +27,12 @@ const FREE_ALL: u32 = 0x007f_caf0;
 const UNIT: u32 = 0x007f_c9b0;
 /// `opus_weapon_index(oef2)`: its slot, or -1; asked whether something is a weapon.
 const INDEX: u32 = 0x007f_e570;
+/// `opus_get_weapon_index(obj)`, `opus_get_weapon_index_by_no(no)`, `opus_get_weapon_by_no(no)`.
+/// `op_et_weapon_free` and `op_et_weapon_unit` call the first; `weapon_count` calls the second. None of the three
+/// looks past the game's four unless hooked.
+const GET_INDEX: u32 = 0x0080_1000;
+const GET_INDEX_BY_NO: u32 = 0x0080_1030;
+const GET_BY_NO: u32 = 0x0080_0fd0;
 /// `opp_anmm_weapon_count(host, set, cmd, work)` and `opu_bind_etc(host, cmd)`: two effect commands that count.
 const COUNT_COMMAND: u32 = 0x0081_1050;
 const BIND_COMMAND: u32 = 0x0081_4520;
@@ -62,6 +69,9 @@ const FREE_SLOT: Slot = Slot { oef2: 0, no: 0xff, units: 0, counter: 0 };
 static MORE_SLOTS: Mutex<[Slot; MORE]> = Mutex::new([FREE_SLOT; MORE]);
 /// One of them is taken: the one gate every hook but [`on_init`] reads first. Changed under the lock.
 static TAKEN: AtomicBool = AtomicBool::new(false);
+/// Guest addresses of the extra slots, so [`on_init`] can return the same shape as `op_et_weapon_init` (the address
+/// of `g_OpusWeapons[i]`, a word that holds the weapon). 0 until the first one is asked for.
+static SLOT_WORDS: AtomicU32 = AtomicU32::new(0);
 
 /// Never held while the game's code runs.
 fn slots() -> MutexGuard<'static, [Slot; MORE]> {
@@ -75,19 +85,35 @@ fn change<R>(f: impl FnOnce(&mut [Slot; MORE]) -> R) -> R {
     r
 }
 
-/// All free again, their units gone with the battle.
+/// All free again. Does not call the game: [`reset`] uses this after the arena is gone.
 pub(super) fn clear() {
     change(|s| *s = [FREE_SLOT; MORE]);
+    SLOT_WORDS.store(0, Ordering::Release);
+}
+
+/// Frees every extra weapon's units and forgets the slots. The game's four are not touched.
+pub(super) fn free_extra(e: &mut Exec) {
+    let held = change(|s| std::mem::replace(s, [FREE_SLOT; MORE]));
+    let base = SLOT_WORDS.swap(0, Ordering::AcqRel);
+    if base != 0 {
+        e.release(base);
+    }
+    for s in held.iter().filter(|s| s.oef2 != 0) {
+        free(e, s.oef2);
+    }
 }
 
 type Hook = fn(&mut Exec, &Args, Next) -> Ret;
 
-const HOOKS: [(u32, Hook); 7] = [
+const HOOKS: [(u32, Hook); 10] = [
     (INIT, on_init),
     (FREE, on_free),
     (FREE_ALL, on_free_all),
     (UNIT, on_unit),
     (INDEX, on_index),
+    (GET_INDEX, on_get_index),
+    (GET_INDEX_BY_NO, on_get_index_by_no),
+    (GET_BY_NO, on_get_by_no),
     (COUNT_COMMAND, on_count),
     (BIND_COMMAND, on_bind),
 ];
@@ -116,31 +142,79 @@ fn by_number(mem: &impl Mem, no: u32) -> Option<usize> {
     slots().iter().position(|s| s.oef2 != 0 && u32::from(s.no) == no)
 }
 
+/// Whether this weapon is already in an extra slot, or which free one it just took. One lock, so a re-entrant init
+/// cannot insert a second copy.
+enum Placed {
+    Have(usize),
+    New,
+}
+
 fn on_init(e: &mut Exec, args: &Args, next: Next) -> Ret {
     let (oef2, no) = (args.arg(Conv::Cdecl, 0), args.arg(Conv::Cdecl, 1));
     if oef2 == 0 || !super::duel::on() {
         return next.call(e, args);
     }
-    // those here first, as the desktop mod looks: one of the game's four may be free again, and would be a second slot
-    if TAKEN.load(Ordering::Acquire) && slots().iter().any(|s| s.oef2 == oef2) {
-        return Ret::eax(oef2);
+    // ours first, as the desktop mod looks: a game slot free again is not a second slot for a weapon that has one here
+    if let Some(k) = change(|s| s.iter().position(|slot| slot.oef2 == oef2)) {
+        return Ret::eax(slot_word(e, k, oef2));
     }
     if (0..OWN).any(|k| [0, oef2].contains(&own(&e.mem(), k))) {
         return next.call(e, args);
     }
-    let taken = change(|s| {
-        let free = s.iter_mut().find(|s| s.oef2 == 0)?;
-        *free = Slot { oef2, no: no.to_le_bytes()[0], ..FREE_SLOT };
-        Some(())
+    let no_byte = no.to_le_bytes()[0];
+    let placed = change(|s| {
+        // a re-entrant init may have taken the slot between the look above and here
+        if let Some(k) = s.iter().position(|slot| slot.oef2 == oef2) {
+            return Some(Placed::Have(k));
+        }
+        let k = s.iter().position(|slot| slot.oef2 == 0)?;
+        s[k] = Slot { oef2, no: no_byte, ..FREE_SLOT };
+        Some(Placed::New)
     });
-    if taken.is_none() {
+    let Some(placed) = placed else {
         // the game's own answer for one too many
         return next.call(e, args);
+    };
+    if let Placed::Have(k) = placed {
+        return Ret::eax(slot_word(e, k, oef2));
     }
-    // it starts as one of the game's own does
+    // it starts as one of the game's own does. Re-check after each call: a re-entrant free may have dropped the slot.
     ffx_host::log::note(&format!("ffx duel: weapon {no} has an effect beyond the game's four"));
+    if !still(oef2) {
+        return Ret::eax(4);
+    }
     let _ = e.call_cdecl(SET_OEF2, &[oef2]);
+    if !still(oef2) {
+        return Ret::eax(4);
+    }
+    // `op_et_oef2_start` returns `opu_et_unit`'s result; a later init of the same weapon returns the slot word
     Ret::eax(e.call_cdecl(ET_UNIT, &[oef2, 0, 0, u32::MAX]).unwrap_or(0))
+}
+
+fn still(oef2: u32) -> bool {
+    TAKEN.load(Ordering::Acquire) && slots().iter().any(|s| s.oef2 == oef2)
+}
+
+/// The address of extra slot `k`, with `oef2` stored there, as `g_OpusWeapons[i]` would hold it. 4 if there is no memory
+/// for the word (the game's answer when it drops a weapon).
+fn slot_word(e: &mut Exec, k: usize, oef2: u32) -> u32 {
+    let mut base = SLOT_WORDS.load(Ordering::Acquire);
+    if base == 0 {
+        let got = e.alloc((MORE as u32) * 4);
+        if got == 0 {
+            return 4;
+        }
+        match SLOT_WORDS.compare_exchange(0, got, Ordering::Release, Ordering::Acquire) {
+            Ok(_) => base = got,
+            Err(existing) => {
+                e.release(got);
+                base = existing;
+            }
+        }
+    }
+    let at = base + (k as u32) * 4;
+    e.mem().write(at, oef2);
+    at
 }
 
 fn free(e: &mut Exec, oef2: u32) {
@@ -163,20 +237,50 @@ fn on_free(e: &mut Exec, args: &Args, next: Next) -> Ret {
 fn on_free_all(e: &mut Exec, args: &Args, next: Next) -> Ret {
     let ret = next.call(e, args);
     if TAKEN.load(Ordering::Acquire) {
-        let held = change(|s| std::mem::replace(s, [FREE_SLOT; MORE]));
-        held.iter().filter(|s| s.oef2 != 0).for_each(|s| free(e, s.oef2));
+        free_extra(e);
     }
     ret
 }
 
 fn on_index(e: &mut Exec, args: &Args, next: Next) -> Ret {
     let ret = next.call(e, args);
-    let oef2 = args.arg(Conv::Cdecl, 0);
-    if !TAKEN.load(Ordering::Acquire) || oef2 == 0 || ret.eax.cast_signed() >= 0 {
+    Ret::eax(index_of(args.arg(Conv::Cdecl, 0), ret.eax))
+}
+
+fn on_get_index(e: &mut Exec, args: &Args, next: Next) -> Ret {
+    let ret = next.call(e, args);
+    Ret::eax(index_of(args.arg(Conv::Cdecl, 0), ret.eax))
+}
+
+fn on_get_index_by_no(e: &mut Exec, args: &Args, next: Next) -> Ret {
+    let ret = next.call(e, args);
+    let no = args.arg(Conv::Cdecl, 0);
+    if !TAKEN.load(Ordering::Acquire) || ret.eax.cast_signed() >= 0 {
         return ret;
     }
-    let here = slots().iter().position(|s| s.oef2 == oef2);
-    here.map_or(ret, |k| Ret::eax(OWN + k as u32))
+    by_number(&e.mem(), no).map_or(ret, |k| Ret::eax(OWN + k as u32))
+}
+
+fn on_get_by_no(e: &mut Exec, args: &Args, next: Next) -> Ret {
+    let ret = next.call(e, args);
+    if !TAKEN.load(Ordering::Acquire) || ret.eax != 0 {
+        return ret;
+    }
+    let no = args.arg(Conv::Cdecl, 0);
+    let mem = e.mem();
+    if (0..OWN).any(|k| u32::from(WEAPON_NOS.ptr(&mem).at(k).get(&mem)) == no) {
+        return ret;
+    }
+    let found = slots().iter().find(|s| s.oef2 != 0 && u32::from(s.no) == no).map(|s| s.oef2);
+    found.map_or(ret, Ret::eax)
+}
+
+/// The game's slot, or `4 + k` for an extra one. `native` is what the unhooked lookup returned (`-1` when it has none).
+fn index_of(oef2: u32, native: u32) -> u32 {
+    if !TAKEN.load(Ordering::Acquire) || oef2 == 0 || native.cast_signed() >= 0 {
+        return native;
+    }
+    slots().iter().position(|s| s.oef2 == oef2).map_or(native, |k| OWN + k as u32)
 }
 
 fn on_unit(e: &mut Exec, args: &Args, next: Next) -> Ret {
@@ -250,8 +354,16 @@ mod tests {
         static CALLS: std::cell::RefCell<Vec<(u32, Vec<u32>)>> = const { std::cell::RefCell::new(Vec::new()) };
     }
 
-    fn told<const AT: u32, const WORDS: usize>(_: &mut Exec, args: &Args) -> Ret {
+    thread_local! {
+        static REENTER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    fn told<const AT: u32, const WORDS: usize>(e: &mut Exec, args: &Args) -> Ret {
         CALLS.with_borrow_mut(|c| c.push((AT, args.stack[..WORDS].to_vec())));
+        if AT == SET_OEF2 && REENTER.with(|c| c.replace(false)) {
+            let oef2 = args.stack[0];
+            let _ = e.call_cdecl(INIT, &[oef2, 9]);
+        }
         Ret::eax(0x55)
     }
 
@@ -377,5 +489,40 @@ mod tests {
         assert_eq!(answers, [0x55, 0x55, 0x55, 0x55, 4]);
         super::super::duel::tests::pretend(false);
         clear();
+    }
+
+    /// The lookups `op_et_weapon_free` and `weapon_count` call see an extra slot, a second init returns a slot word,
+    /// a re-entrant init does not take another, and ending the duel frees the units.
+    #[test]
+    fn extra_slots_are_looked_up_and_freed_with_the_duel() {
+        let _one = fresh();
+        let mut e = game();
+        super::super::duel::tests::pretend(true);
+        for no in 0..OWN {
+            call(&mut e, INIT, &[WEAPON + no, no]);
+        }
+        calls();
+        call(&mut e, INIT, &[WEAPON + 4, 4]);
+        calls();
+        let again = call(&mut e, INIT, &[WEAPON + 4, 4]);
+        assert_ne!(again, WEAPON + 4, "not the object");
+        assert_ne!(again, 4, "not dropped");
+        assert_eq!(e.mem().read::<u32>(again), WEAPON + 4, "the slot word holds the weapon");
+        assert_eq!(call(&mut e, GET_INDEX, &[WEAPON + 4]), 4);
+        assert_eq!(call(&mut e, GET_INDEX_BY_NO, &[4]), 4);
+        assert_eq!(call(&mut e, GET_BY_NO, &[4]), WEAPON + 4);
+        assert_eq!(call(&mut e, GET_INDEX, &[WEAPON]), 0, "a game slot is still the game's");
+        REENTER.with(|c| c.set(true));
+        call(&mut e, INIT, &[WEAPON + 5, 5]);
+        assert_eq!(slots().iter().filter(|s| s.oef2 == WEAPON + 5).count(), 1, "no second slot");
+        assert_eq!(call(&mut e, GET_INDEX, &[WEAPON + 5]), 5);
+        calls();
+        super::super::duel::tests::pretend(false);
+        // a running duel whose battle is already gone: `over` frees the extra units, not only `FREE_ALL`
+        super::super::duel::test_begin(&mut e);
+        super::super::duel::over(&mut e);
+        let freed: Vec<u32> = calls().into_iter().filter(|c| c.0 == UNIT_FREE).map(|c| c.1[1]).collect();
+        assert!(freed.contains(&(WEAPON + 4)) && freed.contains(&(WEAPON + 5)), "{freed:?}");
+        assert!(!TAKEN.load(Ordering::Acquire));
     }
 }
