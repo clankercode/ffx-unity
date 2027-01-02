@@ -26,6 +26,10 @@ namespace FFXU.Runtime
         private string _parkedLevel = "", _loadingLevel = "";
         private string _mapAssetLevel = "", _parkedAssetLevel = "", _loadingAssetLevel = "";
         private Task<ClassicLibrary.Instance?>? _loadingMap;
+        private ClassicLibrary.Asset? _loadingAsset;
+        // False once OnDestroy has started, so a late instantiate cannot Unload after the library is disposed.
+        private bool _mapLoadsLive = true;
+        private string _mapUnloadLater = "";
         private readonly MapLayers _layers = new();
         // lane B19: the shown 3D map's texture animations (null: it has none), and both kinds for the checks
         private TextureAnimations? _mapAnimations;
@@ -590,7 +594,7 @@ namespace FFXU.Runtime
                         if (_loadingMap?.IsCompleted == true && _loadingLevel == w.Level && _loadingAssetLevel == assetLevel && Result(_loadingMap) is { } readyModel)
                         {
                             ShowMap(w.Level, assetLevel, readyModel);
-                            _loadingMap = null;
+                            ClearLoadingMap();
                         }
                         else if (w.Level == _parkedLevel && assetLevel == _parkedAssetLevel)
                         {
@@ -641,6 +645,8 @@ namespace FFXU.Runtime
 
         private void UpdateMap(Snapshot s, GameStateView view)
         {
+            RetryMapUnload();
+            _layers.RetryRelease();
             _waitingForFfxuAssets = false;
             _lastIncomingComing = 0;
             var level = s.World.Level;
@@ -655,19 +661,21 @@ namespace FFXU.Runtime
                     ClassicLibrary.MapTrace?.Invoke("instantiate-ready", assetLevel, "");
                     if (DeferRevealForSetupTick(s, view)) return;
                     // Keep the instance until the characters are ready: dropping it would load it again.
-                    if (MayReveal(view, level)) { ShowMap(level, assetLevel, model); _loadingMap = null; }
+                    if (MayReveal(view, level)) { ShowMap(level, assetLevel, model); ClearLoadingMap(); }
                     else { _waitingForFfxuAssets = _lastIncomingComing > 0; return; }
                 }
                 else
                 {
+                    var loadingAsset = _loadingAsset;
+                    string loading = _loadingAssetLevel;
+                    int generation = loadingAsset?.InstantiateGeneration ?? 0;
                     if (model != null)
                     {
                         model.DisposeSkirts();
                         Destroy(model.Root);
-                        if (_loadingAssetLevel != _mapAssetLevel && _loadingAssetLevel != _parkedAssetLevel)
-                            _library!.Unload("map", _loadingAssetLevel);
                     }
-                    _loadingMap = null;
+                    ClearLoadingMap();
+                    if (model != null) FinishAbandoned(loading, loadingAsset, generation);
                 }
             }
             if (MapLevel == level && _mapAssetLevel == assetLevel) return;
@@ -686,6 +694,7 @@ namespace FFXU.Runtime
             {
                 _loadingLevel = level;
                 _loadingAssetLevel = assetLevel;
+                _loadingAsset = asset;
                 ClassicLibrary.MapTrace?.Invoke("instantiate-start", assetLevel, "");
                 _loadingMap = asset.Instantiate(transform, _cancel.Token);
                 _waitingForFfxuAssets = true;
@@ -707,34 +716,102 @@ namespace FFXU.Runtime
         private void DropStale(string assetLevel)
         {
             if (_loadingMap == null) return;
-            if (_loadingMap.IsCompleted)
+            var task = _loadingMap;
+            var asset = _loadingAsset;
+            string abandoned = _loadingAssetLevel;
+            int generation = asset?.InstantiateGeneration ?? 0;
+            ClearLoadingMap();
+            if (task.IsCompleted)
             {
-                var model = Result(_loadingMap);
-                if (model != null) { model.DisposeSkirts(); Destroy(model.Root); if (_loadingAssetLevel != assetLevel) _library!.Unload("map", _loadingAssetLevel); }
+                if (task.IsCompletedSuccessfully && task.Result is { } model)
+                {
+                    model.DisposeSkirts();
+                    Destroy(model.Root);
+                    // The room just revealed owns this import. A newer instantiate does too.
+                    if (abandoned != assetLevel) FinishAbandoned(abandoned, asset, generation);
+                }
             }
             else
             {
-                string loadingAsset = _loadingAssetLevel;
-                _loadingMap.ContinueWith(t =>
+                task.ContinueWith(t =>
                 {
-                    if (t.IsCompletedSuccessfully && t.Result is { } late) { late.DisposeSkirts(); UnityEngine.Object.Destroy(late.Root); }
-                    if (loadingAsset.Length > 0 && loadingAsset != _mapAssetLevel) _library?.Unload("map", loadingAsset);
+                    // Only this task's instance. A newer instantiate of the same asset is not this result.
+                    if (t.IsCompletedSuccessfully && t.Result is { } late)
+                    {
+                        late.DisposeSkirts();
+                        UnityEngine.Object.Destroy(late.Root);
+                    }
+                    if (asset != null && asset.InstantiateGeneration != generation) return;
+                    FinishAbandoned(abandoned, asset, generation);
                 }, TaskScheduler.FromCurrentSynchronizationContext());
             }
+        }
+
+        private void ClearLoadingMap()
+        {
             _loadingMap = null;
+            _loadingAsset = null;
+            _loadingAssetLevel = "";
+            _loadingLevel = "";
+        }
+
+        /// <summary>
+        /// An abandoned instantiate may destroy its own instance, but must not unload the import while this view
+        /// still shows, parks or is loading it, while another instantiate of it is in flight, or after shutdown.
+        /// </summary>
+        internal static bool MayUnloadAbandonedMap(
+            bool viewAlive, bool libraryDisposed, string abandoned,
+            string mapAsset, string parkedAsset, string loadingAsset,
+            int instantiating, int generationAtDrop, int generationNow)
+        {
+            if (!viewAlive || libraryDisposed || abandoned.Length == 0) return false;
+            if (generationNow != generationAtDrop || instantiating > 0) return false;
+            if (abandoned == mapAsset || abandoned == parkedAsset || abandoned == loadingAsset) return false;
+            return true;
+        }
+
+        private void FinishAbandoned(string level, ClassicLibrary.Asset? asset, int generation)
+        {
+            int now = asset?.InstantiateGeneration ?? generation;
+            int inflight = asset?.Instantiating ?? 0;
+            bool libraryGone = _library == null || _library.Disposed;
+            if (MayUnloadAbandonedMap(_mapLoadsLive, libraryGone, level, _mapAssetLevel, _parkedAssetLevel, _loadingAssetLevel,
+                    inflight, generation, now))
+            {
+                if (_library!.Unload("map", level))
+                {
+                    if (_mapUnloadLater == level) _mapUnloadLater = "";
+                    return;
+                }
+            }
+            // In flight, and nothing shown still names it: try again once that instantiate ends.
+            // A moved generation means a newer instantiate owns the import.
+            if (!_mapLoadsLive || libraryGone || level.Length == 0 || now != generation) return;
+            if (level == _mapAssetLevel || level == _parkedAssetLevel || level == _loadingAssetLevel) return;
+            _mapUnloadLater = level;
+        }
+
+        private void RetryMapUnload()
+        {
+            if (_mapUnloadLater.Length == 0 || !_mapLoadsLive || _library == null) return;
+            var level = _mapUnloadLater;
+            _mapUnloadLater = "";
+            var held = _library.Held("map", level);
+            FinishAbandoned(level, held, held?.InstantiateGeneration ?? 0);
         }
         private static T? Result<T>(Task<T?> task) where T : class => task.IsCompletedSuccessfully ? task.Result : null;
         private void ShowMap(string level, string assetLevel, ClassicLibrary.Instance? model)
         {
             // the map kept before is dropped with its import (meshes, textures, materials)
+            string dropParked = _parkedAssetLevel;
             if (_parked != null) { _parked.DisposeSkirts(); Destroy(_parked.Root); }
-            if (_parkedAssetLevel.Length > 0 && _parkedAssetLevel != assetLevel && _parkedAssetLevel != _mapAssetLevel)
-                _library!.Unload("map", _parkedAssetLevel);
             if (_map != null) FarScenerySkirt.ApplyVisibility(_map.Skirts, false);
             _mapMirrorCull.Dispose();
             _parked = _map; _parkedLevel = MapLevel; _parkedAssetLevel = _mapAssetLevel;
             _parked?.Root.SetActive(false);
             _map = model; MapLevel = level; _mapAssetLevel = assetLevel;
+            // After the fields move, so a parked or shown import is not the one dropped. In-flight instantiates stay.
+            TryUnloadMap(dropParked);
             // lane B88: the map left draws its sky again (a parked map may come back); the new one's sky is found once
             foreach (var r in _sky) if (r != null) r.forceRenderingOff = false;
             _sky.Clear();
@@ -754,7 +831,7 @@ namespace FFXU.Runtime
             // lane B19: the map left gets its own textures back; the one shown plays its animations
             _mapAnimations?.Dispose();
             _mapAnimations = model != null ? TextureAnimations.Load(_library!, "map", assetLevel) : null;
-            _layers.Show(assetLevel, level);
+            _layers.Show(assetLevel, level, _parkedAssetLevel);
             IndexObjects();
             if (model != null) _mapMirrorCull.Sync(model, maybeBoneMirrored: false);
             string assetTag = assetLevel != level ? $" [assets {assetLevel}]" : "";
@@ -4114,8 +4191,19 @@ namespace FFXU.Runtime
                 return posed;
             }
         }
+        private void TryUnloadMap(string level)
+        {
+            if (level.Length == 0 || _library == null) return;
+            var held = _library.Held("map", level);
+            FinishAbandoned(level, held, held?.InstantiateGeneration ?? 0);
+        }
+
         private void OnDestroy()
         {
+            _mapLoadsLive = false;
+            _mapUnloadLater = "";
+            _loadingMap = null;
+            _loadingAsset = null;
             if (Instance == this)
             {
                 Rooms3D.WalkMeshFloor.Clear();

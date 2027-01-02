@@ -46,6 +46,11 @@ namespace FFXU.Runtime
         internal static int LayerQueue(int farFirstIndex, bool uiOverlay) => (uiOverlay ? 3900 : 2501) + farFirstIndex;
         private static readonly Regex LayerName = new(@"scene(\d+)layer(\d+)", RegexOptions.CultureInvariant);
         private string _wanted = "", _pending = "", _ready = "", _shown = "", _logicalLevel = "";
+        // The painted import kept beside the one shown: the 3D view's parked room, so a battle return does not
+        // re-read it. Anything older is unloaded. Empty when nothing is parked.
+        private string _parkedPainted = "";
+        private string _dropLater = "";
+        private int _dropGen;
         private Task<ClassicLibrary.Instance?>? _task;
         private ClassicLibrary.Instance? _readyModel, _model;
         /// <summary>One painted layer of the shown room, with what its renderer was last given (lane B214).</summary>
@@ -437,21 +442,108 @@ namespace FFXU.Runtime
             _sideFill?.Dispose(); _sideFill = null;
             _rebuilt?.Dispose(); _rebuilt = null; _hasRoomPainting = false;
         }
+        /// <summary>EditMode tests: records an unload instead of asking the library.</summary>
+        internal Func<string, bool>? UnloadPaintedForTest;
+        /// <summary>EditMode tests: "animations-disposed" then "unload:&lt;level&gt;", so restore is seen to run first.</summary>
+        internal Action<string>? TraceForTest;
+
+        /// <summary>
+        /// The painted import <paramref name="level"/> may be dropped: it is not the one shown, not the one parked,
+        /// and no instantiate of it is in flight (the same rule as a 3D map's abandoned instantiate).
+        /// </summary>
+        internal static bool MayUnloadPainted(
+            string level, string shown, string parked, string inFlightLevel, int instantiating,
+            int generationAtDrop, int generationNow)
+        {
+            if (level.Length == 0 || level == shown || level == parked) return false;
+            if (instantiating > 0 || generationNow != generationAtDrop) return false;
+            if (inFlightLevel.Length > 0 && level == inFlightLevel) return false;
+            return true;
+        }
+
+        /// <summary>EditMode tests: an instantiate of <paramref name="level"/> is still running.</summary>
+        internal void HoldInstantiateForTest(string level)
+        {
+            _pending = level;
+            _task = new TaskCompletionSource<ClassicLibrary.Instance?>().Task;
+        }
+
+        /// <summary>EditMode tests: the room already shown, with the animations leaving it must restore.</summary>
+        internal void SeedShownForTest(string level, TextureAnimations? animations)
+        {
+            _shown = level;
+            _animations = animations;
+        }
+
+        /// <summary>A deferred painted unload, once its instantiate has finished. Called every frame.</summary>
+        internal void RetryRelease()
+        {
+            if (_dropLater.Length == 0) return;
+            var level = _dropLater;
+            int gen = _dropGen;
+            _dropLater = "";
+            var held = _lib?.Held("map2d", level);
+            if (held != null && held.InstantiateGeneration != gen)
+            {
+                if (held.Instantiating > 0) { DeferPainted(level, held.InstantiateGeneration); return; }
+            }
+            ReleasePainted(level);
+        }
+
+        private void DeferPainted(string level, int generation)
+        {
+            _dropLater = level;
+            _dropGen = generation;
+        }
+
+        private void ReleasePainted(string level)
+        {
+            if (level.Length == 0 || level == _shown || level == _parkedPainted) return;
+            bool taskFlight = _task != null && _pending == level;
+            var held = _lib?.Held("map2d", level);
+            int generation = held?.InstantiateGeneration ?? 0;
+            int instantiating = taskFlight ? 1 : held?.Instantiating ?? 0;
+            if (!MayUnloadPainted(level, _shown, _parkedPainted, taskFlight ? level : "", instantiating, generation, generation))
+            {
+                if (!taskFlight && instantiating > 0) DeferPainted(level, generation);
+                return;
+            }
+            TraceForTest?.Invoke("unload:" + level);
+            if (!UnloadPainted(level)) DeferPainted(level, generation);
+            else if (_dropLater == level) _dropLater = "";
+        }
+
+        private bool UnloadPainted(string level)
+        {
+            if (UnloadPaintedForTest != null) return UnloadPaintedForTest(level);
+            if (_lib == null) return true;
+            return _lib.Unload("map2d", level);
+        }
+
         internal void Load(ClassicLibrary lib, Transform parent, string level, CancellationToken cancel)
         {
             _lib = lib;
+            RetryRelease();
             if (_wanted != level)
             {
+                string abandonedReady = _ready;
                 _wanted = level; _ready = "";
-                if (_readyModel != null && _readyModel != _model) UnityEngine.Object.Destroy(_readyModel.Root);
+                if (_readyModel != null && _readyModel != _model)
+                {
+                    UnityEngine.Object.Destroy(_readyModel.Root);
+                    if (abandonedReady != level) ReleasePainted(abandonedReady);
+                }
                 _readyModel = null;
             }
             if (_task?.IsCompleted == true)
             {
                 var result = _task.IsCompletedSuccessfully ? _task.Result : null;
-                if (_pending == level) { _readyModel = result; _ready = level; }
+                string pending = _pending;
+                bool adopt = _pending == level;
+                if (adopt) { _readyModel = result; _ready = level; }
                 else if (result != null) UnityEngine.Object.Destroy(result.Root);
                 _task = null;
+                if (!adopt) ReleasePainted(pending);
             }
             if (level == _ready || _task != null) return;
             if (!level.StartsWith("/map/", StringComparison.Ordinal) || lib.Failed("map2d", level)) { _ready = level; return; }
@@ -461,24 +553,35 @@ namespace FFXU.Runtime
             { _pending = level; _task = a.Instantiate(parent, cancel); }
             else _ready = level;
         }
-        internal void Show(string level, string? logicalLevel = null)
+        internal void Show(string level, string? logicalLevel = null, string? parkedAsset = null)
         {
             string logical = string.IsNullOrEmpty(logicalLevel) ? level : logicalLevel!;
+            string oldParked = _parkedPainted;
+            if (parkedAsset != null) _parkedPainted = parkedAsset;
+            // Not the room this call is about to show: its import is still the one coming on screen.
+            if (oldParked != _parkedPainted && oldParked != level) ReleasePainted(oldParked);
             if (level == _shown && (_readyModel == null || _readyModel == _model))
             {
                 _logicalLevel = logical;
+                RetryRelease();
                 return;
             }
             // task #67: a room left before its camera came still says how many of its frames had none
             if (_noCameraFrames > 0)
                 Debug.Log($"ffx: 2D layers: {_noCameraFrames} frames without a game camera at {_shown} (room left)");
+            bool leaving = level != _shown;
+            string previous = _shown;
             _rebuilt?.Dispose(); _rebuilt = null; _rebuiltOrdered = false; _hasRoomPainting = false;
             if (_model != null) UnityEngine.Object.Destroy(_model.Root);
-            // the materials are the import's and outlive the model: they get their own textures back
+            // the materials are the import's and outlive the model: they get their own textures back.
+            // Restore before any unload, so a parked import (and the live room) is not left on a frame texture.
             _animations?.Dispose(); _animations = null;
+            TraceForTest?.Invoke("animations-disposed");
             _shown = level; _logicalLevel = logical; _layers.Clear(); _meshes.Clear(); _map = -1; _noCameraFrames = 0; _overlaySaid = false;
             _hasLeftSidebar = false; _isFullScreenSingleOverlay = false;
             _model = level == _ready ? _readyModel : null;
+            if (leaving) ReleasePainted(previous);
+            RetryRelease();
             if (_model == null) { ClearSideFill(); return; }
             _model.Root.SetActive(true);
             foreach (var part in _model.Parts)

@@ -32,6 +32,7 @@ namespace FFXU.Runtime
         private readonly Dictionary<(string, string), Task<Asset?>> _assets = new();
         private readonly CancellationTokenSource _cancel = new();
         private readonly TextureFetcher _textures;
+        private bool _disposed;
         internal TextureFetcher TextureRequests => _textures;
         /// <summary>The textures this library reads as it loads a model (B8's loading screen lists them). Main thread.</summary>
         internal Setup.LoadLog Log { get; } = new();
@@ -47,6 +48,22 @@ namespace FFXU.Runtime
             _textures = new TextureFetcher(game);
             Open = game.ClassicOpen(gameDir, cacheDir);
         }
+
+        /// <summary>EditMode tests: a library that holds assets without opening the game archive.</summary>
+        internal static ClassicLibrary ForTest() => new(test: true);
+
+        private ClassicLibrary(bool test)
+        {
+            if (!test) throw new InvalidOperationException("test library");
+            _game = null!;
+            _textures = new TextureFetcher(null!);
+        }
+
+        /// <summary>EditMode tests: the library already holds <paramref name="asset"/> (a completed load).</summary>
+        internal void HoldForTest(string kind, string name, Asset asset) =>
+            _assets[(kind, name)] = Task.FromResult<Asset?>(asset);
+
+        internal bool Disposed => _disposed;
 
         /// <summary>
         /// Lane B246: steps every loaded model's hair job. A job an instance is waiting for goes first and has the
@@ -130,16 +147,20 @@ namespace FFXU.Runtime
         /// <summary>
         /// Drops a loaded map's import (its meshes, textures and materials) once no instance of it
         /// is shown or kept (gd-ffx frees a map's scene with its resources when it is dropped). The
-        /// characters' imports stay: their models are pooled across maps.
+        /// characters' imports stay: their models are pooled across maps. An instantiate still in
+        /// flight keeps the import: disposing it under that await faults the room that is about to show.
         /// </summary>
         internal bool Unload(string kind, string name)
         {
+            if (_disposed) return true;
             var key = (kind, name);
             if (!_assets.TryGetValue(key, out var task)) return true;
             if (!task.IsCompleted) return false;
+            var asset = task.IsCompletedSuccessfully ? task.Result : null;
+            if (asset is { Instantiating: > 0 }) return false;
             _assets.Remove(key);
             if (kind == "chr") GameStateView.UnregisterModelBounds(name);
-            if (task.IsCompletedSuccessfully) task.Result?.Dispose();
+            asset?.Dispose();
             return true;
         }
 
@@ -452,6 +473,19 @@ namespace FFXU.Runtime
                 (int Part, Mesh Mesh, int[] Slots, HashSet<int> Acquired, Looks.Hair.HairStrandSet? Strands)[]> _hairSurfaces = new();
             private readonly CancellationTokenSource _assetCancel = new();
             private bool _disposed;
+            // An abandoned instantiate must not dispose this import while another Instantiate is in the await,
+            // or after a newer one has started (its generation moved).
+            private int _instantiating, _instantiateGeneration;
+            internal int Instantiating => _instantiating;
+            internal int InstantiateGeneration => _instantiateGeneration;
+            internal bool Disposed => _disposed;
+
+            /// <summary>EditMode tests: an instantiate is in flight, as <see cref="Instantiate"/> counts one.</summary>
+            internal void NoteInstantiateForTest(int delta)
+            {
+                if (delta > 0) { _instantiateGeneration += delta; _instantiating += delta; }
+                else _instantiating = Math.Max(0, _instantiating + delta);
+            }
             // lane B231: bind-pose extent in actor-root space (after FlipXY Euler(0,0,180), unit root scale), computed once per chr asset
             private bool _boundsComputed, _hasLocalBounds;
             private Bounds _localBounds;
@@ -529,7 +563,25 @@ namespace FFXU.Runtime
                 bool waitHair = true,
                 bool prewarm = false)
             {
-                if (_import == null) return null;
+                if (_import == null || _disposed) return null;
+                _instantiateGeneration++;
+                _instantiating++;
+                try
+                {
+                    return await InstantiateBody(parent, cancel, drapeCloth, clothRetarget, waitHair, prewarm);
+                }
+                finally { _instantiating--; }
+            }
+
+            private async Task<Instance?> InstantiateBody(
+                Transform parent,
+                CancellationToken cancel,
+                bool drapeCloth,
+                ClothRetargetMap? clothRetarget,
+                bool waitHair,
+                bool prewarm)
+            {
+                if (_import == null || _disposed) return null;
                 var root = new GameObject(_kind + " " + _name);
                 root.SetActive(false);
                 root.transform.SetParent(parent, false);
@@ -600,7 +652,9 @@ namespace FFXU.Runtime
                 };
                 try
                 {
-                    if (await _import.InstantiateMainSceneAsync(inst, cancel))
+                    bool ok = await _import.InstantiateMainSceneAsync(inst, cancel);
+                    // Dispose may have dropped the import during the await. Do not touch it again.
+                    if (ok && !_disposed && !cancel.IsCancellationRequested)
                     {
                         if (_kind == "chr")
                         {
@@ -611,7 +665,7 @@ namespace FFXU.Runtime
                             }
                             result.HasLocalBounds = _hasLocalBounds;
                             result.LocalBounds = _localBounds;
-                            if (!_disposed && !cancel.IsCancellationRequested && _hasLocalBounds)
+                            if (_hasLocalBounds)
                                 GameStateView.RegisterModelBounds(_name, _localBounds);
                         }
                         if (_kind == "chr" && !LiveLook.ClassicOnly)
@@ -1460,6 +1514,7 @@ namespace FFXU.Runtime
 
             public void Dispose()
             {
+                if (_disposed) return;
                 _disposed = true;
                 _assetCancel.Cancel();
                 _assetCancel.Dispose();
@@ -1701,8 +1756,13 @@ namespace FFXU.Runtime
         }
         public void Dispose()
         {
+            if (_disposed) return;
+            _disposed = true;
             _cancel.Cancel();
-            foreach (var task in _assets.Values)
+            // Drop the dictionary before disposing so a late Unload cannot dispose the same import again.
+            var held = new List<Task<Asset?>>(_assets.Values);
+            _assets.Clear();
+            foreach (var task in held)
                 if (task.IsCompletedSuccessfully) task.Result?.Dispose();
             GameStateView.ClearModelBounds();
             _textures.Dispose();
