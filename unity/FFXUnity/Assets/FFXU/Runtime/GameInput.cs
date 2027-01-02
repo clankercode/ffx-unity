@@ -1152,12 +1152,12 @@ namespace FFXU.Runtime
                             _eventKeySawRelease[source] = false;
                         }
                         _blockedKeys[source] &= key.isPressed;
-                        // Held keys still reach the game. Only a press this frame cancels a click-to-move walk
-                        // (a Shift already down must not eat the click; a new WASD or arrow press still does).
-                        if (canSend && KeyCancelsWalk(_blockedKeys[source], key.wasPressedThisFrame, _eventKeySawPress[source]))
-                            anyRealKey = true;
                         if (canSend && key.isPressed && !_blockedKeys[source])
                         {
+                            // Held keys still reach the game. Only a press this frame cancels a click-to-move walk
+                            // (a Shift already down must not eat the click; a new WASD or arrow press still does).
+                            if (KeyCancelsWalk(_blockedKeys[source], key.wasPressedThisFrame, _eventKeySawPress[source]))
+                                anyRealKey = true;
                             int own = OwnModeKeys ? OwnModeAction(source) : -1;
                             int scan = own >= 0 ? own : ActionOf(UserSettings.Current, source, false);
                             if (scan is > 1 and < 256) down[scan] = true;

@@ -105,8 +105,8 @@ namespace FFXU.Runtime.Operations
             // is capped (a shared battle at ×1, a movie's cap), which is not that hold
             var pause = Ui.Instance?.Pause;
             double before = game.Speed;
-            bool hasPlayer = pause != null;
-            double baseSpeed = SpeedStepBase(before, game.RunningSpeed, hasPlayer ? pause!.PlayerSpeed(game) : before, hasPlayer);
+            double baseSpeed = SpeedStepBase(before, game.RunningSpeed,
+                pause != null ? pause.PlayerSpeed(game) : before, pause != null);
             int index = UserSettings.StepSpeed(baseSpeed, direction);
             double speed = UserSettings.Speeds[index];
             double setReturn = game.SetSpeed(speed);

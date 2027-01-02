@@ -1,5 +1,4 @@
 #nullable enable
-using UnityEngine.InputSystem;
 using UnityEngine.UIElements;
 
 namespace FFXU.Runtime.UI.Battle.Overdrive
@@ -58,7 +57,7 @@ namespace FFXU.Runtime.UI.Battle.Overdrive
 
         internal void Render(OverdriveWindow w) => Render(w, ReadClock());
 
-        /// <summary>The checks name the device. The game reads <see cref="Gamepad.current"/> itself.</summary>
+        /// <summary>The checks name the device. A screen reads the pad and the keys through the gate.</summary>
         internal void RenderForTest(OverdriveWindow w, in PromptClock clock) => Render(w, clock);
 
         /// <summary>What is current this frame: identities, and a press Render sees before <c>ButtonGlyphs.Observe</c>.</summary>
@@ -80,8 +79,10 @@ namespace FFXU.Runtime.UI.Battle.Overdrive
 
         private static PromptClock ReadClock()
         {
-            var pad = Gamepad.current;
-            var keys = Keyboard.current;
+            // UBC-8: identities still move when a pad or the keyboard becomes current, so prompts rebuild mid-window.
+            // The gate (not the devices themselves) is what a screen may read.
+            var pad = FfxuKeys.ScreenPad();
+            var keys = FfxuKeys.ScreenKeyboard();
             return new PromptClock(pad?.deviceId ?? -1, keys?.deviceId ?? -1,
                 pad != null && GameInput.PressedPad(pad) != 0,
                 keys != null && keys.anyKey.wasPressedThisFrame,
