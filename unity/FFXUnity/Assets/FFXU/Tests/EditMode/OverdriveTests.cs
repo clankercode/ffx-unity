@@ -1322,5 +1322,42 @@ namespace FFXU.Tests
                 view.Dispose();
             }
         }
+
+        [Test]
+        public void BushidoPromptsFollowAPadConnectedMidWindow()
+        {
+            var bytes = Bushido(state: 4, done: 0);
+            BitConverter.GetBytes((ushort)0x0020).CopyTo(bytes, 48); // circle, then the three that Bushido wrote
+            var w = new OverdriveWindow();
+            Assert.IsTrue(w.Parse(bytes, OverdriveWindow.Bytes));
+            var view = new BushidoView(new VisualElement(), classic: false);
+            int version = FFXU.Runtime.UI.Text.ButtonGlyphs.Version;
+            var keyboard = new BushidoView.PromptClock(-1, 3, padPressed: false, keyPressed: false, playStation: false,
+                FFXU.Runtime.UI.Text.PromptDevice.Keyboard);
+            view.RenderForTest(w, keyboard);
+            string key = FFXU.Runtime.UI.Text.ButtonGlyphs.Label(FFXU.Runtime.UI.Text.GameButton.Circle, FFXU.Runtime.UI.Text.PromptDevice.Keyboard);
+            Assert.AreEqual(key, view.KeyText(0));
+
+            // a pad connected after the window opened: Version does not move, the prompts must
+            var pad = new BushidoView.PromptClock(9, 3, false, false, playStation: false, FFXU.Runtime.UI.Text.PromptDevice.Keyboard);
+            view.RenderForTest(w, pad);
+            Assert.AreEqual(version, FFXU.Runtime.UI.Text.ButtonGlyphs.Version, "connecting a pad does not bump Version");
+            Assert.AreEqual(FFXU.Runtime.UI.Text.ButtonGlyphs.Label(FFXU.Runtime.UI.Text.GameButton.Circle, FFXU.Runtime.UI.Text.PromptDevice.Xbox), view.KeyText(0));
+
+            view.RenderForTest(w, pad);
+            Assert.AreEqual(FFXU.Runtime.UI.Text.ButtonGlyphs.Label(FFXU.Runtime.UI.Text.GameButton.Circle, FFXU.Runtime.UI.Text.PromptDevice.Xbox), view.KeyText(0),
+                "a steady frame does not rebuild");
+
+            // back to the keyboard on a press this frame, still before Observe would bump Version
+            var back = new BushidoView.PromptClock(9, 3, false, keyPressed: true, false, FFXU.Runtime.UI.Text.PromptDevice.Xbox);
+            view.RenderForTest(w, back);
+            Assert.AreEqual(key, view.KeyText(0));
+            Assert.AreEqual(version, FFXU.Runtime.UI.Text.ButtonGlyphs.Version);
+
+            var station = new BushidoView.PromptClock(4, 3, padPressed: true, keyPressed: false, playStation: true,
+                FFXU.Runtime.UI.Text.PromptDevice.Keyboard);
+            view.RenderForTest(w, station);
+            Assert.AreEqual(FFXU.Runtime.UI.Text.ButtonGlyphs.Label(FFXU.Runtime.UI.Text.GameButton.Circle, FFXU.Runtime.UI.Text.PromptDevice.PlayStation), view.KeyText(0));
+        }
     }
 }

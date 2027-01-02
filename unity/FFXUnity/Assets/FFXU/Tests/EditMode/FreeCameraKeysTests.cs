@@ -797,4 +797,121 @@ namespace FFXU.Tests
             Assert.That(GameInput.Gates(focused: true, captured: false, pcCaptured: false, holdAll: true, ffxuInput: false).Player, Is.False);
         }
     }
+
+    /// <summary>UBC-1 and UBC-3: a refused pause is said, and an Overdrive window gets the battle's keys back.</summary>
+    public sealed class CameraModesOverdriveTests
+    {
+        private sealed class WiringHost : IFreeCamPauseHost
+        {
+            public readonly PauseHolds Holds = new PauseHolds();
+            public bool Refuse;
+            public bool HoldAll { get; set; }
+            public int Blocks;
+            public void BlockHeldInput() => Blocks++;
+
+            public bool HoldPause(object owner, bool on, out bool refused)
+            {
+                bool changed = Holds.Set(owner, on, out bool flip);
+                refused = flip && Refuse;
+                if (on && refused) Holds.Set(owner, false, out _);
+                return changed;
+            }
+        }
+
+        private static (CameraModes Modes, WiringHost Host) Wired()
+        {
+            var modes = FrameCall.Bare<CameraModes>();
+            var host = new WiringHost();
+            FrameCall.Set(modes, "_pause", new FreeCamPause());
+            FrameCall.Set(modes, "_room", new RoomColliders());
+            FrameCall.Set(modes, "_host", host);
+            FrameCall.Set(modes, "_hidden", new System.Collections.Generic.List<UnityEngine.Renderer>());
+            FrameCall.Set(modes, "_scan", new System.Collections.Generic.List<UnityEngine.Renderer>());
+            FrameCall.Set(modes, "<Suspended>k__BackingField", "");
+            return (modes, host);
+        }
+
+        private static FFXU.Api.Snapshot Battle()
+        {
+            var s = new FFXU.Api.Snapshot();
+            s.World.Battle = true;
+            return s;
+        }
+
+        [Test]
+        public void ARefusedPauseIsShownNotOnlyLogged()
+        {
+            CameraNotice.ResetForTest();
+            try
+            {
+                Assert.That(CameraModes.PauseRefusalNotice("Not during a shared multiplayer battle."),
+                    Is.EqualTo("Not during a shared multiplayer battle."));
+                Assert.That(CameraModes.PauseRefusalNotice(null), Is.EqualTo("The game would not pause."));
+                Assert.That(CameraModes.PauseRefusalNotice(""), Is.EqualTo("The game would not pause."));
+                CameraModes.NotePauseRefusal(false, "Not during a shared multiplayer battle.");
+                Assert.That(CameraNotice.Shown, Is.EqualTo(""), "a pause the game took shows nothing");
+                CameraModes.NotePauseRefusal(true, "Not during a shared multiplayer battle.");
+                Assert.That(CameraNotice.Shown, Is.EqualTo("Not during a shared multiplayer battle."));
+
+                var (modes, host) = Wired();
+                UserSettings.Current.BattleCameras = true;
+                CameraModes.ForcedBattleFree = true;
+                modes.StepBattleFreeForTest(host, Battle(), fPressed: true);
+                host.Refuse = true;
+                modes.PressPauseForTest(host);
+                Assert.That(modes.HoldsPause, Is.False, "a refused pause is not held");
+                Assert.That(CameraNotice.Shown, Is.EqualTo("The game would not pause."));
+            }
+            finally
+            {
+                CameraModes.ForcedBattleFree = null;
+                UserSettings.Current.BattleCameras = false;
+                CameraNotice.ResetForTest();
+                GameInput.ClearPauseKeyWithholdForTest();
+            }
+        }
+
+        [Test]
+        public void AnOverdriveWindowGetsTheKeysBackAndClosingItRestoresThem()
+        {
+            Assert.That(CameraModes.OverdriveTakesKeys(windowOpen: true, showing: false), Is.True);
+            Assert.That(CameraModes.OverdriveTakesKeys(false, true), Is.True);
+            Assert.That(CameraModes.OverdriveTakesKeys(false, false), Is.False);
+            Assert.That(CameraModes.EffectiveBattleControl(control: true, overdriveOpen: true), Is.False);
+            Assert.That(CameraModes.EffectiveBattleControl(true, false), Is.True);
+            Assert.That(CameraModes.EffectiveBattleControl(false, false), Is.False);
+
+            CameraNotice.ResetForTest();
+            var (modes, host) = Wired();
+            UserSettings.Current.BattleCameras = true;
+            CameraModes.ForcedBattleFree = true;
+            try
+            {
+                modes.StepBattleFreeForTest(host, Battle(), fPressed: true);
+                Assert.That(modes.BattleFree && modes.BattleControl && host.HoldAll, Is.True, "F: the camera holds the keys");
+                int blocks = host.Blocks;
+                modes.ApplyOverdriveYieldForTest(true);
+                Assert.That(host.HoldAll, Is.False, "the window has the keys");
+                Assert.That(modes.BattleControl, Is.True, "the player's choice is kept");
+                Assert.That(host.Blocks, Is.EqualTo(blocks + 1), "a key still held for the camera stays until let go");
+                Assert.That(CameraNotice.Shown, Is.EqualTo("Overdrive has the keys; the free camera waits."));
+
+                modes.ApplyOverdriveYieldForTest(true);
+                Assert.That(host.Blocks, Is.EqualTo(blocks + 1), "a window that stays open does not block again");
+                Assert.That(host.HoldAll, Is.False);
+
+                modes.ApplyOverdriveYieldForTest(false);
+                Assert.That(host.HoldAll, Is.True, "the camera has the keys again");
+                Assert.That(modes.BattleControl, Is.True);
+                Assert.That(host.Blocks, Is.EqualTo(blocks + 2), "a key still held for the window stays until let go");
+            }
+            finally
+            {
+                CameraModes.ForcedBattleFree = null;
+                UserSettings.Current.BattleCameras = false;
+                CameraNotice.ResetForTest();
+                GameInput.ClearPauseKeyWithholdForTest();
+            }
+        }
+    }
 }
