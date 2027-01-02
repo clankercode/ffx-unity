@@ -84,6 +84,13 @@ namespace FFXU.Runtime.UI.PartyPicker
             if (s.Mode == PickerMode.Target && (!s.Single || !s.InputReady)) return false;
             if (_lastWasCommit && now - _commitAt < CommitHoldSeconds) return false;
             var goal = s.Mode == PickerMode.Page ? Goal.Switch : Goal.Pick;
+            // A click on the card the cursor is already on confirms (the shop's rule). A repeat click while the
+            // walk to that card is still going keeps the walk, so it is not reset.
+            if (s.Cursor == row && goal == Goal.Pick)
+            {
+                Start(Goal.Pick, row, s, now);
+                return true;
+            }
             if (_goal == goal && _target == row && _mode == s.Mode) return true;
             Start(goal, row, s, now);
             return true;

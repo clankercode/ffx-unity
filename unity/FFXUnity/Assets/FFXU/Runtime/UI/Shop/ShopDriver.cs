@@ -400,7 +400,12 @@ namespace FFXU.Runtime.UI.Shop
                         if (s.DialogCursor != 0) return ScanUp;
                         return ScanConfirm;
                     }
-                    if (s.Page == ShopPage.Notice || s.Page != ShopPage.SellList)
+                    // The game's "sold" notice sits between SellConfirm and the sell list. Dismiss it (the same
+                    // Confirm AnswerDialog uses for a notice) and keep the batch; clearing here sold one piece and
+                    // stopped. Any other page is the shop having left the sell list.
+                    if (s.Page == ShopPage.Notice)
+                        return ScanConfirm;
+                    if (s.Page != ShopPage.SellList)
                     {
                         Clear();
                         return 0;

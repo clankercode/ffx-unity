@@ -210,6 +210,25 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void AClickOnTheAlreadySelectedCardConfirms()
+        {
+            var d = new PartyPickerDriver();
+            var s = State(Record(PickerMode.Select, 1, new byte[] { 0, 1, 2, 3 }, 4, 1, update: 100));
+            Assert.That(d.Click(1, s, 0), Is.True);
+            Assert.That(d.NextScan(s, true, false, false, 0), Is.EqualTo(PartyPickerDriver.ScanConfirm),
+                "a click on the card the cursor is already on confirms");
+
+            // The walk has arrived and the confirming scan has not been taken. A second click must still confirm.
+            var walking = new PartyPickerDriver();
+            var w = State(Record(PickerMode.Select, 1, new byte[] { 0, 1, 2, 3 }, 4, 0, update: 200));
+            Assert.That(walking.Click(1, w, 1.0), Is.True);
+            Assert.That(walking.NextScan(w, true, false, false, 1.0), Is.EqualTo(PartyPickerDriver.ScanDown));
+            w = State(Record(PickerMode.Select, 1, new byte[] { 0, 1, 2, 3 }, 4, 1, update: 210));
+            Assert.That(walking.Click(1, w, 1.2), Is.True);
+            Assert.That(walking.NextScan(w, true, false, false, 1.2), Is.EqualTo(PartyPickerDriver.ScanConfirm));
+        }
+
+        [Test]
         public void ClicksOnRefusedMembersAndHoverSendNothing()
         {
             var d = new PartyPickerDriver();

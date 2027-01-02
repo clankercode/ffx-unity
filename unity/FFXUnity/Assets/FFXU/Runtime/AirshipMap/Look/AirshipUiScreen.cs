@@ -357,10 +357,18 @@ namespace FFXU.Runtime.AirshipMapLooks
 
         /// <summary>The list row under <paramref name="p"/> (panel units), using the logical scroll position
         /// (<see cref="AirshipUiCursor.Top"/>) so a wheel scroll immediately targets the row scrolling under the
-        /// pointer and a small mouse move never snaps back while the scroll eases.</summary>
-        private int ListRowAt(Vector2 p)
+        /// pointer and a small mouse move never snaps back while the scroll eases. A click uses the drawn scroll
+        /// (<see cref="ListRowAtDrawn"/>): the names are still easing for 0.22 s, and the row under the pointer is
+        /// the one on screen, not the one the list is scrolling toward.</summary>
+        private int ListRowAt(Vector2 p) => ListRowAt(p, Cursor.Top * _rowH);
+
+        /// <summary>The list row drawn under <paramref name="p"/>, from the eased scroll rather than <see cref="AirshipUiCursor.Top"/>.</summary>
+        private int ListRowAtDrawn(Vector2 p) => ListRowAt(p, _scrollY.Value(Now));
+
+        private int ListRowAt(Vector2 p, float scrollY)
         {
-            int row = Mathf.FloorToInt((p.y - _listRect.y + Cursor.Top * _rowH) / _rowH);
+            if (_rowH <= 0f) return -1;
+            int row = Mathf.FloorToInt((p.y - _listRect.y + scrollY) / _rowH);
             return (uint)row < (uint)Rows.Length ? row : -1;
         }
 
@@ -467,7 +475,7 @@ namespace FFXU.Runtime.AirshipMapLooks
             if (Locked) return;
             if (OverChip(p)) { SwitchKey(); return; }
             if (_hop != null && OverMap(p)) _hop.PointOverMap(true, false);
-            int row = RowAt(p);
+            int row = RowAt(p, drawnList: true);
             if (row >= 0 && row != Cursor.Chosen)
             {
                 // a place chosen on the map stays where it was clicked while the view swings in on it
@@ -606,10 +614,13 @@ namespace FFXU.Runtime.AirshipMapLooks
         internal bool OverMap(Vector2 p) => OnScreen(p, PanelSize, 0f) && !_listRect.Contains(p) && !UnderCover(p, 0f);
 
         /// <summary>The row under <paramref name="p"/> (panel units): a list row, a recent row, or any destination's
-        /// mark (its ring/diamond or visible name plate) on the map; -1 for none.</summary>
-        internal int RowAt(Vector2 p)
+        /// mark (its ring/diamond or visible name plate) on the map; -1 for none. Hover and the wheel use the logical
+        /// list scroll; <see cref="Click"/> hit-tests the list against the drawn scroll.</summary>
+        internal int RowAt(Vector2 p) => RowAt(p, drawnList: false);
+
+        private int RowAt(Vector2 p, bool drawnList)
         {
-            if (_listRect.Contains(p)) return ListRowAt(p);
+            if (_listRect.Contains(p)) return drawnList ? ListRowAtDrawn(p) : ListRowAt(p);
             int recent = RecentAt(p, out bool inRecent);
             if (inRecent) return recent;
             int mark = MapMarkAt(p);
