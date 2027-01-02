@@ -53,6 +53,8 @@ namespace FFXU.Runtime.UI.Formation
         internal static Action<long>? PumpCost;
 
         internal bool Open => _open;
+        /// <summary>A left press inside the open formation layer, including the margin, is this screen's.</summary>
+        internal bool ClaimsPress(Vector2 screenPos) => GameInput.ClaimsOverlayPress(_open, _layer, screenPos);
         internal FormationState State => _state;
         internal FormationModel Model => _model;
         internal FormationDriver Driver => _driver;
@@ -63,7 +65,7 @@ namespace FFXU.Runtime.UI.Formation
         internal FormationView(VisualElement root)
         {
             var safe = Ui.Safe(root);
-            _layer = new VisualElement { name = "formation-layer", pickingMode = PickingMode.Ignore };
+            _layer = new VisualElement { name = "formation-layer", pickingMode = PickingMode.Position };
             _layer.AddToClassList("formation-layer");
             var sheet = Resources.Load<StyleSheet>("ffxu-formation");
             if (sheet != null) _layer.styleSheets.Add(sheet);

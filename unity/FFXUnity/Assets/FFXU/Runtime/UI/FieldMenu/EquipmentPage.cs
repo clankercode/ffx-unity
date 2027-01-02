@@ -30,6 +30,8 @@ namespace FFXU.Runtime.UI.FieldMenu
         public int Bit => 4;
         public string Title => "Equipment";
         public bool Open => _open;
+        /// <summary>A left press inside the open equipment layer, including the margin, is this page's.</summary>
+        internal bool ClaimsPress(Vector2 screenPos) => GameInput.ClaimsOverlayPress(_open, _layer, screenPos);
         public MenuList? Rows => null;
         /// <summary>Lane B150: Equipment draws its own member strip (L1/R1), so it embeds none of the picker's.</summary>
         public VisualElement? StripHost => null;
@@ -118,7 +120,7 @@ namespace FFXU.Runtime.UI.FieldMenu
 
         internal EquipmentPage(VisualElement safe, Ui? ui)
         {
-            _layer = new VisualElement { name = "equipment-layer", pickingMode = PickingMode.Ignore };
+            _layer = new VisualElement { name = "equipment-layer", pickingMode = PickingMode.Position };
             _layer.AddToClassList("equip-layer");
             var sheet = Resources.Load<StyleSheet>("ffxu-equipment");
             if (sheet != null) _layer.styleSheets.Add(sheet);

@@ -96,6 +96,13 @@ namespace FFXU.Runtime.UI.Shop
         private GameHost? _capturedHost;
 
         internal bool Open => _open;
+        private static ShopView _claimOwner;
+        /// <summary>A left press inside the open shop layer, including the margin around the panel, is the shop's.</summary>
+        internal static bool ClaimsPress(Vector2 screenPos)
+        {
+            var me = _claimOwner;
+            return me != null && GameInput.ClaimsOverlayPress(me._open, me._layer, screenPos);
+        }
         internal ShopState State => _state;
         internal ShopModel Model => _model;
         internal ShopDriver Driver => _driver;
@@ -129,7 +136,8 @@ namespace FFXU.Runtime.UI.Shop
         internal ShopView(VisualElement root, Ui? ui)
         {
             var safe = Ui.Safe(root);
-            _layer = new VisualElement { name = "shop-layer", pickingMode = PickingMode.Ignore };
+            _layer = new VisualElement { name = "shop-layer", pickingMode = PickingMode.Position };
+            _claimOwner = this;
             _layer.AddToClassList("shop-layer");
             var sheet = Resources.Load<StyleSheet>("ffxu-shop");
             if (sheet != null) _layer.styleSheets.Add(sheet);

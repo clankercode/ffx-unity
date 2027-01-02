@@ -1413,6 +1413,111 @@ namespace FFXU.Runtime.UI.SphereGrid
         }
 
         /// <summary>
+        /// Whether sphere <paramref name="itemId"/> can land on <paramref name="node"/> for <paramref name="chr"/>:
+        /// the sphere's kind against the node's kind and activation, the question the game asks before it accepts a
+        /// confirm. A reachable cursor node is not enough (a lock for a power sphere, a node already activated).
+        /// <paramref name="why"/> is a short toast when it cannot.
+        /// </summary>
+        internal static bool SphereCanLand(SphereGridBoard board, int chr, int itemId, int node, out string why)
+        {
+            why = "";
+            if (board == null || node < 0 || node >= board.NodeCount || !board.Nodes[node].Valid)
+            {
+                why = "Node is not a valid target";
+                return false;
+            }
+            if (!board.TryFindSphere(itemId, out int sphereIndex) || board.Spheres[sphereIndex].Count <= 0)
+            {
+                why = "Sphere is not held";
+                return false;
+            }
+            if (!board.TryGetExactKind(board.Nodes[node].Kind, out BoardKind info))
+            {
+                why = "Unknown node";
+                return false;
+            }
+
+            BoardSphere sp = board.Spheres[sphereIndex];
+            bool activated = chr >= 0 && chr < SphereGridBoard.MaxCharacters && board.Nodes[node].IsActivatedBy(chr);
+
+            if (sp.IsKeySphere)
+            {
+                if (!info.IsLock)
+                {
+                    why = "Key sphere only opens a lock";
+                    return false;
+                }
+                if (info.LockLevel != sp.Special)
+                {
+                    why = info.LockLevel >= 1 && info.LockLevel <= 4
+                        ? string.Format(CultureInfo.InvariantCulture, "Needs a Lv.{0} Key", info.LockLevel)
+                        : "Unknown lock";
+                    return false;
+                }
+                return true;
+            }
+
+            if (sp.IsEmptyNodeFillSphere)
+            {
+                if (!info.IsEmpty || info.Glyph != 0x01)
+                {
+                    why = "That sphere only fills an empty node";
+                    return false;
+                }
+                return true;
+            }
+
+            // Clear (sphere.bin special 23): removes a node this character has already activated.
+            if (sp.Behaviour == 2 && sp.Special == 23)
+            {
+                if (!activated)
+                {
+                    why = "Nothing to clear here";
+                    return false;
+                }
+                return true;
+            }
+
+            // Return / Friend / Teleport / Warp: a move, not a kind match. Any node the cursor can rest on is legal.
+            if (sp.Behaviour == 2 && sp.Special >= 12 && sp.Special <= 15)
+                return true;
+
+            if (sp.Behaviour == 1 || sp.IsOrdinaryActivator)
+            {
+                if (info.IsLock)
+                {
+                    why = "This sphere cannot open a lock";
+                    return false;
+                }
+                if (info.IsEmpty)
+                {
+                    why = "This sphere cannot fill an empty node";
+                    return false;
+                }
+                if (activated)
+                {
+                    why = "Already activated";
+                    return false;
+                }
+                // Ordinary activators must match the node's stat or ability bits. Other behaviour-1 spheres (Master,
+                // Skill, attribute) refuse a recorded mask that does not overlap; an empty mask is not a known rule.
+                if (sp.IsOrdinaryActivator && (sp.Activates & info.Bits) == 0)
+                {
+                    why = "Sphere does not match this node";
+                    return false;
+                }
+                if (!sp.IsOrdinaryActivator && sp.Activates != 0 && (sp.Activates & info.Bits) == 0)
+                {
+                    why = "Sphere does not match this node";
+                    return false;
+                }
+                return true;
+            }
+
+            return true;
+        }
+
+        /// <summary>
         /// Evaluates whether <paramref name="chr"/> can remove a Level Lock at <paramref name="targetNode"/> right
         /// now using a held Key Sphere (<see cref="BoardSphere.Special"/> == lock level 1..4), or returns the exact
         /// reason why not (not adjacent, missing Key Sphere, unknown lock, or character not joined).

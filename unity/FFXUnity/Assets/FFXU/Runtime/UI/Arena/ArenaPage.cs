@@ -34,6 +34,8 @@ namespace FFXU.Runtime.UI.Arena
         public int Bit => ArenaState.MenuBit;
         public string Title => "Monster Arena";
         public bool Open => _open;
+        /// <summary>A left press inside the open arena layer, including the margin, is this page's.</summary>
+        internal bool ClaimsPress(Vector2 screenPos) => GameInput.ClaimsOverlayPress(_open, _layer, screenPos);
         public MenuList? Rows => null;
         public VisualElement? StripHost => null;
         public bool HasOwnBackButton => true;
@@ -103,7 +105,7 @@ namespace FFXU.Runtime.UI.Arena
         internal ArenaPage(VisualElement safe, Ui? ui)
         {
             _ = ui;
-            _layer = new VisualElement { name = "arena-layer", pickingMode = PickingMode.Ignore };
+            _layer = new VisualElement { name = "arena-layer", pickingMode = PickingMode.Position };
             _layer.AddToClassList("arena-layer");
             var sheet = Resources.Load<StyleSheet>("ffxu-arena");
             if (sheet != null) _layer.styleSheets.Add(sheet);

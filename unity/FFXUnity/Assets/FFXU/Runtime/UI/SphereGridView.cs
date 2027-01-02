@@ -157,6 +157,9 @@ namespace FFXU.Runtime.UI
         private bool _beforeFillFree;
         internal AutoFillPlan? AutoPreview => _fillPlan;
         private bool PreviewingFill => _fillJob != null || _fillPlan != null;
+        /// <summary>The open grid whose Auto-fill preview a left press must not confirm on the game's move-target screen.</summary>
+        private static SphereGridView _previewMouseOwner;
+        private int _fillDismissFrame = -1;
         private bool CanPlanFill => _open && !_driver.Active && _board.IsJoined(_board.CurrentChr)
             && (_mode == SphereGridMode.Browse || _mode == SphereGridMode.ChooseMoveTarget);
         private readonly Button _btnActivate;
@@ -1237,11 +1240,17 @@ namespace FFXU.Runtime.UI
             }
             if (PreviewingFill)
             {
-                if (GameInput.ConfirmPressedThisFrame())
+                // A click that only dismisses the preview is not "Start Auto-fill", even if confirm arrived with it.
+                bool dismissing = DismissingPreviewClick() || _fillDismissFrame == Time.frameCount;
+                if (dismissing)
+                    GameInput.WithholdLeftMouse();
+                if (ConfirmStartsAutoFill(true, GameInput.ConfirmPressedThisFrame(), dismissing))
                 {
                     GameInput.WithholdConfirmPress();
                     ConfirmAutoFill();
                 }
+                else if (GameInput.ConfirmPressedThisFrame())
+                    GameInput.WithholdConfirmPress();
                 return;
             }
             if (ReadLetterKeys()) return;
@@ -2975,7 +2984,16 @@ namespace FFXU.Runtime.UI
 
             if (!wasDrag && evt.button == 0)
             {
-                CloseAutoFill();
+                if (PreviewingFill)
+                {
+                    // Dismiss only. Do not select the node under the cursor, and do not let this press confirm the
+                    // game's move-target screen (that Yes spends the move, then a sweep spends the spheres).
+                    _fillDismissFrame = Time.frameCount;
+                    GameInput.WithholdLeftMouse();
+                    CloseAutoFill();
+                    evt.StopPropagation();
+                    return;
+                }
                 int hit = HitTestNode(evt.localPosition);
                 if (hit >= 0)
                 {
@@ -2986,7 +3004,10 @@ namespace FFXU.Runtime.UI
                         if (_board.Nodes[hit].Selectable)
                         {
                             int chr = _board.CurrentChr < SphereGridBoard.MaxCharacters ? _board.CurrentChr : 0;
-                            if (_driver.StartUseSphere(chr, _board.SelectedSphereItem, hit))
+                            if (!SphereGridPlanner.SphereCanLand(_board, chr, _board.SelectedSphereItem, hit, out string why))
+                                ShowToast(string.IsNullOrEmpty(why) ? "Sphere cannot be used here" : why,
+                                    Time.realtimeSinceStartupAsDouble);
+                            else if (_driver.StartUseSphere(chr, _board.SelectedSphereItem, hit))
                                 ShowToast("Using sphere...", Time.realtimeSinceStartupAsDouble);
                         }
                         else
@@ -3267,6 +3288,7 @@ namespace FFXU.Runtime.UI
         internal void PreviewAutoFill()
         {
             if (!CanPlanFill || PreviewingFill) return;
+            _previewMouseOwner = this;
             var snapshot = SphereGridPlanner.CopyBoard(_board);
             int chr = _fillChr = snapshot.CurrentChr;
             _fillMode = _mode;
@@ -3366,9 +3388,30 @@ namespace FFXU.Runtime.UI
             }
         }
 
+        /// <summary>
+        /// A left press while an Auto-fill preview is up is the preview's dismiss, not the game's confirm on the
+        /// move-target screen. <see cref="GameInput.MousePoll"/> asks this before it forwards button 0.
+        /// </summary>
+        internal static bool ClaimsPreviewPress()
+        {
+            var me = _previewMouseOwner;
+            return me != null && me._open && me.PreviewingFill;
+        }
+
+        /// <summary>Confirm starts Auto-fill only while the preview is up and this frame is not dismissing it.</summary>
+        internal static bool ConfirmStartsAutoFill(bool previewing, bool confirmPressed, bool dismissing) =>
+            previewing && confirmPressed && !dismissing;
+
+        private static bool DismissingPreviewClick()
+        {
+            var mouse = Mouse.current;
+            return mouse != null && (mouse.leftButton.wasPressedThisFrame || mouse.leftButton.wasReleasedThisFrame);
+        }
+
         private void CloseAutoFill()
         {
             if (!PreviewingFill) return;
+            if (ReferenceEquals(_previewMouseOwner, this)) _previewMouseOwner = null;
             _fillPlan = null; _fillJob = null;
             _targetCenter = _beforeFillCenter; _targetScale = _beforeFillScale; _freePan = _beforeFillFree;
             Ui.Show(_fillBox, false);

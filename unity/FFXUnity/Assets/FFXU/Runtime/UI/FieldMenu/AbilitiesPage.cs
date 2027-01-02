@@ -95,6 +95,8 @@ namespace FFXU.Runtime.UI.FieldMenu
         public int Bit => 2;
         public string Title => "Abilities";
         public bool Open => _visible;
+        /// <summary>A left press inside the open abilities layer, including the margin, is this page's.</summary>
+        internal bool ClaimsPress(Vector2 screenPos) => GameInput.ClaimsOverlayPress(_visible, _layer, screenPos);
         public MenuList? Rows => null;
         /// <summary>Lane B150's member strip goes atop the panel (a click switches member with the game's L1/R1).</summary>
         public VisualElement? StripHost => _stripHost;
@@ -153,7 +155,7 @@ namespace FFXU.Runtime.UI.FieldMenu
         internal AbilitiesPage(VisualElement safe, Ui? ui)
         {
             _ui = ui;
-            _layer = new VisualElement { name = "abilities-layer", pickingMode = PickingMode.Ignore };
+            _layer = new VisualElement { name = "abilities-layer", pickingMode = PickingMode.Position };
             _layer.AddToClassList("abilities-layer");
             var sheet = Resources.Load<StyleSheet>("ffxu-abilities");
             if (sheet != null) _layer.styleSheets.Add(sheet);

@@ -1110,14 +1110,24 @@ namespace FFXU.Runtime.UI.SphereGrid
 
         private StepDecision StepMove(SphereGridBoard board, SphereGridPanel? panel, SphereGridMode mode, double now)
         {
+            // A yes/no or item pick the leaked preview click opened is not this move. Answer it No (or back out) before
+            // any init, so a later tick cannot treat that dialog as the move we asked for.
+            if (_moveAbortReason != null)
+                return RecoverMoveAbort(mode, panel);
+
             if (!_moveInitialized)
             {
                 if (!board.IsJoined(_moveChr))
                     return StepDecision.Fail("Character has not joined");
                 if (_moveTarget < 0 || _moveTarget >= board.NodeCount || !board.Nodes[_moveTarget].Valid)
                     return StepDecision.Fail("Target node does not exist");
-                if (mode == SphereGridMode.ConfirmMove)
-                    return StepDecision.Fail("A move confirmation is already pending");
+                if (mode == SphereGridMode.ConfirmMove || mode == SphereGridMode.ItemTarget)
+                {
+                    _moveAbortReason = mode == SphereGridMode.ConfirmMove
+                        ? "A move confirmation is already pending"
+                        : "Unexpected item target";
+                    return RecoverMoveAbort(mode, panel);
+                }
                 if (board.Characters[_moveChr].Node == _moveTarget)
                     return StepDecision.Done("Already at target");
 
@@ -1132,9 +1142,6 @@ namespace FFXU.Runtime.UI.SphereGrid
                 _moveInitialized = true;
             }
 
-            if (_moveAbortReason != null)
-                return RecoverMoveAbort(mode, panel);
-
             if (mode == SphereGridMode.Moving || mode == SphereGridMode.Activating
                 || mode == SphereGridMode.ChangingNode || mode == SphereGridMode.Warping)
                 return StepDecision.Wait();
@@ -1148,6 +1155,13 @@ namespace FFXU.Runtime.UI.SphereGrid
 
             if (mode == SphereGridMode.ConfirmMove)
             {
+                // The dialog is ours only after we confirmed the move target. One already up (the preview dismiss
+                // click) is answered No, never Yes, and never with the Cancel that the game reads as Yes.
+                if (!_moveWalkConfirmed)
+                {
+                    _moveAbortReason = "A move confirmation is already pending";
+                    return RecoverMoveAbort(mode, panel);
+                }
                 if (panel == null || !panel.Open || panel.Panel != SphereGridPanel.ConfirmPanel)
                     return StepDecision.Wait();
                 int wantRow = _moveConfirm ? 0 : 1;
@@ -1254,6 +1268,12 @@ namespace FFXU.Runtime.UI.SphereGrid
                 return StepDecision.Tap(ScanConfirm);
             }
 
+            if (mode == SphereGridMode.ItemTarget)
+            {
+                _moveAbortReason = "Unexpected item target";
+                return RecoverMoveAbort(mode, panel);
+            }
+
             return StepBackToBrowse(mode, panel);
         }
 
@@ -1274,7 +1294,8 @@ namespace FFXU.Runtime.UI.SphereGrid
                 if (panel.Cursor != 1) return BackOutTap(panel.Cursor < 1 ? ScanDown : ScanUp, reason, mode);
                 return BackOutTap(ScanConfirm, reason, mode);
             }
-            if (mode == SphereGridMode.ChooseMoveTarget || mode == SphereGridMode.CommandPanel)
+            if (mode == SphereGridMode.ChooseMoveTarget || mode == SphereGridMode.CommandPanel
+                || mode == SphereGridMode.ItemTarget)
                 return BackOutTap(ScanCancel, reason, mode);
             if (mode == SphereGridMode.Homing || mode == SphereGridMode.SelectHoming)
                 return StepDecision.Wait();
@@ -1290,7 +1311,10 @@ namespace FFXU.Runtime.UI.SphereGrid
                 if (_useTarget < 0 || _useTarget >= board.NodeCount || !board.Nodes[_useTarget].Valid)
                     return StepDecision.Fail("Target node does not exist");
                 if (mode == SphereGridMode.ConfirmMove)
-                    return StepDecision.Fail("A move confirmation is already pending");
+                {
+                    _useAbortReason = "A move confirmation is already pending";
+                    return RecoverUseAbort(mode, panel);
+                }
 
                 int held = board.SphereHeldCount(_useItemId);
                 if (held <= 0)
@@ -1362,6 +1386,13 @@ namespace FFXU.Runtime.UI.SphereGrid
                     return walkStep;
                 }
 
+                if (!SphereGridPlanner.SphereCanLand(board, _useChr, _useItemId, _useTarget, out string why))
+                {
+                    // Reachable is not legal. Cancel the pick; do not confirm the game's "can't use that here".
+                    _useAbortReason = string.IsNullOrEmpty(why) ? "Sphere cannot be used here" : why;
+                    return RecoverUseAbort(mode, panel);
+                }
+
                 if (_useConfirmed)
                     return StepDecision.Tap(ScanConfirm);
 
@@ -1413,6 +1444,12 @@ namespace FFXU.Runtime.UI.SphereGrid
                     return StepDecision.Tap(ScanR1, onIssued: IssuedAction.UseIncR1);
                 }
                 return StepDecision.Tap(ScanConfirm);
+            }
+
+            if (mode == SphereGridMode.ConfirmMove)
+            {
+                _useAbortReason = "A move confirmation is already pending";
+                return RecoverUseAbort(mode, panel);
             }
 
             return StepBackToBrowse(mode, panel);
