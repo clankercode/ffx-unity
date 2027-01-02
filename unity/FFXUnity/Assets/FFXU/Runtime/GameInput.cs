@@ -4,6 +4,7 @@ using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.InputSystem.Controls;
 using UnityEngine.InputSystem.LowLevel;
+using UnityEngine.UIElements;
 
 namespace FFXU.Runtime
 {
@@ -671,11 +672,36 @@ namespace FFXU.Runtime
         /// Lane B587: several screens hook it (click-to-move, the airship top menu): add and remove with += and -=.</summary>
         internal static Action? BeforeMousePoll;
         private static int _withholdMouseMaskPending;
+        /// <summary>
+        /// A non-owned key cancels a click-to-move walk only when it went down this frame (the control, or the same-frame
+        /// press collector). A key already held — Shift, a resting finger — does not. WASD and the arrows still cancel
+        /// when they are pressed, because that press is a new one.
+        /// </summary>
+        internal static bool KeyCancelsWalk(bool blocked, bool wasPressedThisFrame, bool sawPressEvent) =>
+            !blocked && (wasPressedThisFrame || sawPressEvent);
+
+        /// <summary>A press inside an open overlay's laid-out bounds (panel space). A hidden or empty layer claims nothing.</summary>
+        internal static bool OverlayPressInside(bool open, Rect bounds, Vector2 panelPoint) =>
+            open && bounds.width > 1f && bounds.height > 1f && bounds.Contains(panelPoint);
+
+        /// <summary>
+        /// Whether a left press at <paramref name="screenPos"/> (Input System, y up) is inside an open menu overlay's
+        /// full-screen layer, so <see cref="MousePoll"/> must not forward it to the game.
+        /// </summary>
+        internal static bool ClaimsOverlayPress(bool open, VisualElement layer, Vector2 screenPos)
+        {
+            if (!open || layer == null || layer.panel == null) return false;
+            if (layer.resolvedStyle.display == DisplayStyle.None) return false;
+            if (layer.pickingMode != PickingMode.Position) return false;
+            var at = RuntimePanelUtils.ScreenToPanel(layer.panel, new Vector2(screenPos.x, Screen.height - screenPos.y));
+            return OverlayPressInside(true, layer.worldBound, at);
+        }
+
         /// <summary>Withholds mouse button 0 (left click) from the game until it is released.</summary>
         internal static void WithholdLeftMouse() => WithholdMouseButton(0);
         /// <summary>Withholds mouse button <paramref name="index"/> (0..4) from the game until released.</summary>
         internal static void WithholdMouseButton(int index) { if ((uint)index < 5) _withholdMouseMaskPending |= 1 << index; }
-        /// <summary>Whether the last <see cref="Poll"/> saw any real player key, real pad stick, or real pad button/trigger.</summary>
+        /// <summary>Whether the last <see cref="Poll"/> saw a real player key go down (not a key already held), a real pad stick, or a real pad button/trigger.</summary>
         internal static bool LastPollHadRealKey { get; private set; }
         internal static bool LastPollHadRealStick { get; private set; }
         internal static bool LastPollHadRealPadButton { get; private set; }
@@ -1126,9 +1152,12 @@ namespace FFXU.Runtime
                             _eventKeySawRelease[source] = false;
                         }
                         _blockedKeys[source] &= key.isPressed;
+                        // Held keys still reach the game. Only a press this frame cancels a click-to-move walk
+                        // (a Shift already down must not eat the click; a new WASD or arrow press still does).
+                        if (canSend && KeyCancelsWalk(_blockedKeys[source], key.wasPressedThisFrame, _eventKeySawPress[source]))
+                            anyRealKey = true;
                         if (canSend && key.isPressed && !_blockedKeys[source])
                         {
-                            anyRealKey = true;
                             int own = OwnModeKeys ? OwnModeAction(source) : -1;
                             int scan = own >= 0 ? own : ActionOf(UserSettings.Current, source, false);
                             if (scan is > 1 and < 256) down[scan] = true;
@@ -1546,6 +1575,16 @@ namespace FFXU.Runtime
             if (physical != null && physical.leftButton.wasPressedThisFrame
                 && (FpsHud.ClaimsPress(physical.position.ReadValue()) || FrameTelemetryView.ClaimsPress(physical.position.ReadValue())))
                 _blockedMouse[0] = true;
+            // A press on an FFXU menu that replaces the game's (shop, items, gear, abilities, arena, formation, party
+            // picker), including the full-screen layer around the panel, stays ours. So does a click that only dismisses
+            // an Auto-fill preview: that press must not confirm the game's move-target screen.
+            if (physical != null && physical.leftButton.wasPressedThisFrame)
+            {
+                Vector2 at = physical.position.ReadValue();
+                if (UI.FieldMenuView.ClaimsMenuPress(at) || UI.Shop.ShopView.ClaimsPress(at)
+                    || UI.SphereGridView.ClaimsPreviewPress())
+                    _blockedMouse[0] = true;
+            }
             if (ModKeys.PointerOverWindow && physical != null)
             {
                 if (physical.leftButton.wasPressedThisFrame) _blockedMouse[0] = true;

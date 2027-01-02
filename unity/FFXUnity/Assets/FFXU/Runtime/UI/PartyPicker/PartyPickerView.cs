@@ -89,6 +89,8 @@ namespace FFXU.Runtime.UI.PartyPicker
 
         internal PickerMode Mode => _shown;
         internal bool CardsOpen => _shown is PickerMode.Select or PickerMode.Target;
+        /// <summary>A left press inside the open party-picker layer, including the margin, is the picker's.</summary>
+        internal bool ClaimsPress(Vector2 screenPos) => GameInput.ClaimsOverlayPress(_layerShown, _layer, screenPos);
         internal bool StripOpen => _shown == PickerMode.Page && _strip.Attached;
         internal PartyPickerState State => _state;
         internal PartyPickerModel Model => _model;
@@ -291,6 +293,7 @@ namespace FFXU.Runtime.UI.PartyPicker
         private void SetLayerShown(bool show)
         {
             _layerShown = show;
+            _layer.pickingMode = show ? PickingMode.Position : PickingMode.Ignore;
             _layer.style.translate = show ? new Translate(0f, 0f) : new Translate(-100000f, 0f);
             _layer.style.opacity = 1f;
             _panel.pickingMode = show ? PickingMode.Position : PickingMode.Ignore;

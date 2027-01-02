@@ -90,6 +90,8 @@ namespace FFXU.Runtime.UI.FieldMenu
         public int Bit => 3;
         public string Title => "Items";
         public bool Open => _visible;
+        /// <summary>A left press inside the open items layer, including the margin, is this page's.</summary>
+        internal bool ClaimsPress(Vector2 screenPos) => GameInput.ClaimsOverlayPress(_visible, _layer, screenPos);
         public MenuList? Rows => null;
         /// <summary>Lane B150: Items embeds no member strip ("on whom" uses the party picker's cards instead).</summary>
         public VisualElement? StripHost => null;
@@ -147,7 +149,7 @@ namespace FFXU.Runtime.UI.FieldMenu
         internal ItemsPage(VisualElement safe, Ui? ui)
         {
             _ = ui;
-            _layer = new VisualElement { name = "items-layer", pickingMode = PickingMode.Ignore };
+            _layer = new VisualElement { name = "items-layer", pickingMode = PickingMode.Position };
             _layer.AddToClassList("items-layer");
             var sheet = Resources.Load<StyleSheet>("ffxu-items");
             if (sheet != null) _layer.styleSheets.Add(sheet);

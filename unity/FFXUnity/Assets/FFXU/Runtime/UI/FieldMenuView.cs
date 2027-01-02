@@ -7,6 +7,7 @@ using FFXU.Runtime.UI.Arena;
 using FFXU.Runtime.UI.FieldMenu;
 using FFXU.Runtime.UI.Formation;
 using FFXU.Runtime.UI.PartyPicker;
+using UnityEngine;
 using UnityEngine.UIElements;
 
 namespace FFXU.Runtime.UI
@@ -178,6 +179,25 @@ namespace FFXU.Runtime.UI
             // lane B29: a row drives the game only while the game's own menu is up (its mask), not whenever drawn
             _choices.GameMenuOpen = () => _main;
             _choices.GameMenu = FFXU.Interop.GameMenuKind.MainMenu;
+            _claimOwner = this;
+        }
+
+        private static FieldMenuView _claimOwner;
+
+        /// <summary>
+        /// A left press inside any open field-menu overlay that replaces a game menu (items, gear, abilities, arena,
+        /// formation, party picker), including the full-screen layer around the panel.
+        /// </summary>
+        internal static bool ClaimsMenuPress(Vector2 screenPos)
+        {
+            var me = _claimOwner;
+            if (me == null) return false;
+            return me.ItemsPage.ClaimsPress(screenPos)
+                || me._equipment.ClaimsPress(screenPos)
+                || me._abilities.ClaimsPress(screenPos)
+                || me._arena.ClaimsPress(screenPos)
+                || me._formation.ClaimsPress(screenPos)
+                || me._picker.ClaimsPress(screenPos);
         }
 
         internal void SyncLook()
