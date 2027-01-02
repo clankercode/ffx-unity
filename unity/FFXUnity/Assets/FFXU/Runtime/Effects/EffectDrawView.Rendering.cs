@@ -179,6 +179,24 @@ namespace FFXU.Runtime.Effects
         private float _rwttRenderScale;
         private readonly List<(string Texture, Look State, bool Linear)> _rwttMatKeys = new(4);
 
+        /// <summary>
+        /// Drops cached effect materials after a look toggle. The frame's build runs next and creates the ones the
+        /// current look draws, so a material still in use this frame is the new one, not a destroyed one.
+        /// </summary>
+        private void ReleaseOffLookMaterials()
+        {
+            if (_materials.Count == 0) return;
+            _rwttMatKeys.Clear();
+            foreach (var kv in _materials) _rwttMatKeys.Add(kv.Key);
+            for (int i = 0; i < _rwttMatKeys.Count; i++)
+            {
+                var key = _rwttMatKeys[i];
+                if (_materials.TryGetValue(key, out var m) && m != null) CoreUtils.Destroy(m);
+                _materials.Remove(key);
+            }
+            _rwttMatKeys.Clear();
+        }
+
         internal void ReleaseRwtt(bool clearState)
         {
             if (_materials.Count > 0)
@@ -337,6 +355,9 @@ namespace FFXU.Runtime.Effects
                 _lookRevision = Looks.LiveLook.Revision;
                 _pending = true;
                 if (Rwtt.IsAllocated || Rwtt.State.Enabled) ReleaseRwtt(clearState: false);
+                // F7: materials are keyed per (texture, look, linear) and the other look's are not drawn again
+                // until the next toggle. Drop them before this frame's build, which recreates the current look's.
+                ReleaseOffLookMaterials();
                 if (!levelChanged && Capture.Draws.Count > 0) EnsureDrawFiltersCaptured();
             }
             int sw = Screen.width, sh = Screen.height;

@@ -1085,13 +1085,38 @@ namespace FFXU.Tests.EditMode
         {
             foreach (var who in WalkModel.Members)
             {
-                // (Seymour's motions are his own model's, as the party's are)
-                bool shared = System.Array.IndexOf(WalkModel.Members, who) >= WalkModel.PartyMembers && who.Id != "seymour";
-                Assert.That(WalkModel.OwnRestInClassic(who.Standard), Is.EqualTo(shared), who.Id);
+                // Seymour's motions are his own model's, and Classic plays them: his robe legs are not in the bind pose.
+                bool ownRest = System.Array.IndexOf(WalkModel.Members, who) >= WalkModel.PartyMembers
+                    && (who.Motions != who.Standard || who.Id == "seymour");
+                Assert.That(WalkModel.OwnRestInClassic(who.Standard), Is.EqualTo(ownRest), who.Id);
                 Assert.That(WalkModel.TryOwnRest(who.Standard, out _, out int motion) && motion > 0, Is.True, who.Id);
             }
             foreach (string? other in new[] { "c043", "c121", "c101", "n001", "", null })
                 Assert.That(WalkModel.OwnRestInClassic(other), Is.False, other);
+        }
+
+        [Test]
+        public void ClassicWalkingSeymourPlaysHisOwnMoves()
+        {
+            // Classic otherwise keeps the leader's motion. Seymour's robe legs are unmapped and only his own clips
+            // pose them, so Classic plays those clips (the same gate StateView3D.PoseWalkerOwnMove uses). The garment
+            // legs stay off the drape solver.
+            foreach (string shown in new[] { "c008", "c108" })
+            {
+                Assert.That(WalkModel.ClassicPlaysOwnMoves(shown), Is.True, shown);
+                Assert.That(WalkModel.OwnRestInClassic(shown), Is.True, shown);
+                bool classic = true;
+                bool ownMoves = !classic || WalkModel.ClassicPlaysOwnMoves(shown);
+                Assert.That(ownMoves, Is.True, shown);
+                Assert.That(WalkModel.TryOwnMotion(shown, Tidus(0x1094), out string model, out int motion), Is.True, shown);
+                Assert.That((model, motion), Is.EqualTo(("c008", 0x1050)), "his walk, not the leader's");
+            }
+            foreach (string other in new[] { "c001", "c002", "c003", "n248", "c121" })
+            {
+                Assert.That(WalkModel.ClassicPlaysOwnMoves(other), Is.False, other);
+                bool classic = true;
+                Assert.That(!classic || WalkModel.ClassicPlaysOwnMoves(other), Is.False, other);
+            }
         }
 
         [Test]

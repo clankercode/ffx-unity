@@ -76,7 +76,8 @@ namespace FFXU.Runtime
                 if (st.Pose != null)
                 {
                     // lane B570: under the leader's motion the own bones rest in the set the shown mesh carries
-                    source = WalkModel.WalkerClips(n.Model, a.Motion, !_walkLeaderMotion && !classic, st.FixedSet,
+                    source = WalkModel.WalkerClips(n.Model, a.Motion,
+                        !_walkLeaderMotion && (!classic || WalkModel.ClassicPlaysOwnMoves(n.Model)), st.FixedSet,
                         out string clipModel, out clip, out rest, out _);
                     if (source > 0) sourceModel = clipModel;
                 }

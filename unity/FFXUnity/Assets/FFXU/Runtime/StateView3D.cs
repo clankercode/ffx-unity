@@ -2706,6 +2706,7 @@ namespace FFXU.Runtime
         private readonly HashSet<string> _socketLogged = new(StringComparer.OrdinalIgnoreCase);
         private int _replacementClothCount;
         private double _clothLastGameTime = double.NaN;
+        private bool _clothStepClampLogged;
 
         /// <summary>
         /// Lane B173: ticks cloth/hair chains on active replacement models after PoseBatch and AfterActors (ragdolls).
@@ -2727,7 +2728,12 @@ namespace FFXU.Runtime
             if (!paused && !view.Cut && !double.IsNaN(_clothLastGameTime))
             {
                 double delta = drawnTime - _clothLastGameTime;
-                if (delta > 0.0 && delta < 0.25) dt = (float)delta;
+                dt = Animation.ClothChainDriver.GameStep(delta);
+                if (delta > Animation.ClothChainDriver.MaxStepSeconds && dt > 0f && !_clothStepClampLogged)
+                {
+                    _clothStepClampLogged = true;
+                    Debug.Log($"ffx cloth: a {delta:F3} s game step was clamped to {Animation.ClothChainDriver.MaxStepSeconds:F2} s");
+                }
             }
             _clothLastGameTime = drawnTime;
             float alpha = view.Cut ? 1f : view.Alpha;

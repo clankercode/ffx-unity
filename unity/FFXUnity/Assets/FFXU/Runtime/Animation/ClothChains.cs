@@ -355,6 +355,8 @@ namespace FFXU.Runtime.Animation
         // Lane B514: the walk floor under the character this frame (a painted 2D room's invisible floor), read once a tick.
         private bool _hasFloor;
         private Plane _floor;
+        /// <summary>The ragdoll root this tick (arena floor under the hips). Distant tips are not projected onto its plane.</summary>
+        private Vector3 _floorAnchor;
         // Lane B577: walk-floor triangles near the character this tick (three corners each), reused between ticks.
         private Vector3[] _nearTris = new Vector3[96];
         private int _nearCount;
@@ -1310,10 +1312,12 @@ namespace FFXU.Runtime.Animation
             bool ragdolled = Ragdolled && RagdollAware;
             if (!_hasFloor && ragdolled && _hasDrape && actorRoot != null)
             {
+                // RagdollDirector puts the root at (hips.x, body.Floor, hips.z): this plane is the arena floor, not the hips.
                 _floor = new Plane(Vector3.up, actorRoot.position);
                 _hasFloor = true;
             }
             _ragdollStep = ragdolled;
+            if (ragdolled && actorRoot != null) _floorAnchor = actorRoot.position;
             // Lane B577 (maca01): each link rests on the walk floor under its own tip; the triangles within the cloth's
             // reach of the root, gathered again only when the root has moved. The plane under the root alone, carried out to a train's edge
             // several units away, ran under the walk mesh there, and the under-floor pass hid the edge it let sink.
@@ -1366,8 +1370,8 @@ namespace FFXU.Runtime.Animation
             _slopeLinks = LastSlopeSurveys = 0;
             _stand = _floor;
             _carry = false;
-            // Review B438: the caller passes game time (StateView3D drops a gap of 0.25 s or more). A 0.05 s cap here ran
-            // the cloth at three quarters of game time at x4/60 fps and half at x4/30 fps.
+            // The caller clamps game time to MaxStepSeconds (a gap above ClothTeleportSeconds still holds). A 0.05 s
+            // cap here ran the cloth at three quarters of game time at x4/60 fps and half at x4/30 fps.
             float stepDt = Mathf.Clamp(dt, 0f, MaxStepSeconds);
             _stepDt = stepDt;
             _seedSheet = _seams != null && TrackStand(actorRoot, stepDt, cut || firstFloor);
@@ -1806,28 +1810,34 @@ namespace FFXU.Runtime.Animation
                         // At grazing contact use the last cleared line, carried by the body,
                         // as the side reference. The bind tip can cross the axis each breath.
                         Vector3 side = authoredTip;
-                        bool sliding = false;
                         if (_armsStill && spec.BodyCollision)
                         {
                             Vector3 was = frameTurn * (st.CurTip[i] - st.PrevOrigin[i]);
                             side = origin + was;
                             Vector3 change = resolvedTip - side;
                             float limit = RestingSpraySpeed * worldScale * dt;
-                            // A returned arm can separate the carried tip from its collision-cleared
-                            // rest. Ignore a breath's brief reversal. For a sustained split slide
-                            // along the arm until the spring can pull directly towards rest again.
-                            Vector3 goal = st.SprayBlocked[i] > SprayDelay ? frameTurn * st.SprayRest[i] : restDir * len;
-                            if ((was - goal).sqrMagnitude > 0.16f * len * len
-                                && BlockingArm(side, origin + goal, worldScale, out var along))
+                            // The authored rest stays the goal. Overwriting it with the lodged line, and opening the
+                            // cone to that angle, parked a feather on the far side of a slow arm until the arm left.
+                            Vector3 goal = restDir * len;
+                            bool blocked = BlockingArm(side, origin + goal, worldScale, out var along);
+                            if (st.SprayBlocked[i] >= 0f && (was - goal).sqrMagnitude > 0.16f * len * len && blocked)
                             {
                                 st.SprayBlocked[i] += dt;
-                                if (st.SprayBlocked[i] > SprayDelay)
+                                if (st.SprayBlocked[i] > SprayDelay && st.SprayBlocked[i] <= SprayDelay * 2f)
                                 {
-                                    st.SprayRest[i] = goal;
-                                    sliding = true;
+                                    // A short slide along the arm, toward the authored rest, not a new rest.
                                     change = (along * len + 0.5f * goal).normalized * len - was;
                                     limit *= 1.5f;
+                                    Vector3 stepped = was + Vector3.ClampMagnitude(change, limit);
+                                    if (!BlockingArm(origin + stepped, origin + goal, worldScale, out _))
+                                        st.SprayBlocked[i] = 0f;
                                 }
+                                else if (st.SprayBlocked[i] > SprayDelay * 2f)
+                                    st.SprayBlocked[i] = -1f;
+                            }
+                            else if (st.SprayBlocked[i] < 0f)
+                            {
+                                if (!blocked) st.SprayBlocked[i] = 0f;
                             }
                             else
                             {
@@ -1835,14 +1845,11 @@ namespace FFXU.Runtime.Animation
                                 if (restTip == authoredTip) side = authoredTip;
                             }
                             dir = (was + Vector3.ClampMagnitude(change, limit)).normalized;
-                            // As in later collision passes, let contact win. Don't snap a link
-                            // already pushed past the cone back into the arm on the next tick.
-                            float cone = sliding ? Mathf.Max(spec.MaxAngleDeg, Vector3.Angle(targetDir, was)) : spec.MaxAngleDeg;
-                            dir = ClampCone(targetDir, dir, cone);
+                            dir = ClampCone(targetDir, dir, spec.MaxAngleDeg);
                             resolvedTip = origin + dir * len;
                         }
                         else if (spec.BodyCollision) st.SprayBlocked[i] = 0f;
-                        if (collides) CollideBody(st, i + 1, ref dir, ref resolvedTip, origin, side, targetDir, len, worldScale, sliding);
+                        if (collides) CollideBody(st, i + 1, ref dir, ref resolvedTip, origin, side, targetDir, len, worldScale);
                         if (st.JumpTipCol != null)
                             st.JumpTipCol[i] = Mathf.Max(st.JumpTipCol[i], (resolvedTip - nextTip).magnitude / worldScale);
                     }
@@ -2206,11 +2213,25 @@ namespace FFXU.Runtime.Animation
         private const float SprayDelay = 1.5f;
         private bool _armsStill, _seedSheet;
 
-        /// <summary>Review B438: the longest step Tick takes (StateView3D passes game time below 0.25 s).</summary>
+        /// <summary>The longest step Tick takes. A larger game delta is clamped here; above
+        /// <see cref="ClothTeleportSeconds"/> the caller holds instead (a load, a teleport).</summary>
         internal const float MaxStepSeconds = 0.25f;
 
-        /// <summary>Review B438: substeps a frame at most; ×4 at 30 fps (8/60 s) is still 1/120 s a substep.</summary>
-        internal const int MaxClothSubsteps = 16;
+        /// <summary>A drawn game-time gap above this is a teleport or a load, not a slow frame: cloth holds.</summary>
+        internal const float ClothTeleportSeconds = 1f;
+
+        /// <summary>
+        /// The drawn game step for one frame. A gap above <see cref="ClothTeleportSeconds"/>, or none, holds.
+        /// Anything shorter is kept, clamped to <see cref="MaxStepSeconds"/>, so ×8 at 30 fps (8/30 s) still steps.
+        /// </summary>
+        internal static float GameStep(double delta)
+        {
+            if (!(delta > 0.0) || delta > ClothTeleportSeconds) return 0f;
+            return delta > MaxStepSeconds ? MaxStepSeconds : (float)delta;
+        }
+
+        /// <summary>Substeps a frame at most. A clamped 0.25 s step is still 1/120 s a substep (30 × 1/120).</summary>
+        internal const int MaxClothSubsteps = 30;
 
         /// <summary>Lane B514: how far above the walk floor a cloth joint rests (units at scale 1, about 7 mm on Yuna).</summary>
         internal const float FloorClearance = 0.1f;
@@ -2275,6 +2296,18 @@ namespace FFXU.Runtime.Animation
             bool slope = OnSlope(st, link, x, o, len, worldScale);
             // the ground is further under its joint than it is long, and its clearance is less than what is left
             if (_hangsFree && clear < 0.7f * worldScale) return false;
+            // A ragdoll with no walk triangles has only the root's plane, and that plane is the arena floor under the
+            // hips (RagdollDirector sets the root to body.Floor, not hips.y). Projecting a long train onto it at link
+            // length throws a hem up toward a high parent and out along the floor. A tip farther than its own link from
+            // the root is held on the arena floor instead, including when its parent has already gone through.
+            if (!slope && _ragdollStep && _nearCount == 0 && dRoot < clear
+                && (x - _floorAnchor).sqrMagnitude > len * len)
+            {
+                float gap = clear - dRoot;
+                if (gap > 1e-4f) x += _floor.normal * gap;
+                if (count && gap > 1e-4f) LastFloorContacts++;
+                return gap > 1e-4f;
+            }
             if (!slope && dRoot >= clear && dRoot >= _nearTopAboveRoot + clear) return false;
             float ceiling = o.y;
             bool climbs = Climbs(st, link, x, o, worldScale, out ceiling);

@@ -1951,5 +1951,120 @@ namespace FFXU.Tests.EditMode
             }
             finally { Object.DestroyImmediate(b.Root); }
         }
+
+        [Test]
+        public void ARagdollWeddingTrainStaysOnTheArenaFloor()
+        {
+            // Owner report 1910_nagi00_a: battle KO publishes no walk triangles. The root sits at the arena floor
+            // (RagdollDirector: hips.x, body.Floor, hips.z), not at hip height. Projecting a long train onto that
+            // plane at link length threw the hem up toward the hips and out along the floor.
+            bool was = ClothChainDriver.RagdollAware;
+            ClothChainDriver.RagdollAware = true;
+            FFXU.Runtime.Rooms3D.WalkFloor.ResetForTest();
+            var b = PanelBody(out var panel);
+            try
+            {
+                var cloth = ClothChainDriver.Create(b.Driver, b.Rig, b.View, new[] { Drape("Cloth.3", panel) })!;
+                cloth.Ragdolled = true;
+                Transform hips = b.ByName[CanonicalRig.Hips];
+                // Waist several links above the arena floor; the root stays at that floor. The hanging train
+                // starts through the floor. Projecting it onto the root plane at link length throws the hem up.
+                hips.localPosition = new Vector3(0f, 4f, 0f);
+                b.Root.transform.position = Vector3.zero;
+                const float dt = 1f / 60f;
+                cloth.Tick(null, 0, dt, 1f, cut: true, null, b.Root.transform);
+                Transform tip = b.Bones[panel[panel.Length - 1]];
+                float worstY = float.NegativeInfinity, lowest = float.PositiveInfinity, reach = 0f;
+                bool finite = true;
+                for (int f = 1; f <= 240; f++)
+                {
+                    cloth.Tick(null, 0, dt, 1f, cut: false, null, b.Root.transform);
+                    if (f < 180) continue;
+                    Vector3 p = tip.position;
+                    if (!float.IsFinite(p.x) || !float.IsFinite(p.y) || !float.IsFinite(p.z)) finite = false;
+                    worstY = Mathf.Max(worstY, p.y);
+                    lowest = Mathf.Min(lowest, p.y);
+                    reach = Mathf.Max(reach, Vector3.Distance(p, hips.position));
+                    for (int j = 1; j < panel.Length; j++)
+                    {
+                        Vector3 q = b.Bones[panel[j]].position;
+                        if (!float.IsFinite(q.x) || !float.IsFinite(q.y) || !float.IsFinite(q.z)) finite = false;
+                        lowest = Mathf.Min(lowest, q.y);
+                    }
+                }
+                TestContext.WriteLine($"train tip y {tip.position.y:F2} (worst {worstY:F2}), lowest {lowest:F2}, reach {reach:F2}");
+                Assert.That(finite, Is.True, "no train joint is NaN or infinite");
+                Assert.That(lowest, Is.GreaterThanOrEqualTo(-0.05f), "the train does not fall through the arena floor");
+                Assert.That(worstY, Is.LessThan(1.0f), "the hem is not thrown up to hip height");
+                Assert.That(reach, Is.LessThan(16f), "the train does not explode away from the body");
+            }
+            finally
+            {
+                ClothChainDriver.RagdollAware = was;
+                Object.DestroyImmediate(b.Root);
+            }
+        }
+
+        [Test]
+        public void AFeatherHeldAcrossASlowArmStaysInsideItsConeAndReturns()
+        {
+            // A slow arm left across a wedding feather used to overwrite the rest with the lodged line and open
+            // the cone, so the feather stayed on the far side. The authored rest stays the goal, and the cone does not open.
+            var (b, map) = WeddingBothSprays();
+            try
+            {
+                var specs = ClothChainDriver.BuildSpecsFromRigMap(b.Driver, map, b.Rig);
+                var cloth = ClothChainDriver.Create(b.Driver, b.Rig, b.View, specs)!;
+                var arm = b.ByName[CanonicalRig.LeftUpperArm];
+                var spray = b.ByName["sprayL"];
+                var tip = b.ByName["sprayL1"];
+                const float dt = 1f / 60f;
+                for (int i = 0; i <= 60; i++) cloth.Tick(null, 0, dt, 1f, i == 0, null, b.Root.transform);
+                Vector3 rest = tip.position - spray.position;
+                // Hold the arm across the spray well past the old lodging delay. The cone must stay the authored one.
+                // Returning the arm back through the spray is the existing sweep test; here the arm lifts clear after.
+                float held = 0f, returned = 0f;
+                const int sweep = 180, hold = 240, clear = 120, quiet = 180;
+                for (int i = 1; i <= sweep + hold + clear + quiet; i++)
+                {
+                    float pitch, yaw;
+                    if (i <= sweep) { pitch = 45f * i / sweep; yaw = 0f; }
+                    else if (i <= sweep + hold) { pitch = 45f; yaw = 0f; }
+                    else if (i <= sweep + hold + clear)
+                    {
+                        float u = (i - sweep - hold) / (float)clear;
+                        pitch = Mathf.Lerp(45f, -30f, u);
+                        yaw = Mathf.Lerp(0f, 50f, u);
+                    }
+                    else { pitch = -30f + 2f * Mathf.Sin((i - sweep - hold - clear) * dt * 2f); yaw = 50f; }
+                    arm.localRotation = Quaternion.Euler(pitch, yaw, 0f);
+                    cloth.Tick(null, 0, dt, 1f, false, null, b.Root.transform);
+                    float off = Vector3.Angle(rest, tip.position - spray.position);
+                    if (i > sweep + 90 && i <= sweep + hold) held = Mathf.Max(held, off);
+                    if (i > sweep + hold + clear + 60) returned = Mathf.Max(returned, off);
+                }
+                TestContext.WriteLine($"held {held:F1} deg, after the arm lifts clear {returned:F1} deg");
+                Assert.That(held, Is.LessThanOrEqualTo(46f), "a slow arm does not open the feather's cone");
+                Assert.That(returned, Is.LessThanOrEqualTo(held + 4f), "the feather does not stay lodged after the arm leaves");
+            }
+            finally { Object.DestroyImmediate(b.Root); }
+        }
+
+        [Test]
+        public void EightTimesAtThirtyFpsStillStepsCloth()
+        {
+            // ×8 at 30 fps is 8/30 s, which used to be dropped (dt = 0) because it is past 0.25 s. It is clamped, not dropped.
+            // A true teleport (above 1 s) and a pause still hold. A clamped step stays at or under 1/120 s a substep.
+            Assert.That(ClothChainDriver.GameStep(0.0), Is.EqualTo(0f));
+            Assert.That(ClothChainDriver.GameStep(-0.1), Is.EqualTo(0f));
+            Assert.That(ClothChainDriver.GameStep(1.5), Is.EqualTo(0f), "a teleport holds");
+            float x4 = ClothChainDriver.GameStep(4.0 / 30.0);
+            Assert.That(x4, Is.EqualTo(4f / 30f).Within(1e-5f), "×4 at 30 fps is inside the cap");
+            float x8 = ClothChainDriver.GameStep(8.0 / 30.0);
+            Assert.That(x8, Is.EqualTo(ClothChainDriver.MaxStepSeconds), "×8 at 30 fps is clamped, not dropped");
+            Assert.That(x8, Is.GreaterThan(0f));
+            int steps = Mathf.Clamp(Mathf.CeilToInt(x8 * ClothChainDriver.ClothStepHz - 1e-4f), 1, ClothChainDriver.MaxClothSubsteps);
+            Assert.That(x8 / steps, Is.LessThanOrEqualTo(1f / 120f + 1e-5f), "substeps stay at 1/120 s");
+        }
     }
 }

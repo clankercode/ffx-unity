@@ -546,15 +546,25 @@ namespace FFXU.Runtime
         }
 
         /// <summary>
-        /// Whether the walker <paramref name="visual"/>'s own bones take its own rest in the Classic look too, where it plays the
-        /// leader's motion only: the people of the story whose motions are a shared skeleton's (<see cref="Member.Motions"/>). In
-        /// the bind pose Yunalesca's hair hangs four units into the ground. Seymour, who has his own, is left as he was.
+        /// Whether the walker <paramref name="visual"/>'s own bones take its own rest in the Classic look too, where it
+        /// otherwise plays the leader's motion only: the people of the story whose motions are a shared skeleton's
+        /// (<see cref="Member.Motions"/>), and Seymour (<see cref="ClassicPlaysOwnMoves"/>). In the bind pose Yunalesca's
+        /// hair hangs four units into the ground.
         /// </summary>
         public static bool OwnRestInClassic(string? visual)
         {
+            if (ClassicPlaysOwnMoves(visual)) return true;
             int at = IndexOfKey(CharacterOf(visual));
             return at >= PartyMembers && Members[at].Motions != Members[at].Standard;
         }
+
+        /// <summary>
+        /// Classic plays the leader's retargeted motion for every walker except Seymour. His robe legs
+        /// (<c>c008</c>/<c>c108</c> Cloth.0 and Cloth.1) are not canonical, and only his own clips pose them. Those clips
+        /// are on his own model, so they play in Classic as they do in Remastered. The leader's motion left the robe at
+        /// the bind pose, a stiff skirt at the hips. The garment-leg chains stay off the drape solver.
+        /// </summary>
+        public static bool ClassicPlaysOwnMoves(string? visual) => CharacterOf(visual) == 8;
 
         /// <summary>
         /// Lane B570: the pose set the walker is in: <paramref name="fixedSet"/> for a model whose mesh carries the parts of
