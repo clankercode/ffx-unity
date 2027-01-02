@@ -1071,6 +1071,14 @@ struct Kept {
     loans: Vec<Loan>,
 }
 
+/// What a re-entrant dispose or group-move did while [`Desk::with_kept`] had the desk out.
+enum During {
+    Dispose(u32),
+    DisposeAll(End),
+    GroupMove(u32, u32),
+    GroupFree(u32),
+}
+
 impl Kept {
     const fn new() -> Self {
         Self { held: Vec::new(), leader: None, loans: Vec::new() }
@@ -1086,6 +1094,12 @@ pub struct Desk {
     by_us: AtomicBool,
     /// The game thread's; Unity's thread locks it only to forget it, with the game stopped.
     kept: Mutex<Kept>,
+    /// Dispose and group-move notes taken while [`with_kept`] has the desk out.
+    during: Mutex<Vec<During>>,
+    /// A leader taken out of the desk without a field to unveil with. The next [`honor`] does.
+    unveil_later: Mutex<Vec<Leader>>,
+    /// [`with_kept`] has the real desk: hooks must not see the empty stand-in.
+    out: AtomicBool,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -1099,6 +1113,9 @@ impl Desk {
             asked: Mutex::new(Asked::new()),
             by_us: AtomicBool::new(false),
             kept: Mutex::new(Kept::new()),
+            during: Mutex::new(Vec::new()),
+            unveil_later: Mutex::new(Vec::new()),
+            out: AtomicBool::new(false),
         }
     }
 
@@ -1220,18 +1237,112 @@ impl Desk {
         self.active.store(false, Ordering::Release);
         drop(asked);
         *lock(&self.kept) = Kept::new();
+        *lock(&self.during) = Vec::new();
+        *lock(&self.unveil_later) = Vec::new();
+        self.out.store(false, Ordering::Release);
         self.by_us.store(false, Ordering::Release);
     }
 
     // ---- the game's thread
 
     /// Runs `f` on what is held, with no lock over the game's code.
+    ///
+    /// The mutex holds an empty desk while `f` runs, so a re-entrant dispose or group-move must not read it.
+    /// Those hooks [`note`] instead, and `f` (or the fold after it) applies the notes to this desk before it is
+    /// written back. A nested call does not swap or write back: the outer call owns the desk.
     fn with_kept<R>(&self, f: impl FnOnce(&mut Kept) -> R) -> R {
+        if self.out.swap(true, Ordering::AcqRel) {
+            let mut ignored = Kept::new();
+            return f(&mut ignored);
+        }
         let mut kept = std::mem::replace(&mut *lock(&self.kept), Kept::new());
         let r = f(&mut kept);
+        self.fold_without_field(&mut kept);
         self.by_us.store(kept.leader.as_ref().is_some_and(|k| !k.who.own), Ordering::Release);
         *lock(&self.kept) = kept;
+        self.out.store(false, Ordering::Release);
         r
+    }
+
+    fn note(&self, d: During) {
+        lock(&self.during).push(d);
+    }
+
+    /// Applies notes a game call queued, and unveils a leader an earlier fold could not.
+    fn honor(&self, kept: &mut Kept, h: &mut impl Field) {
+        for leader in std::mem::take(&mut *lock(&self.unveil_later)) {
+            leader.unveil(h);
+        }
+        for _ in 0..8 {
+            let notes = std::mem::take(&mut *lock(&self.during));
+            if notes.is_empty() {
+                break;
+            }
+            for note in notes {
+                self.apply_note(kept, h, note);
+            }
+        }
+    }
+
+    fn apply_note(&self, kept: &mut Kept, h: &mut impl Field, note: During) {
+        match note {
+            During::Dispose(chr) => self.drop_disposed(kept, h, chr),
+            During::DisposeAll(why) => {
+                {
+                    let mut asked = lock(&self.asked);
+                    if !asked.wants_nothing() {
+                        asked.ended = why;
+                        asked.ends = asked.ends.wrapping_add(1);
+                    }
+                    asked.loans.clear();
+                    asked.leader = false;
+                }
+                for held in kept.held.drain(..) {
+                    held.give_back(h);
+                }
+                if let Some(leader) = kept.leader.take() {
+                    leader.unveil(h);
+                }
+                self.active.store(false, Ordering::Release);
+            }
+            During::GroupMove(new, old) => {
+                kept.held.iter_mut().for_each(|a| a.tracks.group_moved(new, old));
+            }
+            During::GroupFree(group) => {
+                kept.held.iter_mut().for_each(|a| a.tracks.group_freed(group));
+            }
+        }
+    }
+
+    /// Notes that do not need a field, applied before the desk is written back. A dispose-all waits for [`honor`].
+    fn fold_without_field(&self, kept: &mut Kept) {
+        let notes = std::mem::take(&mut *lock(&self.during));
+        let mut again = Vec::new();
+        for note in notes {
+            match note {
+                During::Dispose(chr) => {
+                    if let Some(i) = kept.held.iter().position(|a| a.chr == chr) {
+                        let held = kept.held.swap_remove(i);
+                        lock(&self.asked).drop_loan(held.loan);
+                    }
+                    if let Some(leader) = kept.leader.take_if(|k| k.who.chr == chr) {
+                        lock(&self.unveil_later).push(leader);
+                    } else if let Some(leader) = &mut kept.leader {
+                        leader.carried.retain(|v| v.chr != chr);
+                    }
+                }
+                During::GroupMove(new, old) => {
+                    kept.held.iter_mut().for_each(|a| a.tracks.group_moved(new, old));
+                }
+                During::GroupFree(group) => {
+                    kept.held.iter_mut().for_each(|a| a.tracks.group_freed(group));
+                }
+                other => again.push(other),
+            }
+        }
+        if !again.is_empty() {
+            lock(&self.during).extend(again);
+        }
     }
 
     /// Gives back what is no longer asked for, or everything when the field is not the player's any more.
@@ -1278,6 +1389,7 @@ impl Desk {
             if asked.wants_nothing() && kept.held.is_empty() && kept.leader.is_none() {
                 self.active.store(false, Ordering::Release);
             }
+            self.honor(kept, h);
         });
     }
 
@@ -1288,37 +1400,61 @@ impl Desk {
             return;
         }
         self.with_kept(|kept| {
+            self.honor(kept, h);
             let hide = {
                 let asked = lock(&self.asked);
                 kept.loans.clear();
                 kept.loans.extend_from_slice(&asked.loans);
                 asked.leader
             };
-            for loan in &kept.loans {
+            let n = kept.loans.len();
+            for i in 0..n {
+                self.honor(kept, h);
+                let loan = kept.loans[i];
+                if lock(&self.asked).by_id(loan.id).is_none() {
+                    continue;
+                }
                 let at = kept.held.iter().position(|a| a.loan == loan.id).or_else(|| {
                     // looked at again here: the ask was made beside a running game
                     let chr = lendable(h, loan.slot, loan.key).ok()?;
-                    kept.held.push(Held::take(h, loan, chr));
+                    kept.held.push(Held::take(h, &loan, chr));
                     Some(kept.held.len() - 1)
                 });
                 let Some(at) = at else {
                     lock(&self.asked).drop_loan(loan.id);
                     continue;
                 };
-                let held = &mut kept.held[at];
-                held.learn(h);
-                if let Some(p) = &loan.pose {
-                    held.apply(h, p, loan.serial);
+                if !kept.held[at].present(h) {
+                    let held = kept.held.swap_remove(at);
+                    lock(&self.asked).drop_loan(held.loan);
+                    continue;
                 }
-                held.aside = Some(Aside::put(h, held.chr));
-                let no_motion = held.missing.is_some();
+                kept.held[at].learn(h);
+                if let Some(p) = loan.pose {
+                    // a motion started for an earlier loan may have freed this record
+                    if !kept.held[at].present(h) {
+                        let held = kept.held.swap_remove(at);
+                        lock(&self.asked).drop_loan(held.loan);
+                        continue;
+                    }
+                    kept.held[at].apply(h, &p, loan.serial);
+                }
+                self.honor(kept, h);
+                let Some(at) = kept.held.iter().position(|a| a.loan == loan.id) else { continue };
+                if !kept.held[at].present(h) {
+                    continue;
+                }
+                let chr = kept.held[at].chr;
+                kept.held[at].aside = Some(Aside::put(h, chr));
+                let no_motion = kept.held[at].missing.is_some();
                 if (loan.held, loan.no_motion) != (true, no_motion)
                     && let Some(l) = lock(&self.asked).by_id(loan.id)
                 {
                     (l.held, l.no_motion) = (true, no_motion);
                 }
             }
-            if hide {
+            self.honor(kept, h);
+            if hide && lock(&self.asked).leader {
                 let first = kept.leader.is_none();
                 if first {
                     kept.leader = Leader::take(h, player(h));
@@ -1339,6 +1475,7 @@ impl Desk {
             if !kept.held.is_empty() || kept.leader.is_some() {
                 h.call(STEP_JOBS_WAIT, &[]);
             }
+            self.honor(kept, h);
             for held in &mut kept.held {
                 if held.present(h) {
                     if let Some(aside) = held.aside.take() {
@@ -1352,6 +1489,10 @@ impl Desk {
 
     fn give_all_back(&self, h: &mut impl Field, why: End) {
         if !self.active() {
+            return;
+        }
+        if self.out.load(Ordering::Acquire) {
+            self.note(During::DisposeAll(why));
             return;
         }
         h.call(STEP_JOBS_WAIT, &[]); // a second tick in a frame begins while the first one's jobs still run
@@ -1371,6 +1512,7 @@ impl Desk {
             if let Some(leader) = kept.leader.take() {
                 leader.unveil(h);
             }
+            self.honor(kept, h);
         });
         let asked = lock(&self.asked);
         if asked.wants_nothing() {
@@ -1390,33 +1532,51 @@ impl Desk {
                     held.tracks.scripts(h, held.chr, on);
                 }
             }
+            self.honor(kept, h);
         });
     }
 
     /// The game moves a motion group. It looks after what is in the records by itself.
     fn group_moved(&self, new: u32, old: u32) {
+        if self.out.load(Ordering::Acquire) {
+            self.note(During::GroupMove(new, old));
+            return;
+        }
         lock(&self.kept).held.iter_mut().for_each(|a| a.tracks.group_moved(new, old));
     }
 
     /// The game frees a motion group: who played from it has no motion.
     fn group_freed(&self, group: u32) {
+        if self.out.load(Ordering::Acquire) {
+            self.note(During::GroupFree(group));
+            return;
+        }
         lock(&self.kept).held.iter_mut().for_each(|a| a.tracks.group_freed(group));
     }
 
     /// The game frees `chr`: it is lent no more, and not touched again. What a hidden leader carried is seen again.
     fn disposed(&self, h: &mut impl Field, chr: u32) {
+        if self.out.load(Ordering::Acquire) {
+            self.note(During::Dispose(chr));
+            return;
+        }
         self.with_kept(|kept| {
-            if let Some(i) = kept.held.iter().position(|a| a.chr == chr) {
-                let held = kept.held.swap_remove(i);
-                lock(&self.asked).drop_loan(held.loan);
-            }
-            if let Some(leader) = kept.leader.take_if(|k| k.who.chr == chr) {
-                h.call(STEP_JOBS_WAIT, &[]);
-                leader.carried.iter().for_each(|v| v.unveil(h));
-            } else if let Some(leader) = &mut kept.leader {
-                leader.carried.retain(|v| v.chr != chr);
-            }
+            self.drop_disposed(kept, h, chr);
+            self.honor(kept, h);
         });
+    }
+
+    fn drop_disposed(&self, kept: &mut Kept, h: &mut impl Field, chr: u32) {
+        if let Some(i) = kept.held.iter().position(|a| a.chr == chr) {
+            let held = kept.held.swap_remove(i);
+            lock(&self.asked).drop_loan(held.loan);
+        }
+        if let Some(leader) = kept.leader.take_if(|k| k.who.chr == chr) {
+            h.call(STEP_JOBS_WAIT, &[]);
+            leader.carried.iter().for_each(|v| v.unveil(h));
+        } else if let Some(leader) = &mut kept.leader {
+            leader.carried.retain(|v| v.chr != chr);
+        }
     }
 
     /// The game just hid or showed `chr` for a script.

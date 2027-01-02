@@ -681,9 +681,9 @@ pub(super) mod tests {
     #[test]
     fn a_duels_commands_are_for_a_team() {
         let _one = fresh();
-        let e = game();
+        let mut e = game();
         stage(&e);
-        super::super::duel::tests::fight(&e, &[3, 4], &[5, 6]);
+        super::super::duel::tests::fight(&mut e, &[3, 4], &[5, 6]);
         give(&e, 5, 0x3052);
         list(&e, 5, &[0x3052]);
         let (own, other) = (0x18, 0x60);
