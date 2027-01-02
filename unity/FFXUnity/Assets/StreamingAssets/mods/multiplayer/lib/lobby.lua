@@ -84,9 +84,10 @@ function lobby:bind()
 end
 
 -- The key went down (FFXU says so only while nobody types and no menu of its own is open). In a battle and in the game's menus
--- the window is not drawn: there the key does nothing, rather than change what nobody sees.
+-- the window is not drawn: there the key does nothing, rather than change what nobody sees. Over the Esc menu the window
+-- stays up, and the Mods-page row is the control: the key would close it and untick that row. ffxu.state.menu is that menu.
 function lobby:press(name)
-  if name ~= ACTION or bit32.band(ffxu.state.scene.bits, Pose.BATTLE + Pose.MENU) ~= 0 then return end
+  if name ~= ACTION or ffxu.state.menu or bit32.band(ffxu.state.scene.bits, Pose.BATTLE + Pose.MENU) ~= 0 then return end
   self:toggle()
   self:menu()
 end
