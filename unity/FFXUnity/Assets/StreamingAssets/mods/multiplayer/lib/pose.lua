@@ -67,9 +67,22 @@ local STICKY = 1
 local sender = {}
 sender.__index = sender
 
+-- The one the mod is sending with. A claim that changed (duels on or off) asks it to speak on the next tick.
+local live
+
 -- room: a lib/room.lua room with the channel opened. send(message): true when the link took it. claims(): caps, caps2, slot
 -- and key as pose.encode takes them, for the whole mod (lib/extras.lua); without it nothing is claimed.
-function pose.sender(room, send, claims) return setmetatable({ room = room, send = send, claims = claims }, sender) end
+function pose.sender(room, send, claims)
+  local self = setmetatable({ room = room, send = send, claims = claims }, sender)
+  live = self
+  return self
+end
+
+-- The claims changed. The next tick says so, rather than waiting out the keep-alive or the 15 Hz gap.
+function pose.soon()
+  if not live then return end
+  live.sent, live.next_ms = nil, nil
+end
 
 -- A new room: its members have seen nothing of us.
 function sender:reset() self.sent, self.sent_ms, self.next_ms, self.claimed = nil, nil, nil, nil end

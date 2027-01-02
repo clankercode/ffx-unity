@@ -405,6 +405,13 @@ function duels.claim(self)
   self.duel_caps = own ~= 0 and self.duel_fight and bor(own, 6) or own
 end
 
+-- The player took duels or stopped taking them. The Pose's caps are this frame's claim, and the sender's keep-alive
+-- would hold the old byte for up to a second: the next tick says the new one.
+function extras:duels_switched()
+  if self.duels then duels.claim(self) end
+  Pose.soon()
+end
+
 -- Can this game fight a duel now? Only then is the channel heard, and our Pose says so.
 function duels.look(self, now)
   if now < (self.duel_look_ms or 0) then return end

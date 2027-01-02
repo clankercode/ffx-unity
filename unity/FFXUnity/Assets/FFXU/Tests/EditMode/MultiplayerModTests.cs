@@ -842,6 +842,31 @@ function hear(id, payload) return announce:heard(room.members[id], payload) end
             Assert.That((l.Window != null, WindowRow(l).Checked), Is.EqualTo((true, true)));
         }
 
+        /// <summary>Over the Esc menu the window stays up, and the Mods-page row is the control. The key must not close it
+        /// and untick that row (the scene bits do not say menu there).</summary>
+        [Test]
+        public void OverTheEscMenuTheKeyDoesNothingAndTheRowStays()
+        {
+            using var l = new Lobby(_dir);
+            l.Host.BoundKey(Id, "lobby");
+            l.Frame();
+            Assert.That((l.Window != null, WindowRow(l).Checked), Is.EqualTo((true, true)), "opened in the field");
+            l.State.Menu = true;
+            l.Host.BoundKey(Id, "lobby");
+            l.Frame();
+            Assert.That((l.Window != null, WindowRow(l).Checked), Is.EqualTo((true, true)), "the key does nothing over Esc");
+            Assert.That(l.Host.RunAction(Id, "window"), Is.Null);
+            l.Frame();
+            Assert.That((l.Window != null, WindowRow(l).Checked), Is.EqualTo((false, false)), "the row still closes it");
+            l.Host.BoundKey(Id, "lobby");
+            l.Frame();
+            Assert.That((l.Window != null, WindowRow(l).Checked), Is.EqualTo((false, false)), "nor does the key open it there");
+            l.State.Menu = false;
+            l.Host.BoundKey(Id, "lobby");
+            l.Frame();
+            Assert.That((l.Window != null, WindowRow(l).Checked), Is.EqualTo((true, true)), "in the field the key works again");
+        }
+
         [Test]
         public void TheNameAndColourOutliveARestart()
         {

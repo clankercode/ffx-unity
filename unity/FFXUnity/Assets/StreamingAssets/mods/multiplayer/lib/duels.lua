@@ -850,7 +850,7 @@ local function call(self, from, payload)
   if barred(room, member) then reason = duels.UNSUPPORTED
   elseif m.flags % 2 == 0 then reason = duels.UPDATE_NEEDED
   elseif m.mode ~= 0 or m.flags ~= duels.RECORDS_V2 or not duels.BRACKETS[m.bracket] then reason = duels.UNSUPPORTED
-  elseif self.duels_off then reason = duels.DECLINED
+  elseif self.duels_off then reason = duels.DECLINED -- queued before the switch, too: no card
   elseif deps.shared_save() then reason = duels.SHARED_SAVE
   elseif self.duel or deps.busy() then reason = duels.BUSY end
   if not reason then return open(self, m.id, from, room.me, m.bracket) end

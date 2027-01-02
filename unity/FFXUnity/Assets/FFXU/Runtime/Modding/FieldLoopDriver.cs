@@ -118,6 +118,14 @@ namespace FFXU.Modding
                 return;
             }
 
+            // A shared battle is armed before this frame's PollBattle (order 150) tells the mod to step
+            // aside. Idle now: one more steered step would land after the share has begun.
+            if (SharedBattleHoldsTheFeet(mh.BattleArmed))
+            {
+                Idle();
+                return;
+            }
+
             // A new run (or a different mod's) starts unplanned, in whatever room this is.
             if (!string.Equals(owner, _drivenOwner, StringComparison.Ordinal))
             {
@@ -191,6 +199,12 @@ namespace FFXU.Modding
         /// <summary>Gives the stick back if this driver set it. Lane B588: an idle driver used to zero any stick every
         /// frame, so a stick another walker set (a self-test, the showcase walk) after GameHost's poll never reached it.</summary>
         private void ReleaseStick() => GameInput.SyntheticStick = ReleasedStick(GameInput.SyntheticStick, ref _steered);
+
+        /// <summary>
+        /// A shared battle holds the feet the moment it is armed. The driver runs before PollBattle (order 145, then 150),
+        /// so the Lua <c>autobattle_suspended</c> event has not cleared the loop yet: idle, do not write a stick.
+        /// </summary>
+        internal static bool SharedBattleHoldsTheFeet(bool battleArmed) => battleArmed;
 
         /// <summary>The stick a driver leaves after giving back what it set: zero if it steered, else untouched.</summary>
         internal static Vector2 ReleasedStick(Vector2 current, ref bool steered)

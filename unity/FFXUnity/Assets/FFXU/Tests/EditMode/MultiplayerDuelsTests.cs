@@ -1003,6 +1003,49 @@ namespace FFXU.Tests
             Assert.That(d.Kinds(), Is.EqualTo(""));
         }
 
+        /// <summary>A challenge already queued when the player unticks still gets a no, not a card.</summary>
+        [Test]
+        public void AChallengeQueuedBeforeTheSwitchIsStillDeclined()
+        {
+            var d = new Duelists(_dir);
+            d[7].Do("TICK = false");
+            d[7].Give(9, Challenge(0x00090005, 7));
+            d[7].Frame();
+            Assert.That(d[7].Phase, Is.EqualTo("nil"), "queued, not opened");
+            d[7].Do("duels.duels_off = true TICK = true");
+            d[7].Frame();
+            Assert.That((d[7].Phase, d[7].Events, Hex(d[7].Sent().Single())),
+                Is.EqualTo(("nil", "", Hex(Decline(0x00090005)))), "declined, no card");
+        }
+
+        /// <summary>Unticking duels changes no pose field. Flushing the keep-alive sends the new caps on the next tick,
+        /// even inside the 15 Hz gap, rather than waiting out the second.</summary>
+        [Test]
+        public void AFlushedKeepAliveSendsTheNewCapsOnTheNextTick()
+        {
+            const string main = @"
+Pose = require('lib.pose')
+Room = require('lib.room')
+room = Room.new{ decode = function() end, encode = function() end }
+room:open(1, 1, 256)
+room:take{ type = 'RoomJoined', code = 'BCDF', name = '', mode = 4, max_players = 8, host = 7, you = 9, settings = '{}', members = {} }
+sent = {}
+caps = 0x40
+sender = Pose.sender(room, function(m)
+  sent[#sent + 1] = Pose.decode(m.payload).caps
+  return true
+end, function() return caps, 0, 255, 0 end)
+state = { leader = { x = 1, y = 2, z = 3, yaw = 0, speed = 0, gait = 0 }, scene = { bits = 0 }, speed = 1, paused = false, room = { id = 7 } }
+sender:tick(1000, state, false, 1)
+caps = 0xC0
+sender:tick(1020, state, false, 1)
+Pose.soon()
+sender:tick(1040, state, false, 1)
+";
+            var lua = Sandbox(_dir, main).Find(Id).Script;
+            Assert.That(lua.DoString("return table.concat(sent, ' ')").String, Is.EqualTo("64 192"));
+        }
+
         [TestCase("false")]
         [TestCase("nil")]
         [TestCase("1")]

@@ -197,6 +197,8 @@ function ui:draw_room()
     on_change = function(on)
       flow.duels_off = not on
       ffxu.store.duels_off = flow.duels_off or nil
+      -- the Pose still has the old caps until its keep-alive: say so on the next frame
+      if self.host.duels_switched then self.host:duels_switched() end
     end }
   ffxu.ui.window(ROOM, { title = "Duels", anchor = "top_left", x = 476, y = 40, width = 340, max_height = 620,
     show = { "field", "pc_menu" }, draggable = true, collapsible = true, remember = true, items = items })
