@@ -44,7 +44,9 @@ namespace FFXU.Runtime.UI
         private VisualElement _command, _help;
         private bool _duel;
         private int _sidesVersion = -1;
-        private const float RivalsTop = 44f, RivalsGap = 8f, RivalsLeast = 0.75f, UnderStatusLine = 80f;
+        private const float RivalsTop = 44f, RivalsGap = 8f, RivalsLeast = 0.75f, UnderStatusLine = 80f, RivalsFloor = 0.2f;
+        /// <summary>The opponents' panel never grows past this (a long name ellipsizes; the turn order stays clear).</summary>
+        internal const float RivalsWidthCap = 380f;
         internal const string DuelClass = "battle-duel", RivalsClass = "battle-rivals";
         /// <summary>
         /// Lane B272: set by <c>FFXU.Modding.ModRuntime</c>; returns true when the bundled <c>encounters</c> mod is
@@ -322,6 +324,7 @@ namespace FFXU.Runtime.UI
             {
                 _partyTitle?.RemoveFromHierarchy();
                 if (_rivals != null) Ui.Show(_rivals, false);
+                RestoreEnemyOd();
                 return;
             }
             if (_rivals == null)
@@ -329,7 +332,10 @@ namespace FFXU.Runtime.UI
                 _rivals = Ui.Panel(_safe, "battle-rivals");
                 _rivals.AddToClassList(RivalsClass);
                 _rivals.style.left = BattleLayout.Margin;
+                _rivals.style.maxWidth = RivalsWidthCap;
                 _rivals.style.transformOrigin = new TransformOrigin(0, 0);
+                _rivals.RegisterCallback<GeometryChangedEvent>(OnBattleGeometry);
+                _safe.RegisterCallback<GeometryChangedEvent>(OnBattleGeometry);
                 _rivalsTitle = Ui.Label(_rivals, "duel-title");
                 _partyTitle = Ui.Label(_party, "duel-title");
             }
@@ -342,30 +348,84 @@ namespace FFXU.Runtime.UI
         /// <summary>
         /// The opponents' panel under the booster badges and above the command window: at 16:9 the longest command list
         /// leaves it its room. Where there is less (a large Interface scale) it gets a little smaller, and where that is not
-        /// enough it stands beside the window while that is open, under the status line.
+        /// enough it stands beside the window while that is open, under the status line — unless that would cross the turn
+        /// order, in which case it scales down instead. The first frame has no layout yet; <see cref="OnBattleGeometry"/>
+        /// places it again once the panels have a size. While it holds the top-left corner the enemy overdrive gauge moves
+        /// under it.
         /// </summary>
         private void PlaceRivals()
         {
+            if (_placing || _rivals == null) return;
+            _placing = true;
+            try { PlaceRivalsNow(); }
+            finally { _placing = false; }
+        }
+
+        private bool _placing;
+
+        private void OnBattleGeometry(GeometryChangedEvent _) => PlaceRivals();
+
+        private void WatchLayout(ref VisualElement slot, string name)
+        {
+            if (slot != null) return;
+            slot = _safe.Q(name);
+            slot?.RegisterCallback<GeometryChangedEvent>(OnBattleGeometry);
+        }
+
+        private void PlaceRivalsNow()
+        {
+            WatchLayout(ref _command, "battle-command");
+            WatchLayout(ref _help, "battle-help-box");
             float left = BattleLayout.Margin, top = RivalsTop, scale = 1f;
             if (Ui.Instance?.Boosters?.BadgeElement is { } badge && badge.style.display.value != DisplayStyle.None && badge.layout.height > 0)
                 top = Mathf.Max(top, badge.layout.yMax + RivalsGap);
-            _command ??= _safe.Q("battle-command");
-            _help ??= _safe.Q("battle-help-box");
-            float height = _rivals.layout.height, room = Mathf.Min(TopOf(_command), TopOf(_help)) - RivalsGap - top;
-            if (height > 0 && height > room)
+            float height = _rivals.layout.height, width = _rivals.layout.width;
+            float room = Mathf.Min(TopOf(_command), TopOf(_help)) - RivalsGap - top;
+            bool slid = false;
+            if (height > 0 && width > 0 && height > room)
             {
-                scale = room / height;
-                if (scale < RivalsLeast)
+                float fit = room > 1f ? room / height : RivalsFloor;
+                if (fit < RivalsLeast)
                 {
-                    left = Mathf.Max(RightOf(_command), RightOf(_help)) + RivalsGap;
-                    top = Mathf.Max(top, UnderStatusLine);
-                    scale = 1f;
+                    float slide = Mathf.Max(RightOf(_command), RightOf(_help)) + RivalsGap;
+                    float ctb = CtbLeft();
+                    // sliding beside a weapon grid can land on the turn order: stay above the window and shrink
+                    if (ctb > 0 && slide + width + RivalsGap > ctb) scale = fit;
+                    else
+                    {
+                        left = slide;
+                        top = Mathf.Max(top, UnderStatusLine);
+                        scale = 1f;
+                        slid = true;
+                    }
                 }
+                else scale = fit;
             }
+            float ctbLeft = CtbLeft();
+            if (!slid && ctbLeft > 0 && width > 0 && left + width + RivalsGap > ctbLeft)
+                scale = Mathf.Min(scale, Mathf.Max((ctbLeft - RivalsGap - left) / width, RivalsFloor));
             if (_rivals.style.left.value.value != left) _rivals.style.left = left;
             if (_rivals.style.top.value.value != top) _rivals.style.top = top;
             if (_rivals.style.scale.value.value.x != scale) _rivals.style.scale = new Scale(new Vector3(scale, scale, 1));
+            bool shown = _rivals.style.display.value != DisplayStyle.None;
+            if (shown && !slid && height > 0) PlaceEnemyOd(top + height * scale + RivalsGap);
+            else RestoreEnemyOd();
         }
+
+        /// <summary>The turn order's left edge, in the safe area (0 until it has a width).</summary>
+        private float CtbLeft()
+        {
+            float width = _safe.layout.width;
+            return width > 0 ? width - BattleLayout.Margin - CtbBar.RowWidth : 0;
+        }
+
+        private void PlaceEnemyOd(float top)
+        {
+            if (_enemyOd.style.left.value.value != BattleLayout.Margin) _enemyOd.style.left = BattleLayout.Margin;
+            if (_enemyOd.style.top.value.value != top) _enemyOd.style.top = top;
+        }
+
+        private void RestoreEnemyOd() => PlaceEnemyOd(RivalsTop);
 
         private static bool Stands(VisualElement e) => e != null && e.style.display.value != DisplayStyle.None && e.layout.height > 0;
         private static float TopOf(VisualElement e) => Stands(e) ? e.layout.yMin : float.MaxValue;
@@ -1144,6 +1204,10 @@ namespace FFXU.Runtime.UI
 
         internal void Dispose()
         {
+            _rivals?.UnregisterCallback<GeometryChangedEvent>(OnBattleGeometry);
+            _safe.UnregisterCallback<GeometryChangedEvent>(OnBattleGeometry);
+            _command?.UnregisterCallback<GeometryChangedEvent>(OnBattleGeometry);
+            _help?.UnregisterCallback<GeometryChangedEvent>(OnBattleGeometry);
             _portraits.Dispose();
             _cameraBar.Dispose();
             _overdrive.Dispose();

@@ -19,8 +19,8 @@ namespace FFXU.Runtime.Cameras
     /// <para>It is a drawing only. It reads the decoded snapshot and the ragdolls, and sets the Unity camera; it calls
     /// nothing of the native library, not even the effects' cull bypass the other own cameras switch: the effect programs
     /// that bypass lets run draw random numbers, and the two games of a duel must stay the same.</para>
-    /// <para>The free camera, a camera picked on the toolbar and a check's close-up go before it.
-    /// <c>--duel-camera=off</c> leaves a run the game's camera.</para>
+    /// <para>The free camera, a camera picked on the toolbar, a check's close-up and a scripted spell or overdrive
+    /// camera go before it. <c>--duel-camera=off</c> leaves a run the game's camera.</para>
     /// </summary>
     internal static class DuelFraming
     {
@@ -63,6 +63,11 @@ namespace FFXU.Runtime.Cameras
         /// <summary>This camera drew the last frame.</summary>
         internal static bool Active { get; private set; }
 
+        /// <summary>For the checks: bodies to frame, instead of <see cref="RagdollDirector.Instance"/>.</summary>
+        internal static System.Collections.Generic.IReadOnlyList<RagdollBody>? BodiesForTest;
+        /// <summary>For the checks: the battle's camera record, instead of the HUD's.</summary>
+        internal static BattleCameras? CamerasForTest;
+
         /// <summary>Who must be seen: a place and the room round it (w).</summary>
         private static Vector4[] _points = new Vector4[256];
         private static Vector3 _eye, _speed, _middle; // the eye in the view's own axes
@@ -77,6 +82,8 @@ namespace FFXU.Runtime.Cameras
             _team = BattleSides.NoTeam;
             _worst = float.PositiveInfinity;
             _tracedActor = BattleView.NoActor;
+            BodiesForTest = null;
+            CamerasForTest = null;
         }
 
         /// <summary>Whether the duel's camera draws: a duel, the game's camera mode, and nothing else asked for.</summary>
@@ -85,6 +92,19 @@ namespace FFXU.Runtime.Cameras
 
         /// <summary>A camera of the battle's list is held (the toolbar's pick; with the toolbar off none is).</summary>
         private static bool Picked => BattleCameraBar.Enabled && UI.BattleHudView.Current?.Cameras is { Valid: true, InBattle: true, Auto: false };
+
+        /// <summary>
+        /// The game is showing a camera of an action, not an idle shot (<see cref="KoFraming.OwnShot"/>). Idle framing
+        /// stays, including while somebody acts: an attack that does not take the camera must still be seen. A record
+        /// that was never read is not a scripted shot (its <see cref="BattleCameras.Showing"/> starts at -1).
+        /// </summary>
+        private static bool ScriptedShot()
+        {
+            var cameras = CamerasForTest ?? UI.BattleHudView.Current?.Cameras;
+            if (cameras is not { Valid: true, InBattle: true }) return false;
+            if (cameras.Moving) return true;
+            return cameras.Showing < 0 && BattleData.Shared.View.ActingActor != BattleView.NoActor;
+        }
 
         /// <summary>
         /// Once a frame, after <see cref="StateView3D"/> has set the game's camera on <paramref name="camera"/>. False: not
@@ -96,6 +116,9 @@ namespace FFXU.Runtime.Cameras
             bool duel = s.World.Battle && BattleSides.IsDuel;
             if (!duel) { if (_team != BattleSides.NoTeam) Reset(); return false; }
             if (!Wanted(Enabled, duel, gameMode, closeUp, Picked)) { Active = _placed = false; return false; }
+            // a spell, summon or overdrive camera is the game's: leave what StateView3D just set, and snap back to the
+            // idle framing once that shot is over (the eye from before the spell is not where the fighters are now)
+            if (ScriptedShot()) { Active = _placed = false; return false; }
 
             var view = BattleData.Shared.View;
             int team = BattleSides.ViewerTeam;
@@ -143,15 +166,26 @@ namespace FFXU.Runtime.Cameras
         {
             mine = theirs = Vector3.zero;
             int own = 0, others = 0, n = 0;
-            var bodies = RagdollDirector.Instance?.Bodies;
+            var bodies = BodiesForTest ?? RagdollDirector.Instance?.Bodies;
             for (int i = 0; i < s.Battlers.Count; i++)
             {
                 var b = s.Battlers[i];
                 int side = BattleSides.TeamOf(b.Index);
                 if (side == BattleSides.NoTeam || !b.Exists || UI.BattleHudView.ActorOf(s, b.Index) is not { } a) continue;
-                var at = GameStateView.FieldPoint(Drawn(a, before, alpha));
+                // a revive is drawn at the fall, then running back: Return writes that place after this camera, so until
+                // it has, the get-up is at LiePoint. The home slot is empty until HandBack.
+                var back = bodies != null ? ReturningOf(bodies, b.Index) : null;
+                var stood = back != null ? ReturnPlace(back) : default;
+                bool atBody = back != null && BattlerPoints.Finite(stood);
+                var at = atBody ? stood : GameStateView.FieldPoint(Drawn(a, before, alpha));
                 if (!BattlerPoints.Finite(at)) continue;
                 if (side == team) { mine += at; own++; } else { theirs += at; others++; }
+                if (atBody)
+                {
+                    Add(ref n, at, Wide);
+                    Add(ref n, at + Vector3.up * Tall, Wide);
+                    continue;
+                }
                 if (bodies != null && Falls(bodies, b.Index)) continue; // its body is seen, not the place it fell from
                 float wide = b.Dead ? Lying : Wide, tall = Tall;
                 // a leap moves the bones and not always the place: the head is asked too, once it is over a standing one
@@ -172,6 +206,25 @@ namespace FFXU.Runtime.Cameras
                 for (int i = 0; i < parts; i++) if (BattlerPoints.Finite(KoFraming.Points[i])) Add(ref n, KoFraming.Points[i], BoneRoom);
             }
             return n;
+        }
+
+        /// <summary>
+        /// Where a reviving fighter is drawn. <see cref="RagdollDirector"/> writes <see cref="StateView3D.BodyOverride.RootPosition"/>
+        /// in <c>BeforeActors</c>, after this camera, so a place it has already written (the last frame) is used, and
+        /// <see cref="RagdollBody.LiePoint"/> until then.
+        /// </summary>
+        internal static Vector3 ReturnPlace(RagdollBody body)
+        {
+            var root = body.Over.RootPosition;
+            if (body.Progress > 0f && BattlerPoints.Finite(root)) return root;
+            return body.LiePoint;
+        }
+
+        private static RagdollBody? ReturningOf(System.Collections.Generic.IReadOnlyList<RagdollBody> bodies, int battler)
+        {
+            for (int i = 0; i < bodies.Count; i++)
+                if (bodies[i].Battler == battler && bodies[i].Returning) return bodies[i];
+            return null;
         }
 
         private static bool Falls(System.Collections.Generic.IReadOnlyList<RagdollBody> bodies, int battler)

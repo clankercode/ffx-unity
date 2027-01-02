@@ -3,6 +3,7 @@
 using System.Collections.Generic;
 using FFXU.Api;
 using FFXU.Runtime;
+using FFXU.Runtime.Battle.Ragdolls;
 using FFXU.Runtime.Cameras;
 using FFXU.Runtime.UI.Battle;
 using NUnit.Framework;
@@ -40,6 +41,7 @@ namespace FFXU.Tests.EditMode
         public void TearDown()
         {
             DuelFraming.Reset();
+            BattleData.Shared.View.ActingActor = BattleView.NoActor;
             Object.DestroyImmediate(_go);
         }
 
@@ -236,6 +238,86 @@ namespace FFXU.Tests.EditMode
             for (int i = 0; i < 10; i++) Draw(s);
             foreach (var a in s.Actors) Assert.That(a.Position, Is.EqualTo(Home[a.Id - 1]));
             foreach (var b in s.Battlers) Assert.That((b.Hp, b.Dead, b.Ctb), Is.EqualTo((100, false, new Battler().Ctb)));
+        }
+
+        [Test]
+        public void ARevivingFighterIsFramedWhereTheBodyIsDrawnNotAtTheEmptyHomeSlot()
+        {
+            Duel(BattleSides.TeamA);
+            var s = Battle();
+            s.Menus.BattleWindow = 1;
+            Assert.That(Draw(s), Is.True);
+            var home = GameStateView.FieldPoint(Home[0]);
+            var mid = Vector3.zero;
+            foreach (var at in Home.Values) mid += GameStateView.FieldPoint(at);
+            mid /= Home.Count;
+            // beside the field, far enough to leave this shot, still close enough that the camera follows
+            Vector3 lie = mid;
+            bool left = false;
+            for (float d = 50; d <= 120 && !left; d += 10)
+            {
+                var tryAt = mid + _camera.transform.right * d;
+                if (!InPicture(_camera.WorldToViewportPoint(tryAt))) { lie = tryAt; left = true; }
+            }
+            Assert.That(left, Is.True, "a place beside the field starts outside the settled shot");
+
+            var body = new RagdollBody { Battler = 0, Returning = true, LiePoint = lie, Progress = 0 };
+            body.Over.RootPosition = home; // Return has not run: the stale home place must not be framed
+            Assert.That(DuelFraming.ReturnPlace(body), Is.EqualTo(lie));
+            DuelFraming.BodiesForTest = new[] { body };
+            for (int i = 0; i < 90; i++) Assert.That(Draw(s), Is.True);
+            Assert.That(InPicture(_camera.WorldToViewportPoint(lie)), Is.True, "the get-up is in the picture");
+            Assert.That(InPicture(_camera.WorldToViewportPoint(home)), Is.True, "the others at home stay in it");
+
+            var run = Vector3.Lerp(home, lie, .45f);
+            body.Progress = .6f;
+            body.Over.RootPosition = run;
+            Assert.That(DuelFraming.ReturnPlace(body), Is.EqualTo(run));
+            for (int i = 0; i < 90; i++) Assert.That(Draw(s), Is.True);
+            Assert.That(InPicture(_camera.WorldToViewportPoint(run)), Is.True, "the run back is followed once Return has written it");
+        }
+
+        private static bool InPicture(Vector3 viewport) =>
+            viewport.z > 0 && viewport.x is > .04f and < .96f && viewport.y is > .04f and < .96f;
+
+        [Test]
+        public void AScriptedShotIsLeftToTheGameAndIdleFramingResumes()
+        {
+            Duel(BattleSides.TeamA);
+            var s = Battle();
+            s.Menus.BattleWindow = 1;
+            Assert.That(Draw(s), Is.True);
+            var cameras = new BattleCameras { Valid = true, InBattle = true, Showing = 0, Moving = false };
+            DuelFraming.CamerasForTest = cameras;
+            BattleData.Shared.View.ActingActor = 1;
+
+            cameras.Moving = true;
+            GameCamera();
+            var game = (_camera.transform.position, _camera.transform.rotation, _camera.projectionMatrix);
+            Assert.That(DuelFraming.Apply(_camera, s, null, 1, Frame, true, false), Is.False);
+            Untouched("a camera move (a spell, a summon)");
+            cameras.Moving = false;
+            cameras.Showing = -1;
+            GameCamera();
+            Assert.That(DuelFraming.Apply(_camera, s, null, 1, Frame, true, false), Is.False);
+            Untouched("an action whose shot is not an idle one");
+
+            cameras.Showing = 0;
+            Assert.That(Draw(s), Is.True, "idle framing resumes, and an attack that does not take the camera stays in it");
+            Assert.That(DuelFraming.Active, Is.True);
+            Assert.That(_camera.transform.position, Is.Not.EqualTo(game.position));
+
+            cameras.Showing = -1;
+            BattleData.Shared.View.ActingActor = BattleView.NoActor;
+            Assert.That(Draw(s), Is.True, "a shot not learned yet, with nobody acting, is not a scripted camera");
+
+            void Untouched(string why)
+            {
+                Assert.That(DuelFraming.Active, Is.False, why);
+                Assert.That(_camera.transform.position, Is.EqualTo(game.position), why);
+                Assert.That(_camera.transform.rotation, Is.EqualTo(game.rotation), why);
+                Assert.That(_camera.projectionMatrix, Is.EqualTo(game.projectionMatrix), why);
+            }
         }
 
         [Test]
