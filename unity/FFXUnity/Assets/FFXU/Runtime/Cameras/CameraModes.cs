@@ -460,7 +460,7 @@ namespace FFXU.Runtime.Cameras
             : battleFree && battleControl ? ToastBattleControl : ToastNone;
         internal const int ToastNone = 0, ToastPaused = 1, ToastBattleControl = 2;
         /// <summary>The toast this frame (read by the UI's LateUpdate, after this component's Update).</summary>
-        internal int Toast => ToastFor(Drawn, _battleFree, _battleControl, _pause.Holding);
+        internal int Toast => ToastFor(Drawn, _battleFree, EffectiveBattleControl(_battleControl, _overdriveYield), _pause.Holding);
 
         /// <summary>P: holds the game in Free, or lets it run on (the input stays held from it either way).</summary>
         private void PressPause(GameHost host)
@@ -470,6 +470,20 @@ namespace FFXU.Runtime.Cameras
             Debug.Log(_pause.Refused
                 ? $"ffx cameras: free camera holds nothing: the game would not change its pause (pause key, {host.Game?.LastError ?? "the game is not running"})"
                 : $"ffx cameras: free camera {(hold ? "holds the game" : "lets the game run")} (pause key)");
+            // a shared battle refuses the hold and only the log used to say so: the same sentence on screen
+            NotePauseRefusal(_pause.Refused, host.Game?.LastError);
+        }
+
+        /// <summary>The pause key's refusal, on screen. A plain sentence when the game gave no reason.</summary>
+        internal static string PauseRefusalNotice(string? lastError) =>
+            string.IsNullOrEmpty(lastError) ? "The game would not pause." : lastError;
+
+        /// <summary>Shows <see cref="PauseRefusalNotice"/> when the game refused the pause key. A test drives this
+        /// without a running game.</summary>
+        internal static void NotePauseRefusal(bool refused, string? lastError)
+        {
+            if (!refused) return;
+            CameraNotice.Show(PauseRefusalNotice(lastError));
         }
 
         /// <summary>For the self-test: what the pause key does, without a key.</summary>
@@ -477,7 +491,12 @@ namespace FFXU.Runtime.Cameras
 
         /// <summary>Lane B520 item 5: P through the seam host, without a key or a drawn mode to gate it (the wiring
         /// test drives F, P and the battle's end together).</summary>
-        internal void PressPauseForTest(IFreeCamPauseHost host) => _pause.Toggle(host);
+        internal void PressPauseForTest(IFreeCamPauseHost host)
+        {
+            _pause.Toggle(host);
+            // the seam has no LastError; the live path passes the game's sentence
+            NotePauseRefusal(_pause.Refused, null);
+        }
 
         /// <summary>
         /// One step of the battle's free camera: <paramref name="free"/> (the camera is the player's, drawn as Free)
@@ -491,6 +510,51 @@ namespace FFXU.Runtime.Cameras
             if (!option || !inBattle || battleOver) return (false, false);
             if (!fPressed) return (free, control);
             return control ? (true, false) : (true, true);
+        }
+
+        /// <summary>Swordplay, Bushido, Fury and Slots need the battle's keys. The player's control choice is kept;
+        /// this is only whether the camera may hold them this frame.</summary>
+        internal static bool OverdriveTakesKeys(bool windowOpen, bool showing) => windowOpen || showing;
+
+        /// <summary>Battle-free controls are off while an Overdrive window is up, so its presses reach the game.</summary>
+        internal static bool EffectiveBattleControl(bool control, bool overdriveOpen) => control && !overdriveOpen;
+
+        private static bool OverdriveWindowOpen()
+        {
+            var screens = UI.Battle.Overdrive.OverdriveScreens.Current;
+            return screens != null && OverdriveTakesKeys(screens.Window.Open, screens.Showing);
+        }
+
+        /// <summary>A test names the window instead of reading <see cref="UI.Battle.Overdrive.OverdriveScreens"/>.</summary>
+        internal void ApplyOverdriveYieldForTest(bool open) => ApplyOverdriveYield(open);
+
+        /// <summary>
+        /// While an Overdrive window is up, the battle's free camera does not hold the keys (UBC-3). The player's
+        /// choice (<see cref="_battleControl"/>) stays, and comes back when the window closes. Ui renders the window
+        /// in LateUpdate before this component, so the next poll already has the keys released.
+        /// </summary>
+        private void ApplyOverdriveYield(bool? forcedOpen = null)
+        {
+            bool open = _battleFree && (forcedOpen ?? OverdriveWindowOpen());
+            if (!_battleFree || !_enteredBattleFree)
+            {
+                _overdriveYield = false;
+                return;
+            }
+            bool changed = open != _overdriveYield;
+            // a steady frame with the window closed leaves the hold where Enter and F put it
+            if (!changed && !open) return;
+            _overdriveYield = open;
+            bool hold = HoldsInput(CameraMode.Free, battleFree: true, EffectiveBattleControl(_battleControl, open));
+            if (HoldAllInput != hold) HoldAllInput = hold;
+            if (changed) BlockHeld();
+            if (!changed || !_battleControl) return;
+            if (open)
+            {
+                Debug.Log("ffx cameras: battle free camera lets the keys through (an overdrive window)");
+                CameraNotice.Show("Overdrive has the keys; the free camera waits.");
+            }
+            else Debug.Log("ffx cameras: battle free camera has the keys again (the overdrive window closed)");
         }
 
         /// <summary>The battle's free camera: <c>--battle-free-camera=on|off</c> or the self-test's, for the run (there is no saved
@@ -539,7 +603,7 @@ namespace FFXU.Runtime.Cameras
         /// </summary>
         internal static bool FreeKeyIsTheFields(bool battle, CameraMode asked) => !battle || asked == CameraMode.Free;
 
-        private bool _battleFree, _battleControl, _enteredBattleFree;
+        private bool _battleFree, _battleControl, _enteredBattleFree, _overdriveYield;
         /// <summary>The battle's camera is the player's (drawn as Free), and whether its controls are on.</summary>
         internal bool BattleFree => _battleFree;
         internal bool BattleControl => _battleControl;
@@ -553,7 +617,7 @@ namespace FFXU.Runtime.Cameras
         /// <summary>The rule behind <see cref="BattleFreeNow"/>: the battle's free camera, or Free asked.</summary>
         internal static bool BattleCameraIsThePlayers(bool battleFree, CameraMode asked) => battleFree || asked == CameraMode.Free;
         /// <summary>The battle's free camera has the mouse and keys: the battle's menus take no pointer pick.</summary>
-        internal static bool BattleInputTaken => Instance is { _battleControl: true };
+        internal static bool BattleInputTaken => Instance is { } modes && modes._battleControl && !modes._overdriveYield;
 
         /// <summary>
         /// The battle bar picked a camera or Auto (or its step key): back to the game's cameras, from the battle's free
@@ -656,6 +720,8 @@ namespace FFXU.Runtime.Cameras
                 return;
             }
             if (GameHost.Instance is not { View: { Current: { } s } view } host || StateView3D.ClassicCamera is not { } camera) return;
+            // after Ui's LateUpdate has drawn the Overdrive window: release its keys before this frame's look reads them
+            ApplyOverdriveYield();
             long began = System.Diagnostics.Stopwatch.GetTimestamp() - _decideTicks;
             var effective = Drawn;
             if (_freeFromCamera && effective == CameraMode.Free)
@@ -672,15 +738,17 @@ namespace FFXU.Runtime.Cameras
             // lane B41: with the camera lock off, a choice window or the cloister skip's offer frees the cursor to click
             var ui = UI.Ui.Instance;
             bool clickable = ui != null && (ui.Messages?.Choices != null || ui.Cloister?.OfferVisible == true);
-            // lane B497: the battle's free camera takes the mouse and keys only while its controls are on
-            bool own = input && effective != CameraMode.Game && (!_battleFree || _battleControl);
+            // lane B497: the battle's free camera takes the mouse and keys only while its controls are on.
+            // an Overdrive window suspends that hold (the choice itself stays, and returns when the window closes)
+            bool battleControl = EffectiveBattleControl(_battleControl, _overdriveYield);
+            bool own = input && effective != CameraMode.Game && (!_battleFree || battleControl);
             CursorFreed = own && !CameraMath.CursorLocked(true, CameraLocked, clickable);
             Lock(own && !CursorFreed);
             // a check's close-up (StateView3D.CloseUp) holds the camera; the mode still decides who is shown
             if (StateView3D.Instance is { CloseUp: not null }) effective = CameraMode.Game;
             switch (effective)
             {
-                case CameraMode.Free: Free(host, camera, dt, input && (!_battleFree || _battleControl)); break;
+                case CameraMode.Free: Free(host, camera, dt, input && (!_battleFree || battleControl)); break;
                 case CameraMode.Third: Third(camera, dt, input, s); break;
                 case CameraMode.First: EnsureWalk(s); First(camera, dt, input, view); break;
             }

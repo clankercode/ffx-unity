@@ -289,4 +289,64 @@ namespace FFXU.Tests
             Assert.That(CameraMath.BypassVfxCull(CameraMode.Free, true), Is.False);
         }
     }
+
+    /// <summary>UBC-1 and UBC-2: a refused pause is not a pause, and a capped speed is not saved.</summary>
+    public sealed class BuiltInRowsTests
+    {
+        [Test]
+        public void ARefusedPauseIsNotPausedAndStepWaitsForARealHold()
+        {
+            var refused = BuiltInRows.PauseDecisionOf(true, refused: true, "Not during a shared multiplayer battle.");
+            Assert.That(refused.Paused, Is.False, "the row must not read Paused while the battle keeps running");
+            Assert.That(refused.Said, Is.EqualTo("Not during a shared multiplayer battle."));
+            Assert.That(BuiltInRows.PauseDecisionOf(true, true, "").Said, Is.EqualTo("The game would not pause."));
+            Assert.That(BuiltInRows.PauseDecisionOf(true, true, null).Said, Is.EqualTo("The game would not pause."));
+
+            var held = BuiltInRows.PauseDecisionOf(true, false, null);
+            Assert.That(held.Paused, Is.True);
+            Assert.That(held.Said, Does.Contain("paused"));
+            var running = BuiltInRows.PauseDecisionOf(false, false, null);
+            Assert.That(running.Paused, Is.False);
+            Assert.That(running.Said, Is.EqualTo("The game runs."));
+
+            Assert.That(BuiltInRows.StepAllowed(false, false), Is.False, "a refused pause leaves nothing held");
+            Assert.That(BuiltInRows.StepAllowed(true, false), Is.True, "the game is parked");
+            Assert.That(BuiltInRows.StepAllowed(false, true), Is.True, "a hold is in force before the park lands");
+        }
+
+        [Test]
+        public void AClampedSpeedIsShownFromTheClockAndIsNotSaved()
+        {
+            Assert.That(BuiltInRows.SpeedRowText(4, 1), Is.EqualTo("×1"), "the row shows the clock, not the stored ask");
+            Assert.That(BuiltInRows.SpeedRowText(4, 4), Is.EqualTo("×4"));
+            Assert.That(BuiltInRows.SpeedRowText(4, 2), Is.EqualTo("×2"), "a movie cap is what the row shows");
+            Assert.That(BuiltInRows.SpeedStepBase(4, 1, playerBase: 4, hasPlayer: true), Is.EqualTo(1),
+                "a shared battle steps from the clock, not the stored ask");
+            Assert.That(BuiltInRows.SpeedStepBase(1, 1, playerBase: 4, hasPlayer: true), Is.EqualTo(4),
+                "a mini-game's ×1 is not a cap: the step still starts from the player's speed");
+
+            // native set_speed returns the ask and stores it, while the clock stays at ×1
+            double before = 4;
+            double baseSpeed = BuiltInRows.SpeedStepBase(before, 1, 4, true);
+            var shared = BuiltInRows.DecideSpeedPress(before, baseSpeed, direction: 1, setReturn: 1.5, storedAfter: 1.5, runningAfter: 1);
+            Assert.That(shared.Persist, Is.False, "a rejected speed is not written to settings");
+            Assert.That(shared.Restore, Is.True, "the stored ask is put back so the battle's end does not jump");
+            Assert.That(shared.Said, Is.EqualTo("Shared battles run at ×1."));
+
+            var movie = BuiltInRows.DecideSpeedPress(4, BuiltInRows.SpeedStepBase(4, 2, 4, true), 1, setReturn: 3, storedAfter: 3, runningAfter: 2);
+            Assert.That(movie.Persist, Is.False);
+            Assert.That(movie.Restore, Is.True);
+            Assert.That(movie.Said, Is.EqualTo("A movie runs at most at ×2."));
+
+            // the return itself can be the clock (it is not, today): still not saved
+            var returnedClock = BuiltInRows.DecideSpeedPress(1, 1, 1, setReturn: 1, storedAfter: 1.5, runningAfter: 1);
+            Assert.That(returnedClock.Persist, Is.False);
+            Assert.That(returnedClock.Restore, Is.True);
+
+            var taken = BuiltInRows.DecideSpeedPress(1, BuiltInRows.SpeedStepBase(1, 1, 1, false), 1, setReturn: 1.5, storedAfter: 1.5, runningAfter: 1.5);
+            Assert.That(taken.Persist, Is.True);
+            Assert.That(taken.Restore, Is.False);
+            Assert.That(taken.Said, Is.EqualTo("Game speed ×1.5."));
+        }
+    }
 }
