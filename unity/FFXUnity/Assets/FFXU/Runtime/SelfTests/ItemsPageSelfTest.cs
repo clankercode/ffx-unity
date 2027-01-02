@@ -244,11 +244,10 @@ namespace FFXU.Runtime.SelfTests
                 yield return ScrollSlotIntoView(host, page, potionSlot);
                 if (_done) yield break;
 
-                if (!page.ClickGridCellForTest(potionSlot))
-                {
-                    Finish(false, $"mouse click on usable item slot {potionSlot} (0x{itemId:x4}) refused");
-                    yield break;
-                }
+                // A click on a cell the cursor is not on only moves there. Confirm is a second click.
+                yield return ClickGridToConfirm(page, potionSlot,
+                    $"mouse click on usable item slot {potionSlot} (0x{itemId:x4})");
+                if (_done) yield break;
                 var picker = ui.Field.Picker;
                 yield return WaitUntil(() => (page.State.Focus == ItemsFocus.TargetSelect && page.State.InputReady)
                     || (picker.CardsOpen && picker.State.InputReady),
@@ -353,14 +352,16 @@ namespace FFXU.Runtime.SelfTests
             {
                 ushort id0 = page.State.Items[0].Id;
                 ushort id1 = page.State.Items[1].Id;
-                if (!page.ClickGridCellForTest(0)) { Finish(false, "click slot 0 in manual sort refused"); yield break; }
+                yield return ClickGridToConfirm(page, 0, "click slot 0 in manual sort");
+                if (_done) yield break;
                 yield return WaitUntil(() => page.State.Focus == ItemsFocus.ItemListSort && page.State.PickCount == 1 && page.State.InputReady,
                     "manual sort grab slot 0");
                 if (_done) yield break;
                 yield return WaitSeconds(0.15);
                 yield return Capture("09-manual-sort-picked-remastered.png");
 
-                if (!page.ClickGridCellForTest(1)) { Finish(false, "click slot 1 in manual sort refused"); yield break; }
+                yield return ClickGridToConfirm(page, 1, "click slot 1 in manual sort");
+                if (_done) yield break;
                 yield return WaitUntil(() => page.State.Focus == ItemsFocus.ItemListSort && page.State.PickCount == 0
                     && page.State.InputReady && page.State.Items[0].Id == id1 && page.State.Items[1].Id == id0,
                     "manual sort swap slot 0 <-> 1");
@@ -368,7 +369,8 @@ namespace FFXU.Runtime.SelfTests
                 Debug.Log($"ffx selftest items: manual item swap 0<->1 OK (0x{id0:x4} <-> 0x{id1:x4})");
 
                 // Verify Back drops pick without leaving manual sort.
-                if (!page.ClickGridCellForTest(0)) { Finish(false, "click slot 0 for drop test refused"); yield break; }
+                yield return ClickGridToConfirm(page, 0, "click slot 0 for drop test");
+                if (_done) yield break;
                 yield return WaitUntil(() => page.State.PickCount == 1 && page.State.InputReady, "grab slot 0 before drop");
                 if (_done) yield break;
                 if (!page.ClickBackForTest()) { Finish(false, "Back to drop pick refused"); yield break; }
@@ -424,6 +426,7 @@ namespace FFXU.Runtime.SelfTests
                 {
                     yield return ScrollSlotIntoView(host, page, firstKey);
                     if (_done) yield break;
+                    // Key Items never confirms a cell (Confirm would leave the tab). One click only moves the cursor.
                     if (page.State.ListCursor != firstKey)
                     {
                         if (!page.ClickGridCellForTest(firstKey))
@@ -663,6 +666,28 @@ namespace FFXU.Runtime.SelfTests
             yield return WaitSeconds(0.2);
         }
 
+        /// <summary>
+        /// Uses a grid cell. A click on a cell the cursor is not on only moves there, so that click is waited out and
+        /// a second click confirms. A cell the cursor is already on is confirmed at once.
+        /// </summary>
+        private IEnumerator ClickGridToConfirm(ItemsPage page, int flatIndex, string why)
+        {
+            if (page.State.ListCursor != flatIndex)
+            {
+                if (!page.ClickGridCellForTest(flatIndex))
+                {
+                    Finish(false, why + " (select refused)");
+                    yield break;
+                }
+                yield return WaitUntil(
+                    () => page.State.ListCursor == flatIndex && page.State.InputReady && !page.State.ListScrolling,
+                    why + " (cursor arrives)");
+                if (_done) yield break;
+            }
+            if (!page.ClickGridCellForTest(flatIndex))
+                Finish(false, why + " (confirm refused)");
+        }
+
         private IEnumerator ScrollSlotIntoView(GameHost host, ItemsPage page, int slot)
         {
             int targetRow = slot / 2;
@@ -829,11 +854,8 @@ namespace FFXU.Runtime.SelfTests
         {
             yield return ScrollSlotIntoView(host, page, renameSlot);
             if (_done) yield break;
-            if (!page.ClickGridCellForTest(renameSlot))
-            {
-                Finish(false, $"click on Renaming Card slot {renameSlot} refused");
-                yield break;
-            }
+            yield return ClickGridToConfirm(page, renameSlot, $"click on Renaming Card slot {renameSlot}");
+            if (_done) yield break;
             yield return WaitUntil(() => page.State.Focus == ItemsFocus.TargetSelect && page.State.InputReady,
                 "Renaming Card aeon target list opens");
             if (_done) yield break;
