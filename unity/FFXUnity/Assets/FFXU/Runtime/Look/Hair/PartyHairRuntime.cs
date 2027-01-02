@@ -41,6 +41,22 @@ namespace FFXU.Runtime.Looks.Hair
         private static bool? _strandsFlag;
         internal static bool StrandsEnabled => !StrandsOff && !(_strandsFlag ??= GameSettings.Flag("no-hair-strands"));
 
+        /// <summary>A drawn game-time gap above this is a teleport or a load, not a slow frame: hair snaps and holds.</summary>
+        internal const float TeleportSeconds = 1f;
+
+        /// <summary>
+        /// The drawn game step for one frame. A gap above <see cref="TeleportSeconds"/>, or backwards, is a cut.
+        /// Anything shorter is kept, clamped to the strand solver's substep budget, so ×8 at 30 fps still steps
+        /// and a hitch between the old 0.35 s gate and a true teleport does not drop to zero.
+        /// </summary>
+        internal static float GameStep(double delta, out bool cut)
+        {
+            cut = delta < -0.001 || delta > TeleportSeconds;
+            if (cut || !(delta > 0.0)) return 0f;
+            float cap = HairStrandSolver.MaxSubstep * HairStrandSolver.MaxSubsteps;
+            return (float)Math.Min(delta, cap);
+        }
+
         private static readonly int LateUpdateSlot = LiveLookProfile.Register("FFXU.LiveLook.PartyHair");
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -186,15 +202,8 @@ namespace FFXU.Runtime.Looks.Hair
                 else
                 {
                     double delta = gameTime - _lastGameTime;
-                    if (delta < -0.001 || delta > 0.35)
-                    {
-                        cut = true;
-                        gameDt = 0f;
-                    }
-                    else
-                    {
-                        gameDt = (float)Math.Max(0.0, delta);
-                    }
+                    gameDt = GameStep(delta, out bool stepCut);
+                    if (stepCut) cut = true;
                     _lastGameTime = gameTime;
                 }
 
