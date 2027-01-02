@@ -40,6 +40,8 @@ namespace FFXU.Runtime.UI.Cloister
         private FfxGame? _game;
         private int _cursor;
         private bool _panelVisible;
+        /// <summary>The frame the offer became visible. Confirm on that frame is the key that opened it (UI-12).</summary>
+        private int _openedFrame = -1;
         private bool _greyedShown;
         private uint _presentedVisit;
         private bool _speedHeld;
@@ -53,6 +55,9 @@ namespace FFXU.Runtime.UI.Cloister
         private string _noticeText = "";
 
         internal bool OfferVisible => _panelVisible;
+
+        /// <summary>True on the frame the offer opened, so that press cannot also confirm a row.</summary>
+        internal static bool OfferConfirmBlocked(int frame, int openedFrame) => openedFrame >= 0 && frame == openedFrame;
         internal bool SkipActive => _state.Active;
         /// <summary>Lane B443: the cloister skip holds the game at its own speed (and gives the player's back itself).</summary>
         internal bool SpeedHeld => _speedHeld;
@@ -201,7 +206,9 @@ namespace FFXU.Runtime.UI.Cloister
                 if (space) GameInput.WithholdUntilReleased(SpaceScan);
                 // the pad's Confirm would also reach the game: a check press on whatever Tidus faces
                 if (padConfirm) GameInput.BlockHeldInput();
-                if (!_greyed[_cursor]) PickChoice(_cursor);
+                // The dialogue's last confirm is still down on the frame the offer appears. It must not also pick
+                // the highlighted row (NameEntryView drops that same frame).
+                if (!OfferConfirmBlocked(Time.frameCount, _openedFrame) && !_greyed[_cursor]) PickChoice(_cursor);
             }
 
             return false;
@@ -464,6 +471,7 @@ namespace FFXU.Runtime.UI.Cloister
                 if (!_panelVisible)
                 {
                     _panelVisible = true;
+                    _openedFrame = Time.frameCount;
                     Ui.Show(_panel, true);
                     Debug.Log($"ffx cloister: offer shown for {_state.TrialName} (room {_state.Room}, story {_state.Story}, hasChest={_state.HasChest}, chestOpen={_state.ChestOpen})");
                 }

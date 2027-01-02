@@ -77,6 +77,14 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void TheOpeningPressDoesNotConfirmTheOffer()
+        {
+            Assert.That(CloisterView.OfferConfirmBlocked(12, 12), Is.True, "the key that opened the offer");
+            Assert.That(CloisterView.OfferConfirmBlocked(13, 12), Is.False, "the next frame may confirm");
+            Assert.That(CloisterView.OfferConfirmBlocked(12, -1), Is.False, "before the offer has been shown");
+        }
+
+        [Test]
         public void AChoiceOnTheWayInDoesNotHideTheOfferOnTheWayOut()
         {
             // B268, Macalania: the way in (1530) is solved, so native reports it not unfinished and nothing is offered;

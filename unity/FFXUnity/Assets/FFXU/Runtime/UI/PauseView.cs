@@ -1450,7 +1450,9 @@ namespace FFXU.Runtime.UI
                     }
                     break;
                 case Page.Quit:
-                    if (row == QuitDesktopRow) FFXU.Runtime.Media.MovieView.Quit(); // over a movie its decoder is stopped first (lane B226)
+                    // "Keep playing" is the highlighted row. Confirm resumes, as View does, instead of stepping back to Home (UI-3).
+                    if (row == QuitKeepRow) Resume();
+                    else if (row == QuitDesktopRow) FFXU.Runtime.Media.MovieView.Quit(); // over a movie its decoder is stopped first (lane B226)
                     else if (row == QuitTitleRow)
                     {
                         // lane B418: the same confirm rules as Quit to desktop (this page is the confirmation)

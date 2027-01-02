@@ -166,6 +166,36 @@ namespace FFXU.Tests
             Assert.That(_view.NoteForTest, Is.Not.Empty);
         }
 
+        [Test]
+        public void KeepPlayingConfirmsByClosingTheMenu()
+        {
+            Build();
+            int left = 0;
+            _view.LeftQuit = () => left++;
+            _view.SelectHome(PauseView.HomeRow.Quit);
+            Assert.That(_view.Screen, Is.EqualTo("Quit"));
+            Assert.That(_view.Cursor, Is.EqualTo(PauseView.QuitKeepRow));
+            _view.HandleOpenInput(new PauseView.MenuKeys { Confirm = true });
+            Assert.That(left, Is.EqualTo(1), "closing clears a quit that was to follow a save");
+            Assert.That(_view.Blocking, Is.False, "Keep playing resumes, it does not step back to Home");
+        }
+
+        [Test]
+        public void ARefusedQuickSaveAndQuitDoesNotLeaveAQuitArmed()
+        {
+            bool quit = true;
+            Assert.That(Ui.ArmQuitAfterSave(started: false, alreadyWriting: false, ref quit), Is.False);
+            Assert.That(quit, Is.False, "a refused start must not quit on a later quick save");
+
+            quit = true;
+            Assert.That(Ui.ArmQuitAfterSave(started: false, alreadyWriting: true, ref quit), Is.False);
+            Assert.That(quit, Is.True, "a save already writing keeps the quit the player asked for");
+
+            quit = false;
+            Assert.That(Ui.ArmQuitAfterSave(started: true, alreadyWriting: false, ref quit), Is.True);
+            Assert.That(quit, Is.True);
+        }
+
         // ---- the pause card ----
 
         [Test]

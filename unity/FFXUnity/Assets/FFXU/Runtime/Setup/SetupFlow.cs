@@ -65,6 +65,16 @@ namespace FFXU.Runtime.Setup
         }
 
         /// <summary>
+        /// Settings › Game folder can always be cancelled while it is the change-folder modal, whatever
+        /// <paramref name="hostError"/> says. An error used to hide Cancel and leave Esc unbound.
+        /// </summary>
+        internal static bool ChangeFolderCanCancel(bool changing, string hostError)
+        {
+            _ = hostError;
+            return changing;
+        }
+
+        /// <summary>
         /// Shows the folder screens over the running game so the player can pick another copy for the next start
         /// (the PC menu's Game page calls this). Main thread only. It never stops or restarts the running game: the
         /// choice is saved to setup.json and used the next time FFX Unity starts. Does nothing before the game has
@@ -381,12 +391,15 @@ namespace FFXU.Runtime.Setup
                 foreach (var library in _libraries)
                     firstLink ??= FolderRow(links, library, "Steam library", "Browse", () => Open(library));
             }
-            if (_changing && _host.Error.Length == 0)
+            // Settings › Game folder is modal over the running game. Cancel and Esc must leave it even when the
+            // host is already showing an error (UI-11); that error used to hide the only way back.
+            bool canCancel = ChangeFolderCanCancel(_changing, _host.Error);
+            if (canCancel)
             {
                 var cancel = new Button(() => { _changing = false; Hide(); }) { text = "Cancel", enableRichText = false };
                 cancel.AddToClassList("setup-button"); links.Add(cancel);
             }
-            _back = _changing ? () => { _changing = false; Hide(); }
+            _back = canCancel ? () => { _changing = false; Hide(); }
                 : found.Length > 0 ? Found : (Action?)null;
             _inView = null;
             ShowUse(null, null);
@@ -688,7 +701,11 @@ namespace FFXU.Runtime.Setup
             int tries = 0;
             choose.schedule.Execute(() => { tries++; choose.Focus(); }).Every(50)
                 .Until(() => tries >= 10 || choose.panel == null || choose.panel.focusController?.focusedElement == choose);
-            if (_changing && _host.Error.Length == 0) Button("Cancel", () => { _changing = false; Hide(); }, footer: true);
+            if (ChangeFolderCanCancel(_changing, _host.Error))
+            {
+                Button("Cancel", () => { _changing = false; Hide(); }, footer: true);
+                _back = () => { _changing = false; Hide(); };
+            }
             Debug.Log("FFXU setup: returned to welcome: " + error);
             if (_bootErrorTest) StartCoroutine(BootErrorCheck(!allowRetry, choose));
         }

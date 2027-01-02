@@ -181,6 +181,17 @@ namespace FFXU.Runtime.UI
             OpenSession(_host, session);
         }
 
+        /// <summary>Esc in a manual rename: close and keep the name the box was opened with. Does not submit.</summary>
+        private void DiscardManual()
+        {
+            if (!_open || !_manual) return;
+            _cancelHandledFrame = Time.frameCount;
+            CancelManual();
+        }
+
+        /// <summary>EditMode stand-in for Esc in a manual rename.</summary>
+        internal void EscapeForTest() => DiscardManual();
+
         internal void CancelManual()
         {
             if (!_open || !_manual) return;
@@ -486,11 +497,7 @@ namespace FFXU.Runtime.UI
             else if (e.keyCode == KeyCode.Escape)
             {
                 e.StopPropagation();
-                if (_manual)
-                {
-                    _cancelHandledFrame = Time.frameCount;
-                    CancelManual();
-                }
+                if (_manual) DiscardManual(); // Esc backs out; Enter is the only key that saves (UI-10)
             }
         }
 
@@ -512,8 +519,7 @@ namespace FFXU.Runtime.UI
                 }
                 if (_manual && kb.escapeKey.wasPressedThisFrame && _cancelHandledFrame != Time.frameCount)
                 {
-                    _cancelHandledFrame = Time.frameCount;
-                    CancelManual();
+                    DiscardManual();
                     return;
                 }
             }
