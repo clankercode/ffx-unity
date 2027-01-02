@@ -1017,6 +1017,43 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void MenuModeConfirmTrustsTheHighlightNotStaleFocus()
+        {
+            var accept = new Button { name = "accept" };
+            var cancel = new Button { name = "cancel" };
+            var list = new Button { name = "list" };
+            Assert.That(AnywhereLoadView.ConfirmChoice(true, menu: true, list, accept, cancel), Is.True,
+                "a leftover list focus must not cancel a highlighted Load");
+            Assert.That(AnywhereLoadView.ConfirmChoice(false, menu: true, accept, accept, cancel), Is.False,
+                "menu mode ignores a focused Accept when Cancel is highlighted");
+            Assert.That(AnywhereLoadView.ConfirmChoice(true, menu: false, cancel, accept, cancel), Is.False,
+                "outside the menu, focus on Cancel is the choice");
+            Assert.That(AnywhereLoadView.ConfirmChoice(false, menu: false, accept, accept, cancel), Is.True);
+            Assert.That(AnywhereLoadView.ConfirmChoice(true, menu: false, list, accept, cancel), Is.True,
+                "focus elsewhere keeps the highlight");
+
+            using var host = new LayoutHost();
+            var page = new AnywhereLoadView();
+            host.Root.Add(page);
+            page.Present(new[] { QuickEntry() }, menu: true);
+            page.SetPlace("", "", true, "");
+            host.LayoutAt(1280, 720, 1f);
+            SaveEntry? loaded = null;
+            page.Load += entry => loaded = entry;
+            page.Submit();
+            host.StepLayout();
+            Assert.That(page.Confirming, Is.True);
+            Assert.That(page.ConfirmAccepts, Is.True);
+
+            var cancelBtn = page.Q<Button>("save-confirm-cancel");
+            Assert.That(cancelBtn, Is.Not.Null);
+            cancelBtn!.focusable = true;
+            cancelBtn.Focus();
+            page.Submit();
+            Assert.That(loaded, Is.Not.Null, "pad Confirm follows the highlighted Load, not a focused Cancel");
+        }
+
+        [Test]
         public void DetailsPanelDoesNotAllocatePerFrameAndReadsPartyOncePerSelection()
         {
             // 1. Steady-state per-frame SetPlace ticks with 7 party rows allocate zero managed bytes.

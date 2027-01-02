@@ -1046,9 +1046,15 @@ namespace FFXU.Runtime.UI
             Pause.QuitToTitle = () => GameHost.Instance?.Game is { IsRunning: true } game && _saveController.QuitToTitle(game);
             Pause.QuickSaveAndQuit = () =>
             {
-                if (GameHost.Instance?.Game is not { } game || !StartQuickSave(game)) return false;
-                _quitAfterSave = true;
-                return true;
+                if (GameHost.Instance?.Game is not { } game)
+                {
+                    _quitAfterSave = false;
+                    return false;
+                }
+                // A refused start must not leave a quit armed for the next, unrelated quick save (UI-3). A save
+                // already writing keeps its arm: that write is the one the player asked to quit after.
+                bool alreadyWriting = _saveController.Busy;
+                return ArmQuitAfterSave(StartQuickSave(game), alreadyWriting, ref _quitAfterSave);
             };
             _saves.QuickSave += () =>
             {
@@ -1238,6 +1244,21 @@ namespace FFXU.Runtime.UI
 
         /// <summary>The picture of the game from before the Esc menu covered it (frozen at the last playable frame).</summary>
         private System.Threading.Tasks.Task<byte[]?> MenuPicture => _pauseThumbnail ?? _lastFieldThumbnail;
+
+        /// <summary>
+        /// "Quick save and quit" quits only when that save starts. A refused start clears any armed quit so a later
+        /// unrelated quick save cannot quit the game. A save already writing keeps its arm.
+        /// </summary>
+        internal static bool ArmQuitAfterSave(bool started, bool alreadyWriting, ref bool quitAfterSave)
+        {
+            if (!started)
+            {
+                if (!alreadyWriting) quitAfterSave = false;
+                return false;
+            }
+            quitAfterSave = true;
+            return true;
+        }
 
         /// <summary>A quick save: a rotating save in the Anywhere book, written on a worker (never blocks a frame). Its
         /// outcome arrives through <see cref="SaveNotice"/>. False when it could not start.</summary>

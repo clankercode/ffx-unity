@@ -902,10 +902,10 @@ namespace FFXU.Runtime.UI
             if (_externalBusy || _busy || !_active) return;
             if (Confirming)
             {
-                // Tab moves focus without the Left/Right choice. C follows whichever button has focus.
-                bool accept = _confirmAccept;
-                if (!_menu && _accept.focusController?.focusedElement == _cancel) accept = false;
-                else if (!_menu && _accept.focusController?.focusedElement == _accept) accept = true;
+                // Tab can move focus without Left/Right. The Esc menu's popup never focuses a button (Ask skips it),
+                // so a leftover list focus must not answer Delete or Overwrite (UI-6). Focus overrides the highlight
+                // only when this popup itself holds one of its two buttons, and never in menu mode.
+                bool accept = ConfirmChoice(_confirmAccept, _menu, _accept.focusController?.focusedElement, _accept, _cancel);
                 if (accept) Accept(); else Cancel();
                 return;
             }
@@ -1165,6 +1165,19 @@ namespace FFXU.Runtime.UI
         internal int QuickCount => _quick.Count;
         internal int SlotCount => _slots.Count;
         internal string Prompt => _fullPrompt;
+        /// <summary>
+        /// Which confirm button Submit presses. Menu mode trusts the highlight: the popup never took focus, so a
+        /// stale UI Toolkit focus must not answer. Elsewhere, focus overrides only when it is one of the popup's
+        /// two buttons (Tab moved it on purpose).
+        /// </summary>
+        internal static bool ConfirmChoice(bool highlightedAccept, bool menu, Focusable focused,
+            VisualElement accept, VisualElement cancel)
+        {
+            if (!menu && focused == cancel) return false;
+            if (!menu && focused == accept) return true;
+            return highlightedAccept;
+        }
+
         /// <summary>The confirmation's selected button is the action (Load), not Cancel.</summary>
         internal bool ConfirmAccepts => _confirmAccept;
         internal string ConfirmVerb => _accept.text;

@@ -381,6 +381,39 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void ManualRenameEscapeDiscardsEditsWithoutSaving()
+        {
+            var session = MakeEnglishSession(0, "Tidus");
+            var view = new NameEntryView(new VisualElement());
+            string? submitted = null;
+            int closed = 0;
+            view.OpenManual(null, session, (uint _, string text, out string err) =>
+            {
+                submitted = text;
+                err = "";
+                return true;
+            }, () => closed++);
+
+            view.SetTextForTest("Zephyr");
+            view.EscapeForTest();
+            Assert.That(view.Open, Is.False);
+            Assert.That(view.ManualOpen, Is.False);
+            Assert.That(submitted, Is.Null, "Esc keeps the name the box was opened with");
+            Assert.That(closed, Is.EqualTo(1));
+
+            view.OpenManual(null, session, (uint _, string text, out string err) =>
+            {
+                submitted = text;
+                err = "";
+                return true;
+            }, () => closed++);
+            view.SetTextForTest("Zephyr");
+            Assert.That(view.SubmitForTest(), Is.True, "Enter still saves");
+            Assert.That(submitted, Is.EqualTo("Zephyr"));
+            Assert.That(closed, Is.EqualTo(2));
+        }
+
+        [Test]
         public void ViewEnforcesPasswordLimitAndPadBackspace()
         {
             var password = MakeEnglishSession(-1, "", 10);
