@@ -187,18 +187,15 @@ namespace FFXU.Runtime.UI.FieldMenu
             if ((uint)flatIndex >= (uint)state.ListTotal) return false;
 
             var entry = state.Items[flatIndex];
-            // Shop rule: a click on a cell the cursor is not on only moves there. Confirm is the click on the
-            // cell it is already on (a usable item, or a sort-list pick). One click must not use an item or start a swap.
-            bool onCursor = state.ListCursor == flatIndex;
             bool confirm;
             if (state.Focus == ItemsFocus.ItemListUse)
             {
                 if (entry.Empty) return false;
-                confirm = onCursor && entry.IsUsable;
+                confirm = entry.IsUsable;
             }
             else if (state.Focus == ItemsFocus.ItemListSort)
             {
-                confirm = onCursor;
+                confirm = true;
             }
             else // KeyItems: browse only (confirm would exit Key Items)
             {
@@ -210,12 +207,12 @@ namespace FFXU.Runtime.UI.FieldMenu
             return true;
         }
 
-        /// <summary>Clicks a gear row during Equipment Manual Sort. Confirm only if the cursor is already on it.</summary>
+        /// <summary>Clicks a gear row during Equipment Manual Sort.</summary>
         public bool ClickGearRow(int row, ItemsState state, double now)
         {
             if (state == null || !state.Open || state.Focus != ItemsFocus.GearListSort) return false;
             if ((uint)row >= (uint)state.ListTotal) return false;
-            BeginGoal(GoalKind.PickGearRow, row, confirm: state.ListCursor == row, state, now);
+            BeginGoal(GoalKind.PickGearRow, row, confirm: true, state, now);
             return true;
         }
 

@@ -600,9 +600,10 @@ namespace FFXU.Runtime.EquipmentMarks
         }
 
         /// <summary>
-        /// The mark on this piece. Exact slot and fingerprint, or the same slot still holding the same name and owner
-        /// after customization (abilities changed). Equipment, Customize and <see cref="CycleMark"/> all use this, so
-        /// they agree with <see cref="GetMarkBySlotAndName"/> and a press cannot treat a hidden favourite as unmarked.
+        /// The mark on this piece. Exact slot and fingerprint, or the same slot still holding a customization of that
+        /// build (same name and owner, abilities added or removed). Equipment, Customize and <see cref="CycleMark"/>
+        /// all use this, so a press cannot treat a hidden favourite as unmarked. A different build that only shares
+        /// the slot, name and owner (a piece won or swapped into the slot) is not that piece.
         /// </summary>
         public EquipmentMark GetMark(in GearIdentity gear)
         {
@@ -612,7 +613,7 @@ namespace FFXU.Runtime.EquipmentMarks
 
         /// <summary>
         /// Lookup by reconciled slot + name id + owner (battle weapon/armour lists, whose cells carry slot, name and
-        /// owner but not abilities). Same identity as <see cref="GetMark"/>'s customization fallback, not a wider one.
+        /// owner but not abilities, so they cannot tell a customization from a piece that took the slot).
         /// </summary>
         public EquipmentMark GetMarkBySlotAndName(int rawSlotOrId, ushort nameId, byte ownerChr)
         {
@@ -633,7 +634,26 @@ namespace FFXU.Runtime.EquipmentMarks
             stored.NameId == live.NameId && stored.OwnerChr == live.OwnerChr && stored.IsArmor == live.IsArmor;
 
         /// <summary>
-        /// Exact slot + fingerprint, else the same slot's record when it is still the same name and owner. -1 if none.
+        /// A customization of the marked build: same name, owner and kind, and one ability set covers the other
+        /// (an ability added or taken off, or only the slot count changed). A piece whose abilities share nothing
+        /// with the marked build took the slot; it is not that piece, even when the name and owner match.
+        /// </summary>
+        private static bool IsCustomization(in GearFingerprint stored, in GearFingerprint live) =>
+            SameNameAndOwner(stored, live) && (AbilitiesCover(stored, live) || AbilitiesCover(live, stored));
+
+        /// <summary>Every ability on <paramref name="inner"/> is on <paramref name="outer"/> (empty always is).</summary>
+        private static bool AbilitiesCover(in GearFingerprint inner, in GearFingerprint outer) =>
+            HasAbility(outer, inner.Ability0) && HasAbility(outer, inner.Ability1)
+            && HasAbility(outer, inner.Ability2) && HasAbility(outer, inner.Ability3);
+
+        private static bool HasAbility(in GearFingerprint fingerprint, ushort ability) =>
+            ability == GearFingerprint.EmptyAbility
+            || fingerprint.Ability0 == ability || fingerprint.Ability1 == ability
+            || fingerprint.Ability2 == ability || fingerprint.Ability3 == ability;
+
+        /// <summary>
+        /// Exact slot + fingerprint, else the same slot's record when the live build is a customization of it.
+        /// -1 if none.
         /// </summary>
         private int IndexOfPiece(in GearIdentity gear)
         {
@@ -644,7 +664,7 @@ namespace FFXU.Runtime.EquipmentMarks
                 var e = _entries[i];
                 if (e.Slot != gear.Slot) continue;
                 if (e.Fingerprint.Equals(gear.Fingerprint)) return i;
-                if (samePiece < 0 && SameNameAndOwner(e.Fingerprint, gear.Fingerprint)) samePiece = i;
+                if (samePiece < 0 && IsCustomization(e.Fingerprint, gear.Fingerprint)) samePiece = i;
             }
             return samePiece;
         }
@@ -832,8 +852,9 @@ namespace FFXU.Runtime.EquipmentMarks
 
         /// <summary>
         /// Reconciles stored slot indices against a current list of gear records.
-        /// Pass 1 preserves exact (slot + fingerprint) matches; a customized piece (same slot, name and owner, and
-        /// no other row still has the old fingerprint) keeps its mark under the live fingerprint; Pass 2 migrates
+        /// Pass 1 preserves exact (slot + fingerprint) matches; a customized piece (same slot, and a build whose
+        /// abilities were added to or taken off the marked one, and no other row still has the old fingerprint)
+        /// keeps its mark under the live fingerprint; Pass 2 migrates
         /// unmatched marks to the closest unmatched item with the same <see cref="GearFingerprint"/>; Pass 3 prunes
         /// gone marks when <paramref name="fullInventory"/> is true. Zero allocations in the common unchanged fast path.
         /// </summary>
@@ -886,9 +907,10 @@ namespace FFXU.Runtime.EquipmentMarks
                 }
             }
 
-            // Pass 1b: customization. The same slot still holds the same name and owner, and no other row still has
-            // the old fingerprint (that row would be the piece the mark belongs to). Rewrite the stored fingerprint
-            // so the mark follows the live build instead of going stale.
+            // Pass 1b: customization. The same slot still holds a build worked from the marked one (abilities added
+            // or removed, not a different piece that only shares the name), and no other row still has the old
+            // fingerprint (that row would be the piece the mark belongs to). Rewrite the stored fingerprint so the
+            // mark follows the live build instead of going stale.
             bool changed = false;
             for (int i = 0; i < nEntries; i++)
             {
@@ -908,7 +930,7 @@ namespace FFXU.Runtime.EquipmentMarks
                         break;
                     }
                     if (sameSlot < 0 && !curMatched[j] && g.Slot == e.Slot
-                        && SameNameAndOwner(e.Fingerprint, g.Fingerprint))
+                        && IsCustomization(e.Fingerprint, g.Fingerprint))
                         sameSlot = j;
                 }
                 if (oldLives || sameSlot < 0) continue;

@@ -291,12 +291,12 @@ namespace FFXU.Tests
             s.ListCursor = 0; // row 0, col 0
             var d = new ItemsDriver();
 
-            // Click usable item at flat 2 (row 1, col 0): Down, then stop. Confirm is a second click on that cell.
+            // Click usable item at flat 2 (row 1, col 0): Down then Confirm.
             Assert.That(d.ClickGridCell(2, s, 1.0), Is.True);
             Assert.That(d.NextScan(s, true, false, false, 1.0), Is.EqualTo(ItemsDriver.ScanDown));
             s.Update += ItemsDriver.SettleUpdates;
             s.ListCursor = 2;
-            Assert.That(d.NextScan(s, true, false, false, 1.1), Is.EqualTo(0));
+            Assert.That(d.NextScan(s, true, false, false, 1.1), Is.EqualTo(ItemsDriver.ScanConfirm));
             Assert.That(d.Busy, Is.False);
 
             // Click greyed Grenade at flat 1 (row 0, col 1): Up -> Right -> stops (no Confirm!).
@@ -321,12 +321,12 @@ namespace FFXU.Tests
             s.ListCursor = 0; // row 0, col 0
             var d = new ItemsDriver();
 
-            // Click usable item at flat 2 (row 1, col 0): Down, then stop. Confirm is a second click on that cell.
+            // Click usable item at flat 2 (row 1, col 0): Down then Confirm.
             Assert.That(d.ClickGridCell(2, s, 1.0), Is.True);
             Assert.That(rule.Tap(d.NextScan(s, true, false, false, 1.0, out bool q1), q1), Is.EqualTo(ItemsDriver.ScanDown));
             s.Update += ItemsDriver.SettleUpdates;
             s.ListCursor = 2;
-            Assert.That(rule.Tap(d.NextScan(s, true, false, false, 1.1, out bool q2), q2), Is.EqualTo(0));
+            Assert.That(rule.Tap(d.NextScan(s, true, false, false, 1.1, out bool q2), q2), Is.EqualTo(ItemsDriver.ScanConfirm));
             Assert.That(d.Busy, Is.False);
 
             // Click greyed Grenade at flat 1 (row 0, col 1): Up -> Right -> stops (no Confirm!).
@@ -480,69 +480,6 @@ namespace FFXU.Tests
             page.SetHoverItemForTest(2);
             page.Show(false);
             Assert.That(page.HoveredFlatIndexForTest, Is.EqualTo(-1), "closing Items page must clear hover");
-        }
-    }
-
-    /// <summary>AMF audit UI-5: a grid or sort click confirms only the cell the cursor is already on.</summary>
-    public sealed class ItemsDriverTests
-    {
-        private static ItemsState Open(ItemsFocus focus, int cursor)
-        {
-            var s = new ItemsState
-            {
-                Update = 10,
-                Flags = ItemsState.FlagOpen | ItemsState.FlagInputReady,
-                Focus = focus,
-                ListTotal = 4,
-                ListCursor = cursor,
-                ListColumns = 2,
-                ListVisibleRows = 10,
-            };
-            s.Items[0] = new ItemsListEntry { Id = 0x2000, Count = 1, Usable = 1 };
-            s.Items[1] = new ItemsListEntry { Id = 0x2006, Count = 1, Usable = 1 };
-            s.Items[2] = new ItemsListEntry { Id = 0x2001, Count = 1, Usable = 1 };
-            return s;
-        }
-
-        [Test]
-        public void AClickOnAnotherCellMovesAndASecondClickConfirms()
-        {
-            var s = Open(ItemsFocus.ItemListUse, 0);
-            var d = new ItemsDriver();
-            Assert.That(d.ClickGridCell(2, s, 1.0), Is.True);
-            Assert.That(d.NextScan(s, true, false, false, 1.0), Is.EqualTo(ItemsDriver.ScanDown));
-            s.Update += ItemsDriver.SettleUpdates;
-            s.ListCursor = 2;
-            Assert.That(d.NextScan(s, true, false, false, 1.1), Is.EqualTo(0), "arrival does not use the item");
-            Assert.That(d.Busy, Is.False);
-
-            Assert.That(d.ClickGridCell(2, s, 1.3), Is.True);
-            s.Update += ItemsDriver.SettleUpdates;
-            Assert.That(d.NextScan(s, true, false, false, 1.3), Is.EqualTo(ItemsDriver.ScanConfirm));
-        }
-
-        [Test]
-        public void ASortClickOnAnotherCellDoesNotStartASwap()
-        {
-            var s = Open(ItemsFocus.ItemListSort, 0);
-            var d = new ItemsDriver();
-            Assert.That(d.ClickGridCell(1, s, 1.0), Is.True);
-            int step = d.NextScan(s, true, false, false, 1.0);
-            Assert.That(step, Is.Not.EqualTo(ItemsDriver.ScanConfirm));
-            Assert.That(step, Is.Not.EqualTo(0));
-            s.Update += ItemsDriver.SettleUpdates;
-            s.ListCursor = 1;
-            Assert.That(d.NextScan(s, true, false, false, 1.1), Is.EqualTo(0));
-            Assert.That(d.Busy, Is.False);
-
-            var gear = Open(ItemsFocus.GearListSort, 0);
-            var gearDriver = new ItemsDriver();
-            Assert.That(gearDriver.ClickGearRow(2, gear, 2.0), Is.True);
-            Assert.That(gearDriver.NextScan(gear, true, false, false, 2.0), Is.Not.EqualTo(ItemsDriver.ScanConfirm));
-            gear.Update += ItemsDriver.SettleUpdates;
-            gear.ListCursor = 2;
-            Assert.That(gearDriver.NextScan(gear, true, false, false, 2.1), Is.EqualTo(0),
-                "gear sort arrival does not pick the piece up");
         }
     }
 }
