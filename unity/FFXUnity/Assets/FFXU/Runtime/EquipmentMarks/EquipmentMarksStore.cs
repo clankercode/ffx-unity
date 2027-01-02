@@ -599,22 +599,20 @@ namespace FFXU.Runtime.EquipmentMarks
             }
         }
 
-        /// <summary>Exact slot + fingerprint lookup.</summary>
+        /// <summary>
+        /// The mark on this piece. Exact slot and fingerprint, or the same slot still holding the same name and owner
+        /// after customization (abilities changed). Equipment, Customize and <see cref="CycleMark"/> all use this, so
+        /// they agree with <see cref="GetMarkBySlotAndName"/> and a press cannot treat a hidden favourite as unmarked.
+        /// </summary>
         public EquipmentMark GetMark(in GearIdentity gear)
         {
-            if (!gear.Valid) return EquipmentMark.None;
-            for (int i = 0; i < _entries.Count; i++)
-            {
-                var e = _entries[i];
-                if (e.Slot == gear.Slot && e.Fingerprint.Equals(gear.Fingerprint))
-                    return e.Mark;
-            }
-            return EquipmentMark.None;
+            int i = IndexOfPiece(in gear);
+            return i >= 0 ? _entries[i].Mark : EquipmentMark.None;
         }
 
         /// <summary>
-        /// Lookup by reconciled slot + name id + owner (used in battle weapon/armour lists where cells carry slot,
-        /// name record, and owner).
+        /// Lookup by reconciled slot + name id + owner (battle weapon/armour lists, whose cells carry slot, name and
+        /// owner but not abilities). Same identity as <see cref="GetMark"/>'s customization fallback, not a wider one.
         /// </summary>
         public EquipmentMark GetMarkBySlotAndName(int rawSlotOrId, ushort nameId, byte ownerChr)
         {
@@ -628,6 +626,27 @@ namespace FFXU.Runtime.EquipmentMarks
                     return e.Mark;
             }
             return EquipmentMark.None;
+        }
+
+        /// <summary>Same name, owner and kind: customization changes abilities and slot count, not these.</summary>
+        private static bool SameNameAndOwner(in GearFingerprint stored, in GearFingerprint live) =>
+            stored.NameId == live.NameId && stored.OwnerChr == live.OwnerChr && stored.IsArmor == live.IsArmor;
+
+        /// <summary>
+        /// Exact slot + fingerprint, else the same slot's record when it is still the same name and owner. -1 if none.
+        /// </summary>
+        private int IndexOfPiece(in GearIdentity gear)
+        {
+            if (!gear.Valid) return -1;
+            int samePiece = -1;
+            for (int i = 0; i < _entries.Count; i++)
+            {
+                var e = _entries[i];
+                if (e.Slot != gear.Slot) continue;
+                if (e.Fingerprint.Equals(gear.Fingerprint)) return i;
+                if (samePiece < 0 && SameNameAndOwner(e.Fingerprint, gear.Fingerprint)) samePiece = i;
+            }
+            return samePiece;
         }
 
         /// <summary>Lookup by raw slot (0..199) or gear id (0x5000 + slot), for Lua API 22.</summary>
@@ -776,7 +795,11 @@ namespace FFXU.Runtime.EquipmentMarks
             }
         }
 
-        /// <summary>Cycles <paramref name="gear"/> through none → for sale → favourite → none.</summary>
+        /// <summary>
+        /// Cycles <paramref name="gear"/> through none → for sale → favourite → none. Reads the same identity as
+        /// <see cref="GetMark"/>, so a customized piece cycles from the mark it still has instead of overwriting a
+        /// hidden favourite with For Sale.
+        /// </summary>
         public EquipmentMark CycleMark(in GearIdentity gear)
         {
             if (!gear.Valid) return EquipmentMark.None;
@@ -809,9 +832,10 @@ namespace FFXU.Runtime.EquipmentMarks
 
         /// <summary>
         /// Reconciles stored slot indices against a current list of gear records.
-        /// Pass 1 preserves exact (slot + fingerprint) matches; Pass 2 migrates unmatched marks to the closest
-        /// unmatched item with the same <see cref="GearFingerprint"/>; Pass 3 prunes gone marks when
-        /// <paramref name="fullInventory"/> is true. Zero allocations in the common unchanged fast path.
+        /// Pass 1 preserves exact (slot + fingerprint) matches; a customized piece (same slot, name and owner, and
+        /// no other row still has the old fingerprint) keeps its mark under the live fingerprint; Pass 2 migrates
+        /// unmatched marks to the closest unmatched item with the same <see cref="GearFingerprint"/>; Pass 3 prunes
+        /// gone marks when <paramref name="fullInventory"/> is true. Zero allocations in the common unchanged fast path.
         /// </summary>
         public bool Reconcile(IReadOnlyList<GearIdentity> current, bool fullInventory, byte filterOwner = 0xff, int filterArmor = -1)
         {
@@ -862,8 +886,39 @@ namespace FFXU.Runtime.EquipmentMarks
                 }
             }
 
-            // Pass 2: migrate unmatched marks to closest unmatched item with identical Fingerprint.
+            // Pass 1b: customization. The same slot still holds the same name and owner, and no other row still has
+            // the old fingerprint (that row would be the piece the mark belongs to). Rewrite the stored fingerprint
+            // so the mark follows the live build instead of going stale.
             bool changed = false;
+            for (int i = 0; i < nEntries; i++)
+            {
+                if (entryMatched[i]) continue;
+                var e = _entries[i];
+                if (!MatchesFilter(in e, fullInventory, filterOwner, filterArmor)) continue;
+
+                int sameSlot = -1;
+                bool oldLives = false;
+                for (int j = 0; j < nCur; j++)
+                {
+                    var g = current[j];
+                    if (!g.Valid) continue;
+                    if (g.Fingerprint.Equals(e.Fingerprint))
+                    {
+                        oldLives = true;
+                        break;
+                    }
+                    if (sameSlot < 0 && !curMatched[j] && g.Slot == e.Slot
+                        && SameNameAndOwner(e.Fingerprint, g.Fingerprint))
+                        sameSlot = j;
+                }
+                if (oldLives || sameSlot < 0) continue;
+                entryMatched[i] = true;
+                curMatched[sameSlot] = true;
+                _entries[i] = new EquipmentMarkRecord(e.Slot, e.Mark, current[sameSlot].Fingerprint);
+                changed = true;
+            }
+
+            // Pass 2: migrate unmatched marks to closest unmatched item with identical Fingerprint.
             for (int i = 0; i < nEntries; i++)
             {
                 if (entryMatched[i]) continue;

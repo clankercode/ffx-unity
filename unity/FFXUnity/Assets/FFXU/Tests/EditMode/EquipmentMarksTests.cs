@@ -997,5 +997,69 @@ namespace FFXU.Tests
             Assert.That(FfxuKeys.Conflict(prefs, FfxuAction.EquipMark, Key.S), Is.Not.Null, "L1 (S) must conflict in EquipMenu scope");
             Assert.That(FfxuKeys.Conflict(prefs, FfxuAction.EquipMark, Key.D), Is.Not.Null, "R1 (D) must conflict in EquipMenu scope");
         }
+
+        [Test]
+        public void CustomizingAMarkedWeaponKeepsTheMarkAndDoesNotOverwriteFavourite()
+        {
+            string dir = Path.Combine(Path.GetTempPath(), "ffxu-marks-customize-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                var store = new EquipmentMarksStore(dir);
+                store.SetSaveIdentity("customize-mark");
+                var sword = Id(5, 100, 0, false, 2, 0x8001);
+                var customized = Id(5, 100, 0, false, 2, 0x8001, 0x8002);
+                store.SetMark(in sword, EquipmentMark.Favourite);
+
+                // Before reconcile, Equipment/Customize (GetMark) and battle (slot+name+owner) already agree.
+                Assert.That(store.GetMark(in customized), Is.EqualTo(EquipmentMark.Favourite));
+                Assert.That(store.GetMarkBySlotAndName(5, 100, 0), Is.EqualTo(EquipmentMark.Favourite));
+                var press = new EquipmentMarksStore(dir);
+                press.SetSaveIdentity("customize-press");
+                press.SetMark(in sword, EquipmentMark.Favourite);
+                Assert.That(press.CycleMark(in customized), Is.EqualTo(EquipmentMark.None),
+                    "a press cycles the hidden favourite, it does not overwrite it with For Sale");
+                Assert.That(press.IsRemembered(in customized.Fingerprint), Is.False);
+
+                Assert.That(store.Reconcile(new[] { customized }, fullInventory: false, filterOwner: 0, filterArmor: 0), Is.True);
+                Assert.That(store.GetMark(in customized), Is.EqualTo(EquipmentMark.Favourite), "the mark follows the live build");
+                Assert.That(store.GetMarkBySlotAndName(5, 100, 0), Is.EqualTo(EquipmentMark.Favourite));
+                string json = File.ReadAllText(store.FilePathForKey(store.SaveKey));
+                Assert.That(json, Does.Contain("32770"), "the stored fingerprint is the customized build");
+
+                // A press cycles from Favourite, not from a hidden None (which would write For Sale and remember it).
+                Assert.That(store.CycleMark(in customized), Is.EqualTo(EquipmentMark.None));
+                Assert.That(store.GetMark(in customized), Is.EqualTo(EquipmentMark.None));
+                Assert.That(store.IsRemembered(in customized.Fingerprint), Is.False);
+            }
+            finally
+            {
+                if (Directory.Exists(dir)) Directory.Delete(dir, true);
+            }
+        }
+
+        [Test]
+        public void ACustomizedPieceDoesNotStealAMarkWhoseOldBuildStillExists()
+        {
+            string dir = Path.Combine(Path.GetTempPath(), "ffxu-marks-twin-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                var store = new EquipmentMarksStore(dir);
+                store.SetSaveIdentity("customize-twin");
+                var sword = Id(5, 100, 0, false, 2, 0x8001);
+                var customized = Id(5, 100, 0, false, 2, 0x8001, 0x8002);
+                var twin = Id(8, 100, 0, false, 2, 0x8001);
+                store.SetMark(in sword, EquipmentMark.Favourite);
+
+                Assert.That(store.Reconcile(new[] { customized, twin }, fullInventory: true), Is.True);
+                Assert.That(store.GetMark(in customized), Is.EqualTo(EquipmentMark.None),
+                    "the customized slot does not keep a mark whose old build still exists");
+                Assert.That(store.GetMark(in twin), Is.EqualTo(EquipmentMark.Favourite),
+                    "the mark follows the fingerprint that is still in the inventory");
+            }
+            finally
+            {
+                if (Directory.Exists(dir)) Directory.Delete(dir, true);
+            }
+        }
     }
 }

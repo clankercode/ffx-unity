@@ -736,5 +736,53 @@ namespace FFXU.Tests
             view.RenderStagedForTest(itemShop, text, classic: false);
             Assert.That(view.HoveredGameIndexForTest, Is.EqualTo(-1));
         }
+
+        [Test]
+        public void SellBatchDismissesTheSoldNoticeAndContinues()
+        {
+            var s = new ShopState
+            {
+                Flags = ShopState.FlagOpen | ShopState.FlagWeaponShop | ShopState.FlagReady | ShopState.FlagInputReady,
+                Update = 10,
+                Page = ShopPage.SellList,
+                ActiveTab = 1,
+                ListCursor = 0,
+                ListCount = 2,
+                ListColumns = 1,
+                ListVisible = 9,
+            };
+            s.Sell.Add(new ShopEntry { Id = 0x5000, Flags = ShopEntry.FlagIsGear });
+            s.Sell.Add(new ShopEntry { Id = 0x5001, Flags = ShopEntry.FlagIsGear });
+            int next = 0;
+            var d = new ShopDriver();
+            Assert.That(d.StartSellBatch(_ => next, 2, s, 1.0), Is.True);
+
+            s.Update = 20;
+            Assert.That(d.NextScan(s, true, false, false, 1.0), Is.EqualTo(ShopDriver.ScanConfirm), "opens the sale");
+
+            s.Page = ShopPage.SellConfirm;
+            s.Flags |= ShopState.FlagDialogOpen | ShopState.FlagDialogYesNo;
+            s.DialogCursor = 0;
+            s.Update = 30;
+            Assert.That(d.NextScan(s, true, false, false, 1.2), Is.EqualTo(ShopDriver.ScanConfirm), "answers Yes");
+
+            s.Page = ShopPage.Notice;
+            s.Flags = (ushort)(ShopState.FlagOpen | ShopState.FlagWeaponShop | ShopState.FlagReady
+                | ShopState.FlagInputReady | ShopState.FlagDialogOpen);
+            s.Update = 40;
+            Assert.That(d.NextScan(s, true, false, false, 1.4), Is.EqualTo(ShopDriver.ScanConfirm),
+                "dismisses the sold notice");
+            Assert.That(d.SellingBatch, Is.True, "the notice must not clear the batch");
+            Assert.That(d.BatchSoldCount, Is.EqualTo(0));
+
+            next = 1;
+            s.Page = ShopPage.SellList;
+            s.Flags = (ushort)(ShopState.FlagOpen | ShopState.FlagWeaponShop | ShopState.FlagReady | ShopState.FlagInputReady);
+            s.ListCursor = 0;
+            s.Update = 50;
+            Assert.That(d.NextScan(s, true, false, false, 1.6), Is.EqualTo(ShopDriver.ScanDown));
+            Assert.That(d.BatchSoldCount, Is.EqualTo(1), "the sale counts once the list is back");
+            Assert.That(d.SellingBatch, Is.True, "the next marked piece is still to sell");
+        }
     }
 }

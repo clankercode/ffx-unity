@@ -658,4 +658,39 @@ namespace FFXU.Tests
             }
         }
     }
+
+    /// <summary>AMF-3: a list click during the scroll ease hits the name under the pointer, not the row scrolling in.</summary>
+    public sealed class AirshipUiScrollClickTests
+    {
+        [Test]
+        public void AClickDuringTheScrollEaseHitsTheDrawnRow()
+        {
+            var screen = AirshipUiScreen.Create(AirshipUiTake.Glass);
+            try
+            {
+                screen.ReadDevices = false;
+                float clock = 10f;
+                screen.Clock = () => clock;
+                Vector2 row3 = screen.RowCentre(3);
+                screen.PointerMove(row3 + new Vector2(0f, -20f));
+                screen.PointerMove(row3);
+                Assert.That(screen.Cursor.Index, Is.EqualTo(3));
+
+                screen.Wheel(2);
+                Assert.That(screen.Cursor.Top, Is.EqualTo(2));
+                Assert.That(screen.Cursor.Index, Is.EqualTo(5), "the wheel still highlights the row scrolling under the pointer");
+
+                typeof(AirshipUiScreen).GetMethod("Update", BindingFlags.Instance | BindingFlags.NonPublic)!
+                    .Invoke(screen, null);
+                clock += 0.01f;
+                screen.Click(row3);
+                Assert.That(screen.Cursor.Chosen, Is.EqualTo(3), "the click chooses the name still under the pointer");
+                Assert.That(screen.Cursor.Index, Is.EqualTo(3));
+            }
+            finally
+            {
+                AirshipGlassMouseB586Tests.Close(screen);
+            }
+        }
+    }
 }
